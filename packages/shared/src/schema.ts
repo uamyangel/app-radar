@@ -324,7 +324,7 @@ export const needMetrics = pgTable(
 /** 机会卡片（AI 撰写）：证据变化明显时才重写 */
 /**
  * 机会事件（docs/opportunity-method.md）：数据先找出「在哪里」，再由模型拆解成卡片。
- * kind = rising：新 App 起量。first_metrics 是触发时的数据，之后不改，复核时拿来对比；latest_metrics 每次找事件时更新。
+ * kind = rising（起量且赚钱）或 paid_new（付费新品）。first_metrics 是触发时的数据，之后不改，复核时拿来对比；latest_metrics 每次找事件时更新。
  * status：watching（观察中）→ held（复核时还在涨）/ faded（复核时已停涨）；skip（卡片判断是噪声）。
  */
 export const opportunityEvents = pgTable(

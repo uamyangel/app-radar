@@ -95,16 +95,28 @@ insights:
       account_service: 0.25
       content: 0.25
       other: 0.4
-  # 机会事件（docs/opportunity-method.md）：上架一年内、日均评分增速领先、近 7 天还在涨的新 App
-  # 依据：评论增速实验（.experiments/vel/PLAN.md），上架头 90 天就起量的 App 后来跑出来的概率约为平均的两倍
+  # 机会事件（docs/opportunity-method.md）。两类事件各自独立筛选，同一个 App 可以同时触发两类
   events:
-    max_age_days: 365
-    min_age_days: 14
-    min_ratings: 300
-    min_recent_ratio: 0.3
-    top_per_country: 25
     check_days: [30, 90]
-    held_ratio: 0.5
+    # 起量：现在在涨，而且在赚钱。按近 7 天日均评分增速排，不按上架以来的平均（平均会漏掉正在加速的 App，如 Doka 相机）
+    rising:
+      min_age_days: 14          # 上架太短的不看（继承旧版评分的重新上架、首发冲量）
+      max_age_days: 730
+      min_ratings: 300          # 评分太少时增速是噪声
+      min_grossing_days: 5      # 近 7 天至少几天在本品类畅销榜前 100：先看钱在哪里
+      top_per_country: 30
+      held_ratio: 0.5           # 复核：触发以来日均增速 ≥ 触发时近 7 天日均增速 × 0.5，算还在涨
+    # 付费新品：刚上架、评分还很少，但已经稳定占住品类付费榜或畅销榜前列的小产品（多为个人开发者）
+    paid_new:
+      min_age_days: 7
+      max_age_days: 120
+      max_ratings: 300          # 评分多的归「起量」
+      paid_top: 10              # 本品类付费榜前几
+      grossing_top: 50          # 或本品类畅销榜前几
+      min_days: 5               # 近 7 天至少几天在上面任一位置
+      top_per_country: 25
+      held_paid_top: 25         # 复核：还在本品类付费榜前 25 或畅销榜前 100，算站住了
+      held_grossing_top: 100
 flags:
   low_rating_threshold: 4.0
   low_rating_max_rank: 30

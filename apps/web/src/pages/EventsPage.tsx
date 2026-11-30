@@ -9,12 +9,13 @@ type View = EventVerdict | "pending";
 const VIEWS: View[] = ["follow", "watch", "skip", "pending"];
 const VIEW_TEXT: Record<View, string> = { follow: "值得跟进", watch: "观察", skip: "噪声", pending: "待分析" };
 const VIEW_NOTE: Record<View, string> = {
-  follow: "上架一年内、评分增速在本国新 App 里领先的产品，起量原因说得清，而且有小团队能做的切口。",
-  watch: "起量是真的，但切口还说不清，或者要看能不能持续。触发后第 30、90 天会自动复核。",
+  follow: "数据选出的两类产品：在畅销榜上、近 7 天评分增速领先的（起量且赚钱），和刚上架就占住付费榜或畅销榜前列的（付费新品）。这一栏是原因说得清、而且有小团队能做的切口的。",
+  watch: "信号是真的，但切口还说不清，或者要看能不能持续。触发后第 30、90 天会自动复核。",
   skip: "刷量或激励换评分、灰色内容、大公司或成熟品牌的新产品、继承旧版评分的重新上架。放在这里方便核对。",
   pending: "已经被数据选出、还没写卡片的事件，下次本地分析时会写。",
 };
-const STATUS_TEXT: Record<string, string> = { watching: "观察中", held: "复核：还在涨", faded: "复核：已停涨", skip: "" };
+const STATUS_TEXT: Record<string, string> = { watching: "观察中", held: "复核：站住了", faded: "复核：没站住", skip: "" };
+const KIND_TEXT: Record<string, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
 const CHART_TEXT: Record<string, string> = { free: "免费榜", paid: "付费榜", grossing: "畅销榜" };
 
 /** 机会：数据先找出哪里有新 App 跑出来，再由 AI 拆解它为什么赢、我们从哪里切 */
@@ -58,20 +59,23 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
   const [open, setOpen] = useState(false);
   const c = r.card;
   const m = r.latest;
+  const paidNew = r.kind === "paid_new";
   const numbers = [
     `上架 ${m.age} 天`,
     `${m.ratings.toLocaleString()} 条评分`,
-    `日均 +${m.per_day}`,
-    m.per_day_7d !== null ? `近 7 天日均 +${m.per_day_7d}` : null,
-    m.best_rank ? `${chartName(m.best_chart)}第 ${m.best_rank}` : null,
-    `本国新 App 增速第 ${m.rank}`,
+    paidNew ? null : `日均 +${m.per_day}`,
+    !paidNew && m.per_day_7d !== null ? `近 7 天日均 +${m.per_day_7d}` : null,
+    m.paid_best ? `付费榜最好第 ${m.paid_best}（7 天在榜 ${m.paid_days} 天）` : null,
+    m.grossing_best ? `畅销榜最好第 ${m.grossing_best}（7 天在榜 ${m.grossing_days} 天）` : null,
+    m.paid_best === undefined && m.best_rank ? `${chartName(m.best_chart)}第 ${m.best_rank}` : null,
+    paidNew ? `本国付费新品第 ${m.rank}` : `本国起量第 ${m.rank}`,
   ].filter(Boolean);
   const checks = Object.entries(r.checks).sort(([a], [b]) => Number(a) - Number(b));
   return (
     <div className="rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
         <span className="rounded bg-surface-2 px-1.5 py-0.5 font-medium text-ink-2">{r.sceneName ?? genreName(r.genreId)}</span>
-        <span>新 App 起量 · {r.detectedOn} 发现</span>
+        <span>{KIND_TEXT[r.kind] ?? r.kind} · {r.detectedOn} 发现</span>
         {STATUS_TEXT[r.status] && <span className={r.status === "held" ? "text-up" : r.status === "faded" ? "text-down" : ""}>{STATUS_TEXT[r.status]}</span>}
         {m.older_apps.length > 0 && <span title={m.older_apps.join(" / ")}>开发者还有 {m.older_apps.length} 个更早的产品</span>}
       </div>
@@ -88,7 +92,7 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
       )}
       {checks.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-x-3 text-xs text-ink-2">
-          {checks.map(([d, x]) => <CheckText key={d} days={d} x={x} />)}
+          {checks.map(([d, x]) => <CheckText key={d} days={d} x={x} paidNew={paidNew} />)}
         </div>
       )}
       {c && (
@@ -141,9 +145,13 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
   );
 }
 
-function CheckText({ days, x }: { days: string; x: EventCheck }) {
-  const what = x.dropped ? "已掉出跟踪的榜单" : x.per_day_since !== null ? `触发以来日均 +${x.per_day_since}` : "没有评分数据";
-  return <span className={x.held ? "text-up" : "text-down"}>第 {days} 天复核：{what}，{x.held ? "还在涨" : "已停涨"}</span>;
+function CheckText({ days, x, paidNew }: { days: string; x: EventCheck; paidNew: boolean }) {
+  const ranks = [x.paid_rank ? `付费榜第 ${x.paid_rank}` : null, x.grossing_rank ? `畅销榜第 ${x.grossing_rank}` : null].filter(Boolean).join("、");
+  const what = x.dropped ? "已掉出跟踪的榜单"
+    : paidNew ? ranks || "不在付费榜和畅销榜上"
+    : x.per_day_since !== null ? `触发以来日均 +${x.per_day_since}` : "没有评分数据";
+  const verdict = paidNew ? (x.held ? "还站在榜上" : "掉下去了") : x.held ? "还在涨" : "已停涨";
+  return <span className={x.held ? "text-up" : "text-down"}>第 {days} 天复核：{what}，{verdict}</span>;
 }
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {

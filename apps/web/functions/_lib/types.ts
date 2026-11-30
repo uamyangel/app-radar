@@ -149,11 +149,18 @@ export type EventCard = {
 export type EventMetrics = {
   age: number; ratings: number; per_day: number; per_day_7d: number | null; rank: number;
   rating_avg: number | null; best_rank: number | null; best_chart: string | null; suspicious: boolean | null; older_apps: string[];
+  /** 近 7 天本品类付费榜、畅销榜的最好名次和在榜天数；2026-11-30 之前触发的事件没有 */
+  paid_best?: number | null; paid_days?: number; grossing_best?: number | null; grossing_days?: number;
 };
-export type EventCheck = { on: string; ratings: number | null; per_day_since: number | null; best_rank: number | null; dropped: boolean; held: boolean };
+/** rising 起量且赚钱 / paid_new 付费新品 */
+export type EventKind = "rising" | "paid_new";
+export type EventCheck = {
+  on: string; ratings: number | null; per_day_since: number | null; best_rank: number | null;
+  paid_rank?: number | null; grossing_rank?: number | null; dropped: boolean; held: boolean;
+};
 export type EventQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
 export type EventRow = {
-  id: number; kind: string; appId: number; name: string; developer: string | null; iconUrl: string | null; genreId: number; sceneName: string | null;
+  id: number; kind: EventKind; appId: number; name: string; developer: string | null; iconUrl: string | null; genreId: number; sceneName: string | null;
   detectedOn: string; first: EventMetrics; latestOn: string; latest: EventMetrics;
   status: "watching" | "held" | "faded" | "skip"; checks: Record<string, EventCheck>;
   card: EventCard | null; cardAt: string | null; quotes: EventQuote[];

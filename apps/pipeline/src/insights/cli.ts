@@ -145,11 +145,11 @@ async function status(db: ReturnType<typeof createDb>["db"], windowDays: number)
   需求 ${r?.needs}（其中通用抱怨 ${r?.generic}，单个 App 的问题 ${r?.app_only}），上主列表的（需求 × 国家）${r?.main}
   机会卡片 ${r?.cards}：可做 ${r?.build}，趋势 ${r?.trend}，其余不成立`);
   const [ev] = await db.execute<Record<string, number>>(sql`
-    select count(*)::int total, count(*) filter (where card is not null)::int carded,
+    select count(*)::int total, count(*) filter (where kind = 'paid_new')::int paid_new, count(*) filter (where card is not null)::int carded,
            count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch,
            count(*) filter (where status = 'skip')::int skip, count(*) filter (where status = 'held')::int held, count(*) filter (where status = 'faded')::int faded
     from opportunity_events`);
-  console.log(`机会事件 ${ev?.total}（已写卡片 ${ev?.carded}）：值得跟进 ${ev?.follow}，观察 ${ev?.watch}，噪声 ${ev?.skip}；复核后还在涨 ${ev?.held}，已停涨 ${ev?.faded}`);
+  console.log(`机会事件 ${ev?.total}，其中付费新品 ${ev?.paid_new}（已写卡片 ${ev?.carded}）：值得跟进 ${ev?.follow}，观察 ${ev?.watch}，噪声 ${ev?.skip}；复核后站住 ${ev?.held}，没站住 ${ev?.faded}`);
   // 反馈汇总：比较「有价值」和「没价值」两组在各分项上的平均值，差距越大说明这个分项越能区分你的判断
   const fb = await db.execute<{ verdict: string; n: number; evidence: number; market: number; gap: number; feasibility: number; mentions: number }>(sql`
     select verdict, count(*)::int n,

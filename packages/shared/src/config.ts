@@ -92,13 +92,26 @@ export const ConfigSchema = z.object({
     }),
     // 机会事件（docs/opportunity-method.md）：新 App 起量
     events: z.object({
-      max_age_days: z.number().int().positive(), // 上架不超过多少天
-      min_age_days: z.number().int().positive(), // 上架太短的不看（继承旧版评分的重新上架、首发冲量）
-      min_ratings: z.number().int().positive(),
-      min_recent_ratio: z.number().min(0), // 近 7 天日均增速 / 上架以来日均增速，低于这个说明已经停涨
-      top_per_country: z.number().int().positive(), // 每个国家按日均增速取前多少个
       check_days: z.array(z.number().int().positive()), // 触发后第几天复核
-      held_ratio: z.number().positive(), // 复核时：触发以来的日均增速 ≥ 触发时日均增速 × 这个比例，算还在涨
+      rising: z.object({
+        min_age_days: z.number().int().positive(),
+        max_age_days: z.number().int().positive(),
+        min_ratings: z.number().int().positive(),
+        min_grossing_days: z.number().int().min(0), // 近 7 天在本品类畅销榜前 100 的天数下限
+        top_per_country: z.number().int().positive(), // 每个国家按近 7 天日均评分增速取前多少个
+        held_ratio: z.number().positive(),
+      }),
+      paid_new: z.object({
+        min_age_days: z.number().int().positive(),
+        max_age_days: z.number().int().positive(),
+        max_ratings: z.number().int().positive(),
+        paid_top: z.number().int().positive(),
+        grossing_top: z.number().int().positive(),
+        min_days: z.number().int().positive(),
+        top_per_country: z.number().int().positive(),
+        held_paid_top: z.number().int().positive(),
+        held_grossing_top: z.number().int().positive(),
+      }),
     }),
   }),
   flags: z.object({

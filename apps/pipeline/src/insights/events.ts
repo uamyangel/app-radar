@@ -1,7 +1,9 @@
 /**
  * 机会事件（docs/opportunity-method.md）。
- *   events      找事件（不调 AI）：上架一年内、日均评分增速在本国领先、近 7 天还在涨的新 App
- *   checks      复核（不调 AI）：触发后第 30 / 90 天，看它是否还在涨
+ *   events      找事件（不调 AI），两类：
+ *                 rising   起量且赚钱：上架两年内、在本品类畅销榜上、近 7 天日均评分增速在本国领先
+ *                 paid_new 付费新品：上架四个月内、评分还少，但稳定占住本品类付费榜或畅销榜前列
+ *   checks      复核（不调 AI）：触发后第 30 / 90 天，起量看增速有没有保持，付费新品看还在不在榜上
  *   eventcards  拆解（调 AI）：按「钱在哪、进得去吗、什么在变、赢家为什么赢、我们的切口」写卡片
  */
 import { GENRES, opportunityEvents } from "@app-radar/shared";
@@ -12,9 +14,15 @@ import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
 export const EVENT_CARD_VERSION = "event-card-v2"; // v2：正文不出现评论 id 和字段名，榜单写成中文
 
+export const EVENT_KINDS = ["rising", "paid_new"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+const KIND_ZH: Record<EventKind, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
+
+/** 榜单数字都是近 7 天、各品类榜（不含总榜）里的最好名次和在榜天数 */
 type Metrics = {
   age: number; ratings: number; per_day: number; per_day_7d: number | null; rank: number;
   rating_avg: number | null; best_rank: number | null; best_chart: string | null; suspicious: boolean | null; older_apps: string[];
+  paid_best?: number | null; paid_days?: number; grossing_best?: number | null; grossing_days?: number;
 };
 
 const intArray = (xs: number[]) => `{${xs.join(",")}}`;
@@ -25,88 +33,147 @@ export const chartZh = (c: unknown) => {
   const [g, t] = c.split(":");
   return `${Number(g) === 0 ? "总" : GENRES[Number(g)]?.zh ?? g}${CHART_ZH[t!] ?? t}`;
 };
+/** 给模型看的指标：榜单写中文，付费榜和畅销榜名次带上说明 */
+const metricsZh = (m: Metrics) => {
+  const { paid_best, paid_days, grossing_best, grossing_days, ...rest } = m;
+  return {
+    ...rest, best_chart: chartZh(m.best_chart),
+    近7天本品类付费榜: paid_best ? `最好第 ${paid_best}，在榜 ${paid_days} 天` : "不在榜",
+    近7天本品类畅销榜: grossing_best ? `最好第 ${grossing_best}，在榜 ${grossing_days} 天` : "不在榜",
+  };
+};
 const withChartZh = <T extends Record<string, unknown>>(rows: T[]) => rows.map((r) => ({ ...r, best_chart: chartZh(r.best_chart) }));
 
-/** 找事件：每个国家按日均评分增速取前 N 个，新出现的插入，已有的更新 latest_metrics */
+/** 近 7 天每个 App 在各品类付费榜、畅销榜的名次（按天取最好的），供两类事件共用 */
+const chartWindow = (countries: string[], paidTop: number, grossingTop: number) => sql`
+  c as (select max(snapshot_date) d from chart_snapshots),
+  daily as (
+    select cs.country, u.app_id, cs.snapshot_date,
+           min(u.rk) filter (where cs.chart_type = 'paid') paid, min(u.rk) filter (where cs.chart_type = 'grossing') gross
+    from chart_snapshots cs cross join c cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
+    where cs.snapshot_date > c.d - 7 and cs.genre_id <> 0 and cs.country = any(${pgTextArray(countries)}::text[])
+    group by 1, 2, 3),
+  ch as (select country, app_id, min(paid)::int paid_best, count(paid)::int paid_days, min(gross)::int grossing_best, count(gross)::int grossing_days,
+                count(*) filter (where paid <= ${paidTop} or gross <= ${grossingTop})::int top_days -- 付费新品：在付费榜或畅销榜前列的天数
+         from daily group by 1, 2)`;
+
+/** 找事件：两类各自筛选、各自排名，新出现的插入，已有的更新 latest_metrics */
 export async function runEvents(ctx: RunCtx) {
   const started = new Date();
-  const e = ctx.cfg.insights.events;
-  const genres = ctx.genres ?? ctx.cfg.insights.include_genres;
-  const rows = await ctx.db.execute<{ country: string; app_id: number; name: string; on: string } & Metrics>(sql`
-    with d as (select max(snapshot_date) d from app_rating_daily),
-    last as (select r.app_id, r.country, r.rating_count rc, r.rating_avg from app_rating_daily r, d where r.snapshot_date = d.d),
-    prev as (select r.app_id, r.country, r.rating_count rc from app_rating_daily r, d where r.snapshot_date = d.d - 7),
-    sig as (select distinct on (app_id, country) app_id, country, best_rank, best_chart, suspicious from app_signals order by app_id, country, snapshot_date desc),
-    base as (
-      select a.country, a.app_id, a.name, a.developer_id, a.release_date::date rel, d.d,
-             (d.d - a.release_date::date) age, l.rc, l.rating_avg,
-             l.rc::numeric / greatest(d.d - a.release_date::date, 1) per_day,
-             (l.rc - p.rc)::numeric / 7 per_day_7d,
-             s.best_rank, s.best_chart, s.suspicious
-      from apps a cross join d
-      join last l using (app_id, country) left join prev p using (app_id, country)
-      left join developers dv on dv.developer_id = a.developer_id
-      left join sig s using (app_id, country)
-      where a.release_date >= d.d - ${e.max_age_days}::int
-        and a.primary_genre_id = any(${intArray(genres)}::int[])
-        and a.country = any(${pgTextArray(ctx.countries)}::text[])
-        and coalesce(dv.type, 'normal') = 'normal'
-    ),
-    ranked as (
-      select b.*, row_number() over (partition by country order by per_day desc) rk from base b
-      where rc >= ${e.min_ratings} and age >= ${e.min_age_days}
-        and coalesce(per_day_7d / nullif(per_day, 0), 1) >= ${e.min_recent_ratio}
-    )
-    select r.country, r.app_id::float8 app_id, r.name, r.d::text "on", r.age, r.rc ratings, r.rating_avg::float8 rating_avg,
-           round(r.per_day, 1)::float8 per_day, round(r.per_day_7d, 1)::float8 per_day_7d, r.rk::int rank,
-           r.best_rank, r.best_chart, r.suspicious,
-           coalesce((select array_agg(distinct o.name) from apps o where o.developer_id = r.developer_id and o.app_id <> r.app_id
-                       and o.release_date < r.rel - 30 and o.rating_count >= 1000), '{}') older_apps
-    from ranked r where rk <= ${e.top_per_country} order by country, rk`);
-
-  const s = { found: rows.length, new: 0 };
-  for (const r of rows) {
-    const m: Metrics = {
-      age: r.age, ratings: r.ratings, per_day: r.per_day, per_day_7d: r.per_day_7d, rank: r.rank, rating_avg: r.rating_avg,
-      best_rank: r.best_rank, best_chart: r.best_chart, suspicious: r.suspicious, older_apps: r.older_apps,
-    };
-    const [x] = await ctx.db.insert(opportunityEvents)
-      .values({ kind: "rising", appId: r.app_id, country: r.country, detectedOn: r.on, firstMetrics: m, latestOn: r.on, latestMetrics: m })
-      .onConflictDoUpdate({
-        target: [opportunityEvents.kind, opportunityEvents.appId, opportunityEvents.country],
-        set: { latestOn: r.on, latestMetrics: m },
-      })
-      .returning({ fresh: sql<boolean>`xmax = 0` });
-    if (x?.fresh) { s.new++; log("events", `新事件 ${r.country} #${r.rank} ${r.name}（上架 ${r.age} 天，${r.ratings} 条评分，日均 ${r.per_day}）`); }
+  const s = { found: 0, new: 0, rising: 0, paid_new: 0 };
+  for (const kind of EVENT_KINDS) {
+    const rows = await findEvents(ctx, kind);
+    s[kind] = rows.length;
+    s.found += rows.length;
+    for (const r of rows) {
+      const m: Metrics = {
+        age: r.age, ratings: r.ratings, per_day: r.per_day, per_day_7d: r.per_day_7d, rank: r.rank, rating_avg: r.rating_avg,
+        best_rank: r.best_rank, best_chart: r.best_chart, suspicious: r.suspicious, older_apps: r.older_apps,
+        paid_best: r.paid_best, paid_days: r.paid_days, grossing_best: r.grossing_best, grossing_days: r.grossing_days,
+      };
+      const [x] = await ctx.db.insert(opportunityEvents)
+        .values({ kind, appId: r.app_id, country: r.country, detectedOn: r.on, firstMetrics: m, latestOn: r.on, latestMetrics: m })
+        .onConflictDoUpdate({
+          target: [opportunityEvents.kind, opportunityEvents.appId, opportunityEvents.country],
+          set: { latestOn: r.on, latestMetrics: m },
+        })
+        .returning({ fresh: sql<boolean>`xmax = 0` });
+      if (x?.fresh) {
+        s.new++;
+        const why = kind === "rising" ? `近 7 天日均 +${r.per_day_7d}，畅销榜最好第 ${r.grossing_best}` : `付费榜最好第 ${r.paid_best ?? "-"}，畅销榜最好第 ${r.grossing_best ?? "-"}`;
+        log("events", `新事件 ${KIND_ZH[kind]} ${r.country} #${r.rank} ${r.name}（上架 ${r.age} 天，${r.ratings} 条评分，${why}）`);
+      }
+    }
   }
-  log("events", `本次名单 ${s.found} 个，其中新事件 ${s.new} 个`);
+  log("events", `本次名单：起量且赚钱 ${s.rising} 个，付费新品 ${s.paid_new} 个，其中新事件 ${s.new} 个`);
   await recordStep(ctx, "events", started, s, "ok");
   return s;
 }
 
-/** 复核：触发后第 N 天，比较触发以来的日均增速和触发时的日均增速 */
+type Found = { country: string; app_id: number; name: string; on: string; paid_best: number | null; paid_days: number; grossing_best: number | null; grossing_days: number } & Omit<Metrics, "paid_best" | "paid_days" | "grossing_best" | "grossing_days">;
+
+async function findEvents(ctx: RunCtx, kind: EventKind) {
+  const genres = ctx.genres ?? ctx.cfg.insights.include_genres;
+  const r = ctx.cfg.insights.events.rising;
+  const p = ctx.cfg.insights.events.paid_new;
+  const age = kind === "rising" ? r : p;
+  // 起量：评分够多、在畅销榜上，按近 7 天日均评分增速排；付费新品：评分少、稳定占住付费榜或畅销榜前列，按在榜天数和名次排
+  const pick = kind === "rising"
+    ? sql`rc >= ${r.min_ratings} and coalesce(grossing_days, 0) >= ${r.min_grossing_days} and per_day_7d > 0`
+    : sql`coalesce(rc, 0) < ${p.max_ratings} and top_days >= ${p.min_days}`;
+  const order = kind === "rising"
+    ? sql`per_day_7d desc`
+    : sql`coalesce(paid_best, 999), coalesce(grossing_best, 999), age`;
+  const limit = kind === "rising" ? r.top_per_country : p.top_per_country;
+  return ctx.db.execute<Found>(sql`
+    with d as (select max(snapshot_date) d from app_rating_daily),
+    last as (select r.app_id, r.country, r.rating_count rc, r.rating_avg from app_rating_daily r, d where r.snapshot_date = d.d),
+    prev as (select r.app_id, r.country, r.rating_count rc from app_rating_daily r, d where r.snapshot_date = d.d - 7),
+    sig as (select distinct on (app_id, country) app_id, country, best_rank, best_chart, suspicious from app_signals order by app_id, country, snapshot_date desc),
+    ${chartWindow(ctx.countries, p.paid_top, p.grossing_top)},
+    base as (
+      select a.country, a.app_id, a.name, a.developer_id, a.release_date::date rel, d.d,
+             (d.d - a.release_date::date) age, l.rc, l.rating_avg,
+             coalesce(l.rc, 0)::numeric / greatest(d.d - a.release_date::date, 1) per_day,
+             (l.rc - pv.rc)::numeric / 7 per_day_7d,
+             s.best_rank, s.best_chart, s.suspicious, ch.paid_best, coalesce(ch.paid_days, 0) paid_days, ch.grossing_best, coalesce(ch.grossing_days, 0) grossing_days, coalesce(ch.top_days, 0) top_days
+      from apps a cross join d
+      left join last l using (app_id, country) left join prev pv using (app_id, country)
+      left join developers dv on dv.developer_id = a.developer_id
+      left join sig s using (app_id, country)
+      left join ch using (app_id, country)
+      where a.release_date >= d.d - ${age.max_age_days}::int and a.release_date <= d.d - ${age.min_age_days}::int
+        and a.primary_genre_id = any(${intArray(genres)}::int[])
+        and a.country = any(${pgTextArray(ctx.countries)}::text[])
+        and coalesce(dv.type, 'normal') = 'normal'
+    ),
+    ranked as (select b.*, row_number() over (partition by country order by ${order}) rk from base b where ${pick})
+    select r.country, r.app_id::float8 app_id, r.name, r.d::text "on", r.age, coalesce(r.rc, 0) ratings, r.rating_avg::float8 rating_avg,
+           round(r.per_day, 1)::float8 per_day, round(r.per_day_7d, 1)::float8 per_day_7d, r.rk::int rank,
+           r.best_rank, r.best_chart, r.suspicious, r.paid_best, r.paid_days, r.grossing_best, r.grossing_days,
+           coalesce((select array_agg(distinct o.name) from apps o where o.developer_id = r.developer_id and o.app_id <> r.app_id
+                       and o.release_date < r.rel - 30 and o.rating_count >= 1000), '{}') older_apps
+    from ranked r where rk <= ${limit} order by country, rk`);
+}
+
+/**
+ * 复核：触发后第 N 天。
+ *   rising   触发以来的日均评分增速 ≥ 触发时近 7 天日均增速 × held_ratio，算还在涨
+ *   paid_new 复核那天还在本品类付费榜前 held_paid_top 或畅销榜前 held_grossing_top，算站住了
+ */
 export async function runChecks(ctx: RunCtx) {
   const started = new Date();
   const e = ctx.cfg.insights.events;
   const s = { checked: 0, held: 0, faded: 0 };
   for (const days of e.check_days) {
-    const due = await ctx.db.execute<{ id: number; first: Metrics; detected_on: string; status: string; rc: number | null; on: string | null; best_rank: number | null; today: string }>(sql`
-      with d as (select max(snapshot_date) d from app_rating_daily)
-      select ev.id::float8 id, ev.first_metrics first, ev.detected_on::text detected_on, ev.status, l.rating_count rc, l.snapshot_date::text "on",
+    const due = await ctx.db.execute<{ id: number; kind: EventKind; first: Metrics; detected_on: string; status: string; rc: number | null; on: string | null; best_rank: number | null; today: string; paid: number | null; gross: number | null; charted: boolean }>(sql`
+      with d as (select max(snapshot_date) d from app_rating_daily), c as (select max(snapshot_date) d from chart_snapshots)
+      select ev.id::float8 id, ev.kind, ev.first_metrics first, ev.detected_on::text detected_on, ev.status, l.rating_count rc, l.snapshot_date::text "on",
              (select best_rank from app_signals x where x.app_id = ev.app_id and x.country = ev.country order by snapshot_date desc limit 1) best_rank,
-             d.d::text today
-      from opportunity_events ev cross join d
+             d.d::text today, k.paid, k.gross, k.charted
+      from opportunity_events ev cross join d cross join c
       left join lateral (select rating_count, snapshot_date from app_rating_daily r where r.app_id = ev.app_id and r.country = ev.country
                          order by snapshot_date desc limit 1) l on true
+      left join lateral (
+        select min(u.rk) filter (where cs.chart_type = 'paid')::int paid, min(u.rk) filter (where cs.chart_type = 'grossing')::int gross, count(*) > 0 charted
+        from chart_snapshots cs cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
+        where cs.snapshot_date = c.d and cs.country = ev.country and cs.genre_id <> 0 and u.app_id = ev.app_id) k on true
       where ev.detected_on <= d.d - ${days}::int and not ev.checks ? ${String(days)}
         and ev.country = any(${pgTextArray(ctx.countries)}::text[])`);
     for (const ev of due) {
       const since = (Date.parse(ev.today) - Date.parse(ev.detected_on)) / 86_400_000;
-      // 一周以上没有评分数据，说明已经掉出我们跟踪的榜单
-      const dropped = ev.on === null || Date.parse(ev.today) - Date.parse(ev.on) > 7 * 86_400_000;
       const perDay = ev.rc === null ? null : Math.round(((ev.rc - ev.first.ratings) / Math.max(since, 1)) * 10) / 10;
-      const held = !dropped && perDay !== null && perDay >= ev.first.per_day * e.held_ratio;
-      const check = { on: ev.today, ratings: ev.rc, per_day_since: perDay, best_rank: ev.best_rank, dropped, held };
+      let dropped: boolean, held: boolean;
+      if (ev.kind === "paid_new") {
+        dropped = !ev.charted;
+        held = (ev.paid ?? 999) <= e.paid_new.held_paid_top || (ev.gross ?? 999) <= e.paid_new.held_grossing_top;
+      } else {
+        // 一周以上没有评分数据，说明已经掉出我们跟踪的榜单
+        dropped = ev.on === null || Date.parse(ev.today) - Date.parse(ev.on) > 7 * 86_400_000;
+        const base = ev.first.per_day_7d ?? ev.first.per_day;
+        held = !dropped && perDay !== null && perDay >= base * e.rising.held_ratio;
+      }
+      const check = { on: ev.today, ratings: ev.rc, per_day_since: perDay, best_rank: ev.best_rank, paid_rank: ev.paid, grossing_rank: ev.gross, dropped, held };
       const status = ev.status === "skip" ? "skip" : held ? "held" : "faded";
       await ctx.db.execute(sql`
         update opportunity_events set checks = checks || jsonb_build_object(${String(days)}::text, ${JSON.stringify(check)}::jsonb), status = ${status}
@@ -115,7 +182,7 @@ export async function runChecks(ctx: RunCtx) {
       if (held) s.held++; else s.faded++;
     }
   }
-  log("checks", `复核 ${s.checked} 个：还在涨 ${s.held}，已停涨 ${s.faded}`);
+  log("checks", `复核 ${s.checked} 个：站住 ${s.held}，没站住 ${s.faded}`);
   await recordStep(ctx, "checks", started, s, "ok");
   return s;
 }
@@ -143,7 +210,11 @@ export type EventCard = z.infer<typeof EventCardSchema>;
 
 const SYSTEM = `你是应用市场的产品机会分析师，工作方式和 Sensor Tower、AppMagic 的研究员以及系统挑品类的应用工作室一样：先看钱和用户往哪里流，再拆解赢的人为什么赢，最后找一个小团队能做的切口。评论只用来解释现象和当证据。
 
-给你一个数据事件：一个上架不到一年的 App，日均评分增速在这个国家的新 App 里排在前列（event）。还给你：这个 App 的商店信息（app）、近两周的评分数（ratings_daily）、它的评论（reviews）、同一细分场景里的其他 App（scene_apps，互为替代品）、场景的开放度（openness）、同场景用户提到换用或竞品的评论摘录（switching）、别国同场景的情况（other_markets）、同一开发者更早的产品（event.older_apps）。
+给你一个数据事件（event），是下面两类之一：
+- 起量且赚钱：上架两年内的 App，在本品类畅销榜上，近 7 天日均评分增速在这个国家排在前列。
+- 付费新品：上架四个月内、评分还很少的 App，但近 7 天稳定占住本品类付费榜或畅销榜前列，多数是个人或小团队做的。评分少是这一类的常态，不能因此判为噪声。要回答的是谁在为它付钱、付的是什么、小团队能不能做同类或相邻的产品。各国、各品类付费榜前十对应的销量差别很大，中国区小品类付费榜前列可能每天只要几单，所以不要据此推断收入，只能说明有人愿意付钱。
+
+还给你：这个 App 的商店信息（app）、近两周的评分数（ratings_daily）、它的评论（reviews）、同一细分场景里的其他 App（scene_apps，互为替代品）、场景的开放度（openness）、同场景用户提到换用或竞品的评论摘录（switching）、别国同场景的情况（other_markets）、同一开发者更早的产品（event.older_apps）。
 
 评分数大致随下载量增长，但各 App 比例差很多；畅销榜名次代表在赚钱，免费榜名次代表下载多。不要换算成下载量或收入金额。
 
@@ -156,8 +227,8 @@ const SYSTEM = `你是应用市场的产品机会分析师，工作方式和 Sen
 6. 我们的切口：最多 2 个，小团队能做。每个写清人群、定位、和赢家的差别、获客路径、在位者为什么不会马上跟进。切口可以是：搬到别的国家、切出更窄的人群、换收钱方式、在体验更差的在位者那边抢用户。说不出站得住的切口就不要硬写。
 
 先下结论 verdict：
-- follow（值得跟进）：起量是真的，原因说得清，而且有一个小团队能做、站得住的切口
-- watch（观察）：起量是真的，但切口还说不清，或者要看它能不能持续（等 30 / 90 天复核）
+- follow（值得跟进）：信号是真的（真在起量，或真有人持续付钱），原因说得清，而且有一个小团队能做、站得住的切口
+- watch（观察）：信号是真的，但切口还说不清，或者要看它能不能持续（等 30 / 90 天复核）
 - skip（噪声）：刷量或激励换评分、灰色或违规（盗版内容、规避监管）、其实是大公司或成熟品牌的新产品、继承老版本的重新上架、纯买量的换皮产品且没有可学的东西
 
 只输出 JSON（简体中文）：
@@ -183,7 +254,7 @@ const SYSTEM = `你是应用市场的产品机会分析师，工作方式和 Sen
 - 每个字段 1–3 句，只写改变判断的信息，不要罗列所有数字。`;
 export const eventCardBench = { SYSTEM };
 
-type EventRow = { id: number; app_id: number; country: string; first: Metrics; latest: Metrics; detected_on: string };
+type EventRow = { id: number; kind: EventKind; app_id: number; country: string; first: Metrics; latest: Metrics; detected_on: string };
 
 /** 写卡片的输入 */
 export async function eventCardInput(db: RunCtx["db"], ev: EventRow) {
@@ -243,8 +314,8 @@ export async function eventCardInput(db: RunCtx["db"], ev: EventRow) {
 
   const input = {
     event: {
-      kind: "新 App 起量", country: ev.country, detected_on: ev.detected_on,
-      at_detection: { ...ev.first, best_chart: chartZh(ev.first.best_chart) }, latest: { ...ev.latest, best_chart: chartZh(ev.latest.best_chart) },
+      kind: KIND_ZH[ev.kind], country: ev.country, detected_on: ev.detected_on,
+      at_detection: metricsZh(ev.first), latest: metricsZh(ev.latest),
     },
     app: { ...app, genre: GENRES[app?.genre ?? 0]?.zh, developer_id: undefined },
     scene, ratings_daily: ratingsDaily, scene_apps: sceneApps, openness, switching, other_markets: otherMarkets, reviews,
@@ -257,7 +328,7 @@ export async function runEventCards(ctx: RunCtx) {
   const started = new Date();
   const s = { candidates: 0, written: 0, failed: 0, follow: 0, watch: 0, skip: 0 };
   const todo = await ctx.db.execute<EventRow>(sql`
-    select id::float8 id, app_id::float8 app_id, country, first_metrics first, latest_metrics latest, detected_on::text detected_on
+    select id::float8 id, kind, app_id::float8 app_id, country, first_metrics first, latest_metrics latest, detected_on::text detected_on
     from opportunity_events
     where (card is null or card_version <> ${EVENT_CARD_VERSION}) and country = any(${pgTextArray(ctx.countries)}::text[])
     order by detected_on desc, (latest_metrics->>'rank')::int`);

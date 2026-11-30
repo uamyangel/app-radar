@@ -14,4 +14,17 @@ echo "从 Railway 导出…"
 pg_dump "${REMOTE}${SEP}sslmode=require" --format=custom --no-owner --no-privileges --schema=public --schema=drizzle -f "$DUMP"
 echo "导入本地 $LOCAL …"
 pg_restore --no-owner --no-privileges --clean --if-exists -d "$LOCAL" "$DUMP"
+# --clean 会重建表，--no-privileges 不带授权：本地前端用的两个角色要重新授权，否则查询报 relation does not exist
+psql "$LOCAL" -q -v ON_ERROR_STOP=1 <<'SQL'
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'app_radar_ro') then
+    grant usage on schema public to app_radar_ro;
+    grant select on all tables in schema public to app_radar_ro;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'app_radar_feedback') then
+    grant usage on schema public to app_radar_feedback;
+    grant select, insert, update, delete on feedback, favorites, favorite_reviews, seen to app_radar_feedback;
+  end if;
+end $$;
+SQL
 psql "$LOCAL" -Atc "select 'reviews ' || count(*) from reviews union all select 'apps ' || count(*) from apps"
