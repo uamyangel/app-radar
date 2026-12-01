@@ -18,8 +18,13 @@ export async function loadSnapshots(ctx: Ctx) {
   return rows as { country: Country; genreId: number; chartType: (typeof ctx.charts)[number]; appIds: number[] }[];
 }
 
+/** 追踪名单（config.yaml 的 watch）里在这个国家上架的 App */
+export function watchIds(cfg: Pick<Ctx["cfg"], "watch">, cc: Country): number[] {
+  return cfg.watch.filter((w) => w.countries.includes(cc)).map((w) => w.id);
+}
+
 /**
- * App 详情阶段：当天出现在榜单里的所有 App，按国家批量 lookup，
+ * App 详情阶段：当天出现在榜单里的所有 App 加上追踪名单，按国家批量 lookup，
  * upsert apps（first_seen 只在首次插入时写），并写当天的评分快照。
  */
 export async function runApps(ctx: Ctx) {
@@ -30,7 +35,7 @@ export async function runApps(ctx: Ctx) {
   if (snaps.length === 0) job.error("当天没有榜单快照，先跑 charts 阶段");
 
   for (const cc of ctx.countries) {
-    const ids = [...new Set(snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds))];
+    const ids = [...new Set([...snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds), ...watchIds(ctx.cfg, cc)])];
     s.apps_requested += ids.length;
     const size = ctx.cfg.lookup_batch_size;
     for (let i = 0; i < ids.length; i += size) {

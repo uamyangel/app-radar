@@ -14,6 +14,28 @@ reviews:
   backfill_daily_cap: 200 # 每个国家每天最多回填 200 个 App（首日单国约 3 小时）
   web_min_interval_ms: 3000
   rss_fallback: true
+# 追踪名单（2026-12-01，x-camera 竞品）：不管在不在榜、排第几，每天更新详情和评分、采集评论；
+# 首次进入时回填（和其他 App 一样翻 backfill_pages、max_pages_per_day 中较大的页数）。
+# 只写 lookup 实测上架的国家。进不进 AI 分析仍按 insights 的品类白名单和开发者名单判断
+watch:
+  - { id: 6759357866, countries: [us] }          # Superpose
+  - { id: 6755207657, countries: [jp, us] }      # Pose Genius
+  - { id: 6780748437, countries: [cn, jp, us] }  # PoseCam
+  - { id: 6749303003, countries: [jp, us] }      # WayShot
+  - { id: 6799978162, countries: [cn, jp, us] }  # Empose
+  - { id: 6779983641, countries: [jp, us] }      # Photogenik
+  - { id: 6795284012, countries: [cn, jp, us] }  # Onpose
+  - { id: 6819994673, countries: [jp, us] }      # Pozea
+  - { id: 6791251208, countries: [cn, jp, us] }  # MELPI
+  - { id: 6786667539, countries: [jp, us] }      # Muse
+  - { id: 6751240418, countries: [cn, jp, us] }  # Doka相机
+  - { id: 6757261831, countries: [cn] }          # 伯虎光影
+  - { id: 6747797499, countries: [cn, jp, us] }  # 构图大师 / ComposeAI
+  - { id: 6788190708, countries: [cn, jp, us] }  # 灵感构图相机
+  - { id: 6828195283, countries: [cn, jp, us] }  # CueCam
+  - { id: 6799760170, countries: [cn, jp, us] }  # Pralo
+  - { id: 6763737180, countries: [cn, jp, us] }  # YoungPhoto
+  - { id: 6479338276, countries: [cn] }          # 可颂（社交 6005，开发者在 platform 名单：只采集，不进 AI 分析）
 http:
   requests_per_second: 1
   max_retries: 4

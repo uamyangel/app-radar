@@ -21,6 +21,17 @@ export async function rankedScope(ctx: Ctx): Promise<Map<Country, [number, numbe
   return out;
 }
 
+/**
+ * 评论阶段一个国家的采集顺序：追踪名单在最前（不受名次限制，时间不够时最后才被截掉），再按名次；
+ * 其余在榜的 App 是长尾（追踪名单里的不算长尾，每天都抓）。
+ */
+export function reviewLists(watched: number[], ranked: number[], onChart: number[], onRotation: (id: number) => boolean) {
+  const daily = [...new Set([...watched, ...ranked])];
+  const dailySet = new Set(daily);
+  const tail = [...new Set(onChart)].filter((id) => !dailySet.has(id) && onRotation(id));
+  return { daily, tail };
+}
+
 /** 本周一（北京时间）的日期，作为周度 AI 内容的 week_start */
 export function weekStartOf(date: string): string {
   const d = new Date(`${date}T00:00:00Z`);

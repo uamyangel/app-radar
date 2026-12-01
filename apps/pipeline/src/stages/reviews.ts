@@ -4,14 +4,14 @@ import {
   parseRssReviews, parseWebReviews, rssReviewsUrl, WEB_HEADERS, webReviewsUrl, type ReviewItem,
 } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
-import { rankedScope } from "./scope.ts";
-import { loadSnapshots } from "./apps.ts";
+import { rankedScope, reviewLists } from "./scope.ts";
+import { loadSnapshots, watchIds } from "./apps.ts";
 import { appFilters, decide, onRotation, syncDevelopers } from "../insights.ts";
 
 /** analyze：在 AI 分析范围内（品类白名单 + 开发者为 major / normal）；longTail：榜单靠后的 App，按周轮转 */
 type Task = { cc: Country; appId: number; backfill: boolean; seenBefore: boolean; analyze: boolean; longTail: boolean };
 type Stats = {
-  apps_in_scope: number; games_skipped: number; fetch_only: number; long_tail: number; apps_done: number; backfill_tasks: number;
+  apps_in_scope: number; watched: number; games_skipped: number; fetch_only: number; long_tail: number; apps_done: number; backfill_tasks: number;
   web_requests: number; web_retries: number; web_failed_apps: number; web_404: number; stopped_at_known: number; hit_page_cap: number;
   rss_fallback_apps: number; rss_fallback_nonempty: number; web_dup_items: number; est_reviews_per_day: number;
   reviews_fetched: number; reviews_new: number; reviews_updated: number; stopped_by_deadline: boolean;
@@ -19,7 +19,7 @@ type Stats = {
 
 /**
  * 评论阶段。
- * 范围：总榜和核心品类前 top_n_core、次要品类前 top_n_secondary（去重），排除游戏。
+ * 范围：追踪名单，加上总榜和核心品类前 top_n_core、次要品类前 top_n_secondary（去重），排除游戏。
  * 来源：apps.apple.com 网页接口按时间倒序翻页，遇到已入库的评论就停（增量）；
  *       网页接口失败时用 RSS 兜底（RSS 实测大面积返回空数据，见 docs/m0-report.md）。
  * 回填：App 首次进入范围时最多翻 backfill_pages 页，每个国家每天最多 backfill_daily_cap 个。
@@ -28,7 +28,7 @@ export async function runReviews(ctx: Ctx) {
   const job = await new Job(ctx, "reviews").start();
   const rc = ctx.cfg.reviews;
   const s: Stats = {
-    apps_in_scope: 0, games_skipped: 0, fetch_only: 0, long_tail: 0, apps_done: 0, backfill_tasks: 0,
+    apps_in_scope: 0, watched: 0, games_skipped: 0, fetch_only: 0, long_tail: 0, apps_done: 0, backfill_tasks: 0,
     web_requests: 0, web_retries: 0, web_failed_apps: 0, web_404: 0, stopped_at_known: 0, hit_page_cap: 0,
     rss_fallback_apps: 0, rss_fallback_nonempty: 0, web_dup_items: 0, est_reviews_per_day: 0,
     reviews_fetched: 0, reviews_new: 0, reviews_updated: 0, stopped_by_deadline: false,
@@ -40,7 +40,7 @@ export async function runReviews(ctx: Ctx) {
   const tasks = ctx.limit ? all.slice(0, ctx.limit) : all;
   s.apps_in_scope = tasks.length;
   s.backfill_tasks = tasks.filter((t) => t.backfill).length;
-  log("reviews", `范围内 ${tasks.length} 个 App（长尾 ${s.long_tail}，只抓不分析 ${s.fetch_only}，排除游戏 ${s.games_skipped}），其中回填 ${s.backfill_tasks} 个`);
+  log("reviews", `范围内 ${tasks.length} 个 App（追踪名单 ${s.watched}，长尾 ${s.long_tail}，只抓不分析 ${s.fetch_only}，排除游戏 ${s.games_skipped}），其中回填 ${s.backfill_tasks} 个`);
 
   for (const [i, t] of tasks.entries()) {
     if (Date.now() > ctx.deadline) { s.stopped_by_deadline = true; break; }
@@ -146,7 +146,8 @@ async function anyKnown(ctx: Ctx, ids: string[]): Promise<boolean> {
  * 评论采集范围（抓取和 AI 处理分开：除游戏外都抓，AI 只处理白名单内的）：
  *   每日：各榜前 top_n_core / top_n_secondary（按最好名次排序）
  *   长尾：当天在榜的其他 App，按 ID 轮转，每 long_tail_rotation_days 天轮到一次
- *   游戏不抓（SPEC 非目标）；回填名额只给 AI 分析范围内的 App
+ *   追踪名单（config.yaml 的 watch）：不管在不在榜、排第几，每天都抓，排在最前
+ *   游戏不抓（SPEC 非目标）；回填名额只给 AI 分析范围内的 App 和追踪名单
  */
 async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const rc = ctx.cfg.reviews;
@@ -157,11 +158,15 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const tasks: Task[] = [];
 
   for (const cc of ctx.countries) {
-    // 每日范围按名次排序在前；长尾在后，时间不够时先截掉的是长尾
-    const daily = (scope.get(cc) ?? []).map(([id]) => id);
+    // 追踪名单在最前，每日范围按名次排序在后；长尾最后，时间不够时先截掉的是长尾
+    const watched = new Set(watchIds(ctx.cfg, cc));
+    const { daily, tail } = reviewLists(
+      [...watched],
+      (scope.get(cc) ?? []).map(([id]) => id),
+      snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds),
+      (id) => onRotation(id, ctx.date, ctx.cfg.insights.long_tail_rotation_days),
+    );
     const dailySet = new Set(daily);
-    const tail = [...new Set(snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds))]
-      .filter((id) => !dailySet.has(id) && onRotation(id, ctx.date, ctx.cfg.insights.long_tail_rotation_days));
     const list = [...daily, ...tail];
     if (list.length === 0) continue;
 
@@ -184,9 +189,11 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
       const analyze = d === "analyze";
       if (!analyze) s.fetch_only++; // 白名单外品类、品牌、内容、平台：照抓，AI 不处理
       const longTail = !dailySet.has(appId);
-      const backfill = ctx.db !== null && analyze && !backfilled.has(appId) && budget > 0;
+      // 追踪名单不管在不在 AI 分析范围内都回填（排在最前，先占名额）
+      const backfill = ctx.db !== null && (analyze || watched.has(appId)) && !backfilled.has(appId) && budget > 0;
       if (backfill) budget--;
       if (longTail) s.long_tail++;
+      if (watched.has(appId)) s.watched++;
       tasks.push({ cc, appId, backfill, seenBefore: seen.has(appId), analyze, longTail });
     }
   }
