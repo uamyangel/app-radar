@@ -2,6 +2,13 @@
 import { z } from "zod";
 import type { ChartType, Country } from "@app-radar/shared";
 
+/**
+ * Apple 返回的 JSON 一律走这里：去掉字符串里的 NUL（\u0000）。
+ * Postgres 的 text 存不了 0x00，2026-11-30 中国区一条评论正文带了它，整批插入报错，当天该国剩下的 App 全没抓
+ */
+const parseJson = (text: string): unknown =>
+  JSON.parse(text, (_k, v) => (typeof v === "string" && v.includes("\u0000") ? v.replaceAll("\u0000", "") : v));
+
 const label = z.object({ label: z.string() });
 /** RSS 的 entry 在只有一条时是对象，多条时是数组 */
 const oneOrMany = <T extends z.ZodTypeAny>(s: T) =>
@@ -24,7 +31,7 @@ const LegacyFeed = z.object({ feed: z.object({ entry: oneOrMany(LegacyEntry) }) 
 
 export type ChartEntry = { appId: number; genreId: number | null };
 export function parseLegacyChart(text: string): ChartEntry[] {
-  return LegacyFeed.parse(JSON.parse(text)).feed.entry.map((e) => ({
+  return LegacyFeed.parse(parseJson(text)).feed.entry.map((e) => ({
     appId: Number(e.id.attributes["im:id"]),
     genreId: e.category ? Number(e.category.attributes["im:id"]) : null,
   }));
@@ -41,7 +48,7 @@ const MarketingFeed = z.object({
   }),
 });
 export function parseMarketingChart(text: string): ChartEntry[] {
-  return MarketingFeed.parse(JSON.parse(text)).feed.results.map((r) => ({
+  return MarketingFeed.parse(parseJson(text)).feed.results.map((r) => ({
     appId: Number(r.id),
     genreId: r.genres?.[0] ? Number(r.genres[0].genreId) : null,
   }));
@@ -89,7 +96,7 @@ const stripQuery = (u?: string) => (u ? u.replace(/\?uo=\d+$/, "") : null);
 
 /** 返回解析成功的 App 和解析失败的条数（单条失败不影响整体） */
 export function parseLookup(text: string): { apps: AppInfo[]; invalid: number } {
-  const { results } = LookupResponse.parse(JSON.parse(text));
+  const { results } = LookupResponse.parse(parseJson(text));
   const apps: AppInfo[] = [];
   let invalid = 0;
   for (const raw of results) {
@@ -138,7 +145,7 @@ const int = (s?: { label: string }) => (s && /^-?\d+$/.test(s.label) ? Number(s.
 /** 没有 im:rating 的条目（可能是 App 自身信息）直接跳过 */
 export function parseRssReviews(text: string): ReviewItem[] {
   const out: ReviewItem[] = [];
-  for (const raw of RssReviewFeed.parse(JSON.parse(text)).feed.entry) {
+  for (const raw of RssReviewFeed.parse(parseJson(text)).feed.entry) {
     const r = RssReview.safeParse(raw);
     if (!r.success) continue;
     const e = r.data;
@@ -172,7 +179,7 @@ const WebReviews = z.object({
   ),
 });
 export function parseWebReviews(text: string): { items: ReviewItem[]; hasNext: boolean } {
-  const d = WebReviews.parse(JSON.parse(text));
+  const d = WebReviews.parse(parseJson(text));
   return {
     hasNext: Boolean(d.next),
     items: d.data.map((x) => ({

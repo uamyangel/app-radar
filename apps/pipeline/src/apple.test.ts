@@ -38,6 +38,13 @@ test("网页评论：解析字段和是否有下一页", () => {
   assert.equal(parseWebReviews(JSON.stringify({ data: [] })).hasNext, false);
 });
 
+test("网页评论：去掉 Postgres 存不了的 NUL 字符", () => {
+  const d = { data: [{ id: "6", attributes: { date: "2026-11-30T02:00:00Z", rating: 5, title: "a\u0000b", review: "好\u0000用" } }] };
+  const r = parseWebReviews(JSON.stringify(d));
+  assert.equal(r.items[0]!.title, "ab");
+  assert.equal(r.items[0]!.content, "好用");
+});
+
 test("lookup：单条不合法不影响其他条目，评分保留两位小数", () => {
   const d = { resultCount: 2, results: [{ wrapperType: "software", trackId: 1, trackName: "A", averageUserRating: 4.52711, genreIds: ["6007", "6000"], trackViewUrl: "https://apps.apple.com/us/app/a/id1?uo=4" }, { trackId: "bad" }] };
   const r = parseLookup(JSON.stringify(d));

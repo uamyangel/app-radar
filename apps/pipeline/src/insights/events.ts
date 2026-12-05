@@ -108,14 +108,17 @@ async function findEvents(ctx: RunCtx, kind: EventKind) {
   return ctx.db.execute<Found>(sql`
     with d as (select max(snapshot_date) d from app_rating_daily),
     last as (select r.app_id, r.country, r.rating_count rc, r.rating_avg from app_rating_daily r, d where r.snapshot_date = d.d),
-    prev as (select r.app_id, r.country, r.rating_count rc from app_rating_daily r, d where r.snapshot_date = d.d - 7),
+    -- 基准取 7 天前；那天缺数据（采集漏跑过）就往前找，最多 10 天前，按实际相隔天数折算
+    prev as (select distinct on (r.app_id, r.country) r.app_id, r.country, r.rating_count rc, r.snapshot_date pd
+             from app_rating_daily r, d where r.snapshot_date between d.d - 10 and d.d - 7 and r.rating_count is not null
+             order by r.app_id, r.country, r.snapshot_date desc),
     sig as (select distinct on (app_id, country) app_id, country, best_rank, best_chart, suspicious from app_signals order by app_id, country, snapshot_date desc),
     ${chartWindow(ctx.countries, p.paid_top, p.grossing_top)},
     base as (
       select a.country, a.app_id, a.name, a.developer_id, a.release_date::date rel, d.d,
              (d.d - a.release_date::date) age, l.rc, l.rating_avg,
              coalesce(l.rc, 0)::numeric / greatest(d.d - a.release_date::date, 1) per_day,
-             (l.rc - pv.rc)::numeric / 7 per_day_7d,
+             (l.rc - pv.rc)::numeric / (d.d - pv.pd) per_day_7d,
              s.best_rank, s.best_chart, s.suspicious, ch.paid_best, coalesce(ch.paid_days, 0) paid_days, ch.grossing_best, coalesce(ch.grossing_days, 0) grossing_days, coalesce(ch.top_days, 0) top_days
       from apps a cross join d
       left join last l using (app_id, country) left join prev pv using (app_id, country)

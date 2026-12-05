@@ -1,11 +1,13 @@
 /**
  * 用法：
  *   pnpm pipeline run [--stage charts|apps|reviews|signals|classify|summaries|briefs|collect|ai|daily] [--country us,jp] [--genre 0,6007]
- *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--allow-peak]
+ *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--allow-peak] [--skip-if-done]
+ *   --skip-if-done：这些国家今天（北京时间）已经采完（signals 已写入）就直接退出。给一天触发多次的定时任务用
  *   pnpm pipeline report      打印各表行数、体积和最近的 job_runs
  */
 import { parseArgs } from "node:util";
-import { CHART_TYPES, COUNTRY_CODES, todayInTz, type ChartType, type Country } from "@app-radar/shared";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { appSignals, CHART_TYPES, COUNTRY_CODES, todayInTz, type ChartType, type Country } from "@app-radar/shared";
 import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";
 import type { Ctx } from "./context.ts";
@@ -46,6 +48,7 @@ async function main() {
       "max-minutes": { type: "string", default: "330" },
       limit: { type: "string" },
       "allow-peak": { type: "boolean", default: false },
+      "skip-if-done": { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
     },
   });
@@ -87,6 +90,17 @@ async function main() {
     mem: {},
   };
 
+  // signals 是采集的最后一步，前面阶段失败也会跑，有它就说明今天这一轮跑完了
+  if (values["skip-if-done"] && ctx.db) {
+    const [r] = await ctx.db.select({ n: sql<number>`count(distinct ${appSignals.country})::int` }).from(appSignals)
+      .where(and(eq(appSignals.snapshotDate, ctx.date), inArray(appSignals.country, ctx.countries)));
+    if ((r?.n ?? 0) >= ctx.countries.length) {
+      console.log(`${ctx.date} ${ctx.countries.join(",")} 已经采完，这次跳过`);
+      await conn?.client.end();
+      return;
+    }
+  }
+
   let failed = false;
   try {
     for (const st of stages) {
@@ -99,8 +113,10 @@ async function main() {
         const job = ctx.current;
         if (job && job.stage === st) {
           const cause = (e as { cause?: unknown }).cause;
-          const msg = e instanceof Error ? e.message.split("\n")[0] : String(e);
-          job.error(`未处理的异常：${msg}${cause ? ` ← ${String((cause as Error).message ?? cause)}` : ""}`.slice(0, 800));
+          // 原因放前面：drizzle 的 message 是整条 SQL（批量插入时几千字），放后面会被截掉（2026-11-30 那次就只剩 SQL）
+          const msg = e instanceof Error ? e.message.split("\n")[0]! : String(e);
+          const why = cause ? String((cause as Error).message ?? cause) : "";
+          job.error(`未处理的异常：${why ? `${why} ← ` : ""}${msg}`.slice(0, 800));
           await job.finish("failed").catch(() => {});
         } else {
           console.error(e);
