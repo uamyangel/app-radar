@@ -113,7 +113,7 @@ function OppItem({ r, country, genreName, state }: { r: OppRow; country: string;
       {c?.verdict === "build" && c.angle && <p className="mt-1 text-sm text-ink-2"><span className="text-ink-3">切入：</span>{c.angle}</p>}
       <div className="mt-2"><KeyNumbers m={r.metrics} /></div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <FeedbackButtons key={`${r.needId}-${r.feedback?.verdict ?? ""}`} needId={r.needId} country={country} initial={r.feedback} />
+        <FeedbackButtons key={`${r.needId}-${r.feedback?.verdict ?? ""}`} endpoint="/api/feedback" keys={{ needId: r.needId, country }} invalidate={["/api/opps", `/api/needs/${r.needId}`]} initial={r.feedback} />
         <span className="mx-1 h-4 w-px bg-line" />
         {r.hostApps.map((h) => (
           <span key={h.appId} className="flex items-center gap-1 text-xs text-ink-3" title={`${h.name}：${h.mentions} 条提到（共分析 ${h.analyzed} 条）`}>

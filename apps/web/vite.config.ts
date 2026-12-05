@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { parse } from "yaml";
 import { defineConfig, type Plugin } from "vite";
 
-/** 构建时读取仓库根目录的 config.yaml，只把前端需要的阈值和品类白名单暴露为 virtual:app-config */
+/** 构建时读取仓库根目录的 config.yaml，只把前端需要的阈值、品类白名单和追踪名单暴露为 virtual:app-config */
 function appConfig(): Plugin {
   const file = resolve(__dirname, "../../config.yaml");
   const id = "virtual:app-config";
@@ -23,9 +23,11 @@ function appConfig(): Plugin {
       const signals = cfg.insights?.signals;
       const includeGenres = cfg.insights?.include_genres;
       if (!signals || !Array.isArray(includeGenres)) throw new Error("config.yaml 缺少 insights.signals 或 insights.include_genres");
+      const watch = (cfg.watch ?? []) as { id: number; countries: string[] }[];
       return `export const flags = ${JSON.stringify(flags)};
 export const signals = ${JSON.stringify(signals)};
-export const includeGenres = ${JSON.stringify(includeGenres)};`;
+export const includeGenres = ${JSON.stringify(includeGenres)};
+export const watch = ${JSON.stringify(watch.map((w) => ({ id: w.id, countries: w.countries })))};`;
     },
   };
 }

@@ -1,4 +1,4 @@
-import { appRatingDaily, apps, chartSnapshots, type Country } from "@app-radar/shared";
+import { appRatingDaily, apps, appVersions, chartSnapshots, type Country } from "@app-radar/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { lookupUrl, parseLookup, type AppInfo } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
@@ -83,4 +83,9 @@ async function saveApps(ctx: Ctx, cc: Country, list: AppInfo[]) {
       target: [appRatingDaily.appId, appRatingDaily.country, appRatingDaily.snapshotDate],
       set: { ratingAvg: ex("rating_avg"), ratingCount: ex("rating_count") },
     });
+  // 版本历史：只在出现新版本时多一行
+  const versions = list.filter((a) => a.version).map((a) => ({
+    appId: a.appId, country: cc, version: a.version!, versionDate: a.versionDate, releaseNotes: a.releaseNotes, firstSeen: ctx.date,
+  }));
+  if (versions.length) await db.insert(appVersions).values(versions).onConflictDoNothing();
 }

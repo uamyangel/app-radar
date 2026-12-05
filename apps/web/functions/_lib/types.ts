@@ -163,7 +163,7 @@ export type EventRow = {
   id: number; kind: EventKind; appId: number; name: string; developer: string | null; iconUrl: string | null; genreId: number; sceneName: string | null;
   detectedOn: string; first: EventMetrics; latestOn: string; latest: EventMetrics;
   status: "watching" | "held" | "faded" | "skip"; checks: Record<string, EventCheck>;
-  card: EventCard | null; cardAt: string | null; quotes: EventQuote[];
+  card: EventCard | null; cardAt: string | null; quotes: EventQuote[]; feedback: Feedback | null;
 };
 export type EventsResp = { counts: { follow: number; watch: number; skip: number; pending: number }; rows: EventRow[] };
 
@@ -193,3 +193,17 @@ export const SEEN_KINDS = ["need", "lead", "quote"] as const;
 export type SeenKind = (typeof SEEN_KINDS)[number];
 /** key -> 看的时候的版本（没有版本为 null）；不在里面的就是没看过 */
 export type SeenResp = { seen: Record<string, string | null> };
+
+// ───────── 追踪名单 ─────────
+export type WatchApp = {
+  appId: number; name: string; developer: string | null; iconUrl: string | null; price: number | null; currency: string | null;
+  ratingAvg: number | null; ratingCount: number | null; releaseDate: string | null; version: string | null; versionDate: string | null;
+  /** 评分增量和实际相隔天数（基准是 7 天前，没有就用最早有记录的一天） */
+  ratingsAdded: number | null; addedDays: number | null;
+  bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; reviews7d: number;
+};
+export type WatchFeedItem = {
+  kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
+  rating: number | null; title: string | null; lang: string | null;
+};
+export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[] };

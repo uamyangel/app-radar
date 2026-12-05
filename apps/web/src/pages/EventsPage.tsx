@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { EventCheck, EventRow, EventsResp, EventVerdict, MetaResp } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
+import { FeedbackButtons } from "../components/FeedbackButtons.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 
@@ -96,9 +97,12 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
         </div>
       )}
       {c && (
-        <button className="mt-2 text-xs text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? "收起分析" : "展开分析"}
-        </button>
+        <div className="mt-2 flex flex-wrap items-start gap-3">
+          <FeedbackButtons endpoint="/api/event-feedback" keys={{ eventId: r.id }} invalidate={["/api/events"]} initial={r.feedback} withNote labels={["有用", "没用"]} />
+          <button className="h-7 text-xs text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? "收起分析" : "展开分析"}
+          </button>
+        </div>
       )}
       {c && open && (
         <div className="mt-3 space-y-3 border-t border-line pt-3 text-sm">

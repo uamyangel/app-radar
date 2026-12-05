@@ -155,6 +155,23 @@ export const developers = pgTable("developers", {
   updatedAt: ts("updated_at").notNull(),
 });
 
+/**
+ * 版本历史：apps 表只存当前版本，这里每出现一个新版本记一行（2026-12-05 起，之前只有当时的当前版本）。
+ * first_seen 是我们第一次看到它的日期（北京时间），version_date 是 Apple 给的发布时间。
+ */
+export const appVersions = pgTable(
+  "app_versions",
+  {
+    appId: id64("app_id").notNull(),
+    country: text("country").notNull(),
+    version: text("version").notNull(),
+    versionDate: ts("version_date"),
+    releaseNotes: text("release_notes"),
+    firstSeen: date("first_seen").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.appId, t.country, t.version] })],
+);
+
 /** 每天每个在榜 App 的市场信号（不需要 AI），用于「线索」页和榜单标签 */
 export const appSignals = pgTable(
   "app_signals",
@@ -348,6 +365,20 @@ export const opportunityEvents = pgTable(
   },
   (t) => [uniqueIndex("opportunity_events_key").on(t.kind, t.appId, t.country), index("opportunity_events_status_idx").on(t.status)],
 );
+
+/**
+ * 你对事件卡片的判断（网站上点「有用 / 没用」，可附原因），用来校准卡片结论。
+ * card_verdict 记下标注时卡片给的结论，对比两者就知道模型哪一档判得准。由网站的写入账号读写。
+ */
+export const eventFeedback = pgTable("event_feedback", {
+  eventId: id64("event_id").primaryKey(),
+  verdict: text("verdict").notNull(), // up：有用；down：没用
+  note: text("note"),
+  cardVerdict: text("card_verdict"),
+  email: text("email"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
 
 export const opportunityCards = pgTable(
   "opportunity_cards",
