@@ -12,7 +12,7 @@ import { z } from "zod";
 import { pgTextArray } from "../stages/scope.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-export const EVENT_CARD_VERSION = "event-card-v2"; // v3：简报，不写切口和放弃条件；v2：正文不出现评论 id 和字段名
+export const EVENT_CARD_VERSION = "event-card-v3"; // v3：简报，不写切口和放弃条件；v2：正文不出现评论 id 和字段名
 
 export const EVENT_KINDS = ["rising", "paid_new"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
