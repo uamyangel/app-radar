@@ -8,10 +8,10 @@ import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 type Props = { meta: MetaResp; country: string; search: string };
 type View = EventVerdict | "pending";
 const VIEWS: View[] = ["follow", "watch", "skip", "pending"];
-const VIEW_TEXT: Record<View, string> = { follow: "值得跟进", watch: "观察", skip: "噪声", pending: "待分析" };
+const VIEW_TEXT: Record<View, string> = { follow: "值得看", watch: "观察", skip: "噪声", pending: "待分析" };
 const VIEW_NOTE: Record<View, string> = {
-  follow: "数据选出的两类产品：在畅销榜上、近 7 天评分增速领先的（起量且赚钱），和刚上架就占住付费榜或畅销榜前列的（付费新品）。这一栏是原因说得清、而且有小团队能做的切口的。",
-  watch: "信号是真的，但切口还说不清，或者要看能不能持续。触发后第 30、90 天会自动复核。",
+  follow: "在畅销榜上、近 7 天评分增速领先的（起量且赚钱），和刚上架就占住付费榜或畅销榜前列的（付费新品）里，信号真、原因看得清、不靠大公司资源的。",
+  watch: "信号是真的，但原因看不清，或者刚冒头。触发后第 30、90 天会自动复核。",
   skip: "刷量或激励换评分、灰色内容、大公司或成熟品牌的新产品、继承旧版评分的重新上架。放在这里方便核对。",
   pending: "已经被数据选出、还没写卡片的事件，下次本地分析时会写。",
 };
@@ -87,10 +87,16 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
         {r.developer && <span className="truncate text-xs text-ink-3">{r.developer}</span>}
       </a>
       <div className="tabular mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-2">{numbers.map((t) => <span key={t}>{t}</span>)}</div>
-      {c && <p className="mt-2 text-sm text-ink-2">{c.verdict_reason}</p>}
-      {c && c.angles[0] && (
-        <p className="mt-1 text-sm text-ink-2"><span className="text-ink-3">切口：</span>{c.angles[0].who}；{c.angles[0].positioning}</p>
+      {c?.brief && <p className="mt-2 text-sm leading-relaxed">{c.brief}</p>}
+      {c && (
+        <div className="mt-1.5 space-y-1 text-sm leading-relaxed text-ink-2">
+          <Line k="收钱" v={c.money} />
+          <Line k="起量原因" v={c.why} />
+          <Line k="同场景" v={c.scene} />
+          {(c.doubts ?? []).length > 0 && <Line k="疑点" v={(c.doubts ?? []).join("；")} />}
+        </div>
       )}
+      {c && <p className="mt-1.5 text-xs text-ink-3">{c.verdict_reason}</p>}
       {checks.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-x-3 text-xs text-ink-2">
           {checks.map(([d, x]) => <CheckText key={d} days={d} x={x} paidNew={paidNew} />)}
@@ -99,51 +105,23 @@ function EventItem({ r, country, genreName, chartName }: { r: EventRow; country:
       {c && (
         <div className="mt-2 flex flex-wrap items-start gap-3">
           <FeedbackButtons endpoint="/api/event-feedback" keys={{ eventId: r.id }} invalidate={["/api/events"]} initial={r.feedback} withNote labels={["有用", "没用"]} />
-          <button className="h-7 text-xs text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
-            {open ? "收起分析" : "展开分析"}
-          </button>
+          {r.quotes.length > 0 && (
+            <button className="h-7 text-xs text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
+              {open ? "收起评论" : `评论原话 ${r.quotes.length}`}
+            </button>
+          )}
         </div>
       )}
-      {c && open && (
-        <div className="mt-3 space-y-3 border-t border-line pt-3 text-sm">
-          <Block title="钱在哪里、多大">{c.market.pool}</Block>
-          <Block title="市场进得去吗">{c.market.openness}</Block>
-          <Block title="为什么现在起量">{c.why_now}</Block>
-          <Block title="赢家为什么赢">
-            <Field k="做给谁" v={c.winner.who} />
-            <Field k="定位" v={c.winner.positioning} />
-            <Field k="怎么收钱" v={c.winner.monetization} />
-            <Field k="怎么获客" v={c.winner.acquisition} />
-          </Block>
-          <Block title="抢了谁的用户">{c.whose_users}</Block>
-          {c.angles.map((a, i) => (
-            <Block key={i} title={`切口 ${i + 1}`}>
-              <Field k="人群" v={a.who} />
-              <Field k="定位" v={a.positioning} />
-              <Field k="和赢家的差别" v={a.vs_winner} />
-              <Field k="获客" v={a.acquisition} />
-              <Field k="在位者为什么不会马上跟" v={a.why_incumbents_wont_follow} />
-            </Block>
+      {open && r.quotes.length > 0 && (
+        <ul className="mt-2 space-y-2 text-sm">
+          {r.quotes.map((q) => (
+            <li key={q.id} className="rounded bg-surface-2/60 p-2">
+              <div className="text-xs text-ink-3">{"★".repeat(q.stars)} · {q.date}{q.appId !== r.appId && q.app ? ` · ${q.app}` : ""}</div>
+              <div className="mt-0.5">{q.text}</div>
+              {q.textZh && <div className="mt-0.5 text-ink-3">{q.textZh}</div>}
+            </li>
           ))}
-          <Block title="别的国家">{c.other_markets}</Block>
-          {c.risks.length > 0 && (
-            <Block title="风险"><ul className="list-disc space-y-0.5 pl-5">{c.risks.map((x) => <li key={x}>{x}</li>)}</ul></Block>
-          )}
-          <Block title="放弃条件">{c.kill_criteria}</Block>
-          {r.quotes.length > 0 && (
-            <Block title="评论原话">
-              <ul className="space-y-2">
-                {r.quotes.map((q) => (
-                  <li key={q.id} className="rounded bg-surface-2/60 p-2">
-                    <div className="text-xs text-ink-3">{"★".repeat(q.stars)} · {q.date}{q.appId !== r.appId && q.app ? ` · ${q.app}` : ""}</div>
-                    <div className="mt-0.5">{q.text}</div>
-                    {q.textZh && <div className="mt-0.5 text-ink-3">{q.textZh}</div>}
-                  </li>
-                ))}
-              </ul>
-            </Block>
-          )}
-        </div>
+        </ul>
       )}
     </div>
   );
@@ -158,17 +136,7 @@ function CheckText({ days, x, paidNew }: { days: string; x: EventCheck; paidNew:
   return <span className={x.held ? "text-up" : "text-down"}>第 {days} 天复核：{what}，{verdict}</span>;
 }
 
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
-  if (!children) return null;
-  return (
-    <div>
-      <div className="text-xs font-semibold text-ink-3">{title}</div>
-      <div className="mt-0.5 space-y-0.5 text-ink-2">{children}</div>
-    </div>
-  );
-}
-
-function Field({ k, v }: { k: string; v: string }) {
+function Line({ k, v }: { k: string; v?: string }) {
   if (!v) return null;
-  return <div><span className="text-ink-3">{k}：</span>{v}</div>;
+  return <p><span className="text-ink-3">{k}：</span>{v}</p>;
 }

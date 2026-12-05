@@ -138,13 +138,11 @@ export type NeedQuotesResp = { quotes: NeedQuote[]; hasMore: boolean };
 // ───────── 机会事件（docs/opportunity-method.md）─────────
 /** follow 值得跟进 / watch 观察 / skip 噪声 */
 export type EventVerdict = "follow" | "watch" | "skip";
-export type EventAngle = { who: string; positioning: string; vs_winner: string; acquisition: string; why_incumbents_wont_follow: string };
+/** v3 简报；v2 及以前的卡片只剩 headline、verdict_reason 可用（重写完成前过渡） */
 export type EventCard = {
   verdict: EventVerdict; verdict_reason: string; headline: string;
-  market: { pool: string; openness: string };
-  winner: { who: string; positioning: string; monetization: string; acquisition: string };
-  whose_users: string; why_now: string; angles: EventAngle[]; other_markets: string;
-  risks: string[]; kill_criteria: string; quote_ids: string[];
+  brief?: string; money?: string; why?: string; scene?: string; doubts?: string[];
+  quote_ids: string[];
 };
 export type EventMetrics = {
   age: number; ratings: number; per_day: number; per_day_7d: number | null; rank: number;

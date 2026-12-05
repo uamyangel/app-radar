@@ -12,7 +12,7 @@ import { z } from "zod";
 import { pgTextArray } from "../stages/scope.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-export const EVENT_CARD_VERSION = "event-card-v2"; // v2：正文不出现评论 id 和字段名，榜单写成中文
+export const EVENT_CARD_VERSION = "event-card-v2"; // v3：简报，不写切口和放弃条件；v2：正文不出现评论 id 和字段名
 
 export const EVENT_KINDS = ["rising", "paid_new"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -192,69 +192,58 @@ export async function runChecks(ctx: RunCtx) {
 
 const text = z.string().catch("").transform((t) => t.trim());
 export const EVENT_VERDICTS = ["follow", "watch", "skip"] as const;
+/** 简报（v3）：只写事实和看得清的原因，不替你出主意；没有真内容的字段留空 */
 export const EventCardSchema = z.object({
   verdict: z.string().transform((v) => {
     const x = v.trim().toLowerCase();
-    return (x.includes("follow") || x.includes("跟进") ? "follow" : x.includes("watch") || x.includes("观察") ? "watch" : "skip") as (typeof EVENT_VERDICTS)[number];
+    return (x.includes("follow") || x.includes("值得") ? "follow" : x.includes("watch") || x.includes("观察") ? "watch" : "skip") as (typeof EVENT_VERDICTS)[number];
   }),
   verdict_reason: z.string().min(4).transform((t) => t.trim()),
   headline: z.string().min(4).transform((t) => t.trim().slice(0, 60)),
-  market: z.object({ pool: text, openness: text }).catch({ pool: "", openness: "" }),
-  winner: z.object({ who: text, positioning: text, monetization: text, acquisition: text }).catch({ who: "", positioning: "", monetization: "", acquisition: "" }),
-  whose_users: text,
-  why_now: text,
-  angles: z.array(z.object({ who: text, positioning: text, vs_winner: text, acquisition: text, why_incumbents_wont_follow: text })).catch([]),
-  other_markets: text,
-  risks: z.array(z.string()).catch([]),
-  kill_criteria: text,
+  brief: text,
+  money: text,
+  why: text,
+  scene: text,
+  doubts: z.array(z.string()).catch([]).transform((xs) => xs.map((x) => x.trim()).filter(Boolean).slice(0, 3)),
   quote_ids: z.array(z.coerce.string()).catch([]),
 });
 export type EventCard = z.infer<typeof EventCardSchema>;
 
-const SYSTEM = `你是应用市场的产品机会分析师，工作方式和 Sensor Tower、AppMagic 的研究员以及系统挑品类的应用工作室一样：先看钱和用户往哪里流，再拆解赢的人为什么赢，最后找一个小团队能做的切口。评论只用来解释现象和当证据。
+const SYSTEM = `你是给老板写简报的幕僚。老板在找值得自己做的 App 产品，每天看你挑出来的应用市场动态，自己判断要不要跟。你的工作是把一个数据事件讲清楚：发生了什么，可信不可信，为什么会这样。不要替老板出主意。
 
-给你一个数据事件（event），是下面两类之一：
+事件（event）是下面两类之一：
 - 起量且赚钱：上架两年内的 App，在本品类畅销榜上，近 7 天日均评分增速在这个国家排在前列。
-- 付费新品：上架四个月内、评分还很少的 App，但近 7 天稳定占住本品类付费榜或畅销榜前列，多数是个人或小团队做的。评分少是这一类的常态，不能因此判为噪声。要回答的是谁在为它付钱、付的是什么、小团队能不能做同类或相邻的产品。各国、各品类付费榜前十对应的销量差别很大，中国区小品类付费榜前列可能每天只要几单，所以不要据此推断收入，只能说明有人愿意付钱。
+- 付费新品：上架四个月内、评分还很少的 App，近 7 天稳定占住本品类付费榜或畅销榜前列，多数是个人或小团队做的。评分少是这一类的常态。付费榜前列在中国区小品类可能每天只要几单，只能说明有人付钱，不能推断收入。
 
-还给你：这个 App 的商店信息（app）、近两周的评分数（ratings_daily）、它的评论（reviews）、同一细分场景里的其他 App（scene_apps，互为替代品）、场景的开放度（openness）、同场景用户提到换用或竞品的评论摘录（switching）、别国同场景的情况（other_markets）、同一开发者更早的产品（event.older_apps）。
+输入还有：商店信息（app）、近两周每天的评分数（ratings_daily）、评论（reviews）、同细分场景的其他 App（scene_apps）、场景开放度（openness）、同场景提到换用或竞品的评论（switching）、别国情况（other_markets）、同一开发者更早的产品（event.older_apps）。评分数大致随下载量增长，但各 App 比例差很多；畅销榜名次代表在赚钱，免费榜名次代表下载多。不要换算成下载量或收入金额。
 
-评分数大致随下载量增长，但各 App 比例差很多；畅销榜名次代表在赚钱，免费榜名次代表下载多。不要换算成下载量或收入金额。
-
-按顺序回答：
-1. 钱在哪里、多大：这个场景有没有人在付钱（scene_apps 在畅销榜的名次、价格），用户量级大概如何。
-2. 市场进得去吗：近两年有没有新 App 挤进前列（openness），头部是不是老牌、大公司或靠网络效应。
-3. 什么在变：这个 App 为什么现在起量。常见原因有：新能力（如 AI 拍照识别）、新人群、新获客渠道（短视频、激励）、新的收钱方式、从别国搬来。
-4. 赢家为什么赢：做给谁、怎么定位（引用商店页原话）、怎么收钱、可能怎么获客（推测要写「推测」）。
-5. 抢了谁的用户：只依据 switching 和 reviews 里的原话；没有证据就写「没有证据」。
-6. 我们的切口：最多 2 个，小团队能做。每个写清人群、定位、和赢家的差别、获客路径、在位者为什么不会马上跟进。切口可以是：搬到别的国家、切出更窄的人群、换收钱方式、在体验更差的在位者那边抢用户。说不出站得住的切口就不要硬写。
-
-先下结论 verdict：
-- follow（值得跟进）：信号是真的（真在起量，或真有人持续付钱），原因说得清，而且有一个小团队能做、站得住的切口
-- watch（观察）：信号是真的，但切口还说不清，或者要看它能不能持续（等 30 / 90 天复核）
-- skip（噪声）：刷量或激励换评分、灰色或违规（盗版内容、规避监管）、其实是大公司或成熟品牌的新产品、继承老版本的重新上架、纯买量的换皮产品且没有可学的东西
+先分档 verdict：
+- follow（值得看）：信号是真的（真在起量，或真有人持续付钱），起量的原因从输入里看得清，而且不靠大公司资源（硬件、品牌、线下渠道、母产品导流）
+- watch（观察）：信号是真的，但原因看不清，或者刚冒头、要看能不能持续
+- skip（噪声）：刷量或激励换评分、灰色或违规（盗版、规避监管）、诱导扣费、大公司或成熟品牌的新产品、继承老版本评分的重新上架、纯买量换皮
 
 只输出 JSON（简体中文）：
 {
   "verdict": "follow / watch / skip",
-  "verdict_reason": "一两句，具体到这个 App 和场景",
-  "headline": "一句话：谁、在什么场景、靠什么定位跑出来了，30 字以内",
-  "market": {"pool": "钱和用户量的判断，引用输入里的名次和评分数", "openness": "市场开不开"},
-  "winner": {"who": "做给谁", "positioning": "怎么定位，引用商店页原话", "monetization": "怎么收钱", "acquisition": "可能怎么获客"},
-  "whose_users": "抢了谁的用户及证据",
-  "why_now": "为什么现在起量",
-  "angles": [{"who": "人群", "positioning": "定位", "vs_winner": "和赢家的差别", "acquisition": "获客路径", "why_incumbents_wont_follow": "在位者为什么不会马上跟进"}],
-  "other_markets": "别国有没有对应产品；搬过去是否成立（文化、法规、支付习惯）",
-  "risks": ["2–4 条"],
-  "kill_criteria": "出现什么情况就放弃，最好可观察，如「30 天复核时日均增速掉到一半以下」",
+  "verdict_reason": "为什么是这一档，一句话，具体到这个 App",
+  "headline": "一句结论，40 字以内：什么产品、做给谁、到了什么位置。例：「按常去超市把一周晚餐压进预算，上架 4 个月进美国美食畅销榜第 4」",
+  "brief": "2–3 句。第一句说清它是什么、给谁用；后面只写老板最该知道的事实和判断",
+  "money": "怎么收钱（免费加订阅、买断、价格、试用），以及有什么证据说明真有人在付钱。一两句",
+  "why": "为什么现在起量。只写输入里有证据的原因（评论原话、商店页、版本更新、评分曲线），并点明证据；看不出就留空字符串，不要猜",
+  "scene": "同场景里谁在前面、新老、大小，这个 App 处在什么位置。别国有同类在赚钱或没人做，只在这点重要时写。一两句",
+  "doubts": ["0–3 条让这个信号打折的具体疑点，如评分曲线异常、集中的扣费投诉、核心功能不稳、只有几个评分；没有就空数组"],
   "quote_ids": ["2–4 个最能说明问题的评论 id，来自 reviews 或 switching"]
 }
 
-只依据输入，不编造数字和事实；quote_ids 只能用输入里出现过的 id。verdict 为 skip 时，angles 可以为空数组。
-写法：
-- 正文里不要出现评论 id、字段名和内部代号（如 ranked_top50、per_day_7d、dev_type、scene_apps）。要引用评论就直接写评论原话的要点，id 只放进 quote_ids。
-- 榜单写成输入里的中文名，如「效率免费榜第 37」。
-- 每个字段 1–3 句，只写改变判断的信息，不要罗列所有数字。`;
+写法要求：
+- 用完整、通顺的句子，像写给人读的简报；不要电报体，不要把短句和数字堆在一起。
+- 结论先行。每句都要有信息量：换成别的 App 也成立的话、空泛形容（「需求是真的」「值得关注」）一律删掉。
+- 同一个事实只说一次：名次和评分数在 headline 里说过，brief 和 money 不再重复。
+- 不写建议，不写「小团队可以」「切口」「我们」。获客方式只在评论或商店页有证据时写。
+- 数字只放改变判断的，写成「美食畅销榜第 4」「近 7 天每天新增约 85 条评分」这样的中文。
+- skip 只写 verdict_reason、headline、brief（说清它靠什么拿到名次、为什么是噪声），其余字段留空。
+- 字段没有真内容就留空字符串。全卡正文（不含 quote_ids）不超过 350 字。
+- 只依据输入，不编造；quote_ids 只能用输入里出现过的 id。正文不出现评论 id、字段名和内部代号，引用评论就写原话要点。`;
 export const eventCardBench = { SYSTEM };
 
 type EventRow = { id: number; kind: EventKind; app_id: number; country: string; first: Metrics; latest: Metrics; detected_on: string };
@@ -342,7 +331,6 @@ export async function runEventCards(ctx: RunCtx) {
     const out = await ask(ctx, EventCardSchema, SYSTEM, JSON.stringify(input));
     if (!out) { if (!ctx.stopped) s.failed++; return; }
     out.quote_ids = out.quote_ids.filter((id) => quoteIds.has(id)).slice(0, 4);
-    out.angles = out.angles.slice(0, 2);
     await ctx.db.execute(sql`
       update opportunity_events set card = ${JSON.stringify(out)}::jsonb, card_version = ${EVENT_CARD_VERSION},
         card_provider = ${ctx.provider}, card_model = ${ctx.model ?? "(默认)"}, card_at = now(),
