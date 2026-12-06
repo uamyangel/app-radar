@@ -1,4 +1,4 @@
-/** 诉求类型（提取提法、归并需求、页面显示共用） */
+/** 诉求类型（提取提法时用） */
 export const KINDS = {
   missing_feature: "缺少某个功能或流程",
   simplicity: "太复杂、难上手，想要更简单的",
@@ -15,10 +15,3 @@ export const KINDS = {
   content: "缺少有版权的内容（影视、音乐、书）",
   other: "以上都不合适",
 } as const;
-
-/** 页面上显示的简称 */
-export const KIND_SHORT: Record<string, string> = {
-  missing_feature: "缺功能", simplicity: "太复杂", pricing: "收费模式", ads: "广告", platform: "平台空白",
-  localization: "本地化", privacy: "隐私", interop: "导入导出", quality: "质量", performance: "性能",
-  reliability: "稳定性", account_service: "账号客服", content: "内容版权", other: "其他",
-};

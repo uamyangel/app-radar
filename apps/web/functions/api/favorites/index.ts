@@ -44,8 +44,7 @@ export const onRequestGet = api(z.object({ country: Country }), async (q, db): P
     join reviews r on r.review_id = f.review_id
     left join apps a on a.app_id = r.app_id and a.country = r.country
     order by f.created_at desc`);
-  const [up] = await db.execute<{ n: number }>(sql`select count(*)::int n from feedback where verdict = 'up' and country = ${q.country}`);
-  return { rows: [...rows], reviews: [...reviews], upNeeds: up?.n ?? 0 };
+  return { rows: [...rows], reviews: [...reviews] };
 }, { cache: false });
 
 const Body = z.object({

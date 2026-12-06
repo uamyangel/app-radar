@@ -42,7 +42,6 @@ export function EventsPage({ meta, country, search }: Props) {
             {VIEW_TEXT[x]} <span className="tabular text-xs opacity-70">{res.data?.counts[x] ?? ""}</span>
           </button>
         )))}
-        <a href={`/opps/needs?country=${country}`} onClick={onLinkClick} className="ml-auto text-xs text-ink-3 hover:text-ink hover:underline">旧版：从评论需求出发的卡片</a>
       </div>
       <p className="mt-2 text-sm text-ink-2">{VIEW_NOTE[view]}</p>
 

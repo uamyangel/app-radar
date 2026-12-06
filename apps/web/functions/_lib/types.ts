@@ -92,48 +92,8 @@ export type LeadRow = {
 };
 export type LeadsResp = { date: string | null; counts: Record<string, number>; rows: LeadRow[] };
 
-// ───────── 机会（本地 AI 流水线的产出）─────────
-/** 卡片结论：build 可做（一个人或小团队能做）/ trend 趋势（真实但个人做不了或会被补上）/ reject 不成立 */
-export type Verdict = "build" | "trend" | "reject";
-export type OppCard = {
-  verdict?: Verdict; verdict_reason?: string; // v3 起才有
-  title: string; who: string; problem: string; current?: string; why_unfixed?: string; evidence: string;
-  existing: { app_id: number; gap: string }[]; indie_fit: string; complexity: string;
-  risks: string[]; angle: string; monetization: string; quote_ids: string[];
-};
-export type NeedMetricsRow = {
-  mentions: number; apps: number; developers: number; weeksActive: number; churnN: number; payN: number;
-  oneStarShare: number | null; prevalenceLb: number | null; bestHostRank: number | null;
-  hostOnGrossing: boolean; hostStale: boolean; hostWeak: boolean; allHostsMajor: boolean;
-  evidence: number; market: number; gap: number; feasibility: number; score: number; tier: "main" | "watch" | "generic" | "app";
-};
-export type HostApp = { appId: number; name: string; mentions: number; analyzed: number; bestRank: number | null; stale: boolean; reviewAvg: number | null; devType: string | null };
+/** 你对一张卡片的标注 */
 export type Feedback = { verdict: "up" | "down"; note: string | null; updatedAt: string };
-export type OppRow = {
-  needId: number; genreId: number; sceneName: string | null; needTitle: string; kind: string; adaptation: boolean; metrics: NeedMetricsRow;
-  hostApps: (HostApp & { iconUrl: string | null })[]; card: OppCard | null; cardModel: string | null;
-  cardAt: string | null; // 卡片生成时间：作为「看过」的版本，卡片重写后显示「有更新」
-  feedback: Feedback | null;
-};
-export type GenericPain = { needId: number; genreId: number; sceneName: string | null; title: string; kind: string; mentions: number; apps: number };
-export type OppsResp = {
-  counts: { build: number; trend: number; reject: number; pending: number; watch: number; generic: number; up: number; down: number };
-  rows: OppRow[]; generic: GenericPain[];
-};
-export type NeedResp = {
-  need: { id: number; genreId: number; sceneName: string | null; sceneDesc: string | null; title: string; description: string | null; kind: string; adaptation: boolean; scope: string };
-  metrics: NeedMetricsRow | null;
-  card: OppCard | null; cardMeta: { provider: string; model: string; createdAt: string } | null;
-  feedback: Feedback | null;
-  hostApps: (HostApp & { iconUrl: string | null; developer: string | null; ratingAvg: number | null; daysSinceUpdate: number | null; bestChart: string | null })[];
-  weekly: { week: string; n: number }[];
-  quotes: NeedQuote[];
-};
-export type NeedQuote = {
-  reviewId: string; appId: number; appName: string; rating: number; title: string | null; content: string;
-  reviewedAt: string; lang: string | null; statement: string; churn: boolean; pay: boolean; competitor: string | null;
-};
-export type NeedQuotesResp = { quotes: NeedQuote[]; hasMore: boolean };
 
 // ───────── 机会事件（docs/opportunity-method.md）─────────
 /** follow 值得跟进 / watch 观察 / skip 噪声 */
@@ -182,12 +142,12 @@ export type FavoriteReviewRow = {
   appId: number; country: string; appName: string | null; iconUrl: string | null;
   rating: number; title: string | null; content: string; reviewedAt: string; lang: string | null; gist: string | null;
 };
-export type FavoritesResp = { rows: FavoriteRow[]; reviews: FavoriteReviewRow[]; upNeeds: number };
+export type FavoritesResp = { rows: FavoriteRow[]; reviews: FavoriteReviewRow[] };
 export type ReviewFavorite = { note: string | null };
 export type ReviewFavoritesResp = { items: Record<string, ReviewFavorite> };
 
 // ───────── 看过的卡片 ─────────
-export const SEEN_KINDS = ["need", "lead", "quote"] as const;
+export const SEEN_KINDS = ["lead", "quote"] as const;
 export type SeenKind = (typeof SEEN_KINDS)[number];
 /** key -> 看的时候的版本（没有版本为 null）；不在里面的就是没看过 */
 export type SeenResp = { seen: Record<string, string | null> };
