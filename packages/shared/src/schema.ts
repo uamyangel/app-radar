@@ -342,7 +342,9 @@ export const needMetrics = pgTable(
 /**
  * 机会事件（docs/opportunity-method.md）：数据先找出「在哪里」，再由模型拆解成卡片。
  * kind = rising（起量且赚钱）或 paid_new（付费新品）。first_metrics 是触发时的数据，之后不改，复核时拿来对比；latest_metrics 每次找事件时更新。
- * status：watching（观察中）→ held（复核时还在涨）/ faded（复核时已停涨）；skip（卡片判断是噪声）。
+ * status：watching（观察中）→ held（复核时还在涨）/ faded（复核时已停涨）；skip（旧的单事件卡片判断是噪声）。
+ * opportunity_id：归到哪个机会（insights 的 group 步骤）；同一个 App 在几个国家的事件归到同一个机会。
+ * card*：旧的单事件卡片（2026-12-06 前），机会卡片写在 opportunities。
  */
 export const opportunityEvents = pgTable(
   "opportunity_events",
@@ -362,12 +364,46 @@ export const opportunityEvents = pgTable(
     cardProvider: text("card_provider"),
     cardModel: text("card_model"),
     cardAt: ts("card_at"),
+    opportunityId: id64("opportunity_id"),
   },
-  (t) => [uniqueIndex("opportunity_events_key").on(t.kind, t.appId, t.country), index("opportunity_events_status_idx").on(t.status)],
+  (t) => [
+    uniqueIndex("opportunity_events_key").on(t.kind, t.appId, t.country), index("opportunity_events_status_idx").on(t.status),
+    index("opportunity_events_opp_idx").on(t.opportunityId),
+  ],
 );
 
 /**
- * 你对事件卡片的判断（网站上点「有用 / 没用」，可附原因），用来校准卡片结论。
+ * 机会：同一群用户、同一种产品形态的事件归成一个（跨 App、跨国家）。名字和说明由 group 步骤给出，之后不改。
+ * 卡片由 oppcards 步骤写；card_events 是写卡片时的成员事件，成员变了就重写。
+ */
+export const opportunities = pgTable("opportunities", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  card: jsonb("card"),
+  cardVersion: text("card_version"),
+  cardEvents: bigint("card_events", { mode: "number" }).array(),
+  cardProvider: text("card_provider"),
+  cardModel: text("card_model"),
+  cardAt: ts("card_at"),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
+
+/** 你对机会卡片的标注：有用 / 没用和原因，同时记下标注时卡片给的结论 */
+export const opportunityFeedback = pgTable("opportunity_feedback", {
+  opportunityId: id64("opportunity_id").primaryKey(),
+  verdict: text("verdict").notNull(), // up：有用；down：没用
+  note: text("note"),
+  cardVerdict: text("card_verdict"),
+  email: text("email"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+/**
+ * 你对旧的单事件卡片的判断（2026-12-06 前；之后标在机会卡片上，见 opportunity_feedback）。
  * card_verdict 记下标注时卡片给的结论，对比两者就知道模型哪一档判得准。由网站的写入账号读写。
  */
 export const eventFeedback = pgTable("event_feedback", {

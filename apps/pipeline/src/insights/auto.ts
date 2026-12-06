@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
-import { EVENT_CARD_VERSION } from "./events.ts";
+import { OPP_CARD_VERSION } from "./opps.ts";
 import { log, onProgress } from "./runner.ts";
 
 const STATE_DIR = join(homedir(), "Library", "Application Support", "app-radar");
@@ -53,21 +53,24 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
   }
 }
 
-/** 有没有待办：未提取的评论、未归并的提法、分数比最新数据旧、卡片还没跟上最新分数 */
+/** 有没有待办：评分数据比事件新、有事件没归到机会、有机会的卡片要写或重写、有事件到了复核日 */
 export async function pendingWork(db: Db, cfg: Config) {
   const countries = cfg.countries as string[];
   const checkDays = cfg.insights.events.check_days;
-  const [x] = await db.execute<{ events_stale: boolean; cards: number; checks: number }>(sql`
+  const [x] = await db.execute<{ events_stale: boolean; ungrouped: number; cards: number; checks: number }>(sql`
     with d as (select max(snapshot_date) d from app_rating_daily),
     last as (select max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
                     max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
     select coalesce(last.events_at < last.apps_at, true) events_stale, -- 每日评分数由 apps 步骤写入
-           (select count(*) from opportunity_events where (card is null or card_version <> ${EVENT_CARD_VERSION}) and country = any(${`{${countries.join(",")}}`}::text[]))::int cards,
+           (select count(*) from opportunity_events where opportunity_id is null and country = any(${`{${countries.join(",")}}`}::text[]))::int ungrouped,
+           (select count(*) from opportunities o
+              join lateral (select array_agg(id order by id) ids from opportunity_events where opportunity_id = o.id) m on m.ids is not null
+             where o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids)::int cards,
            (select count(*) from opportunity_events ev, unnest(${`{${checkDays.join(",")}}`}::int[]) n
              where ev.detected_on <= d.d - n and not ev.checks ? n::text)::int checks
     from d, last`);
-  const w = x ?? { events_stale: false, cards: 0, checks: 0 };
-  return { ...w, any: w.events_stale || w.cards > 0 || w.checks > 0 };
+  const w = x ?? { events_stale: false, ungrouped: 0, cards: 0, checks: 0 };
+  return { ...w, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 };
 }
 
 /**

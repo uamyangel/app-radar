@@ -32,14 +32,14 @@ export const log = (step: string, msg: string) => {
 };
 
 /** 调用一次并按 schema 校验；不合格重试一次。额度用完或达到调用上限时返回 null 并设置 ctx.stopped */
-export async function ask<S extends z.ZodTypeAny>(ctx: RunCtx, schema: S, system: string, user: string): Promise<z.infer<S> | null> {
+export async function ask<S extends z.ZodTypeAny>(ctx: RunCtx, schema: S, system: string, user: string, timeoutMs?: number): Promise<z.infer<S> | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (ctx.stopped) return null;
     if (ctx.calls >= ctx.maxCalls) { ctx.stopped = `达到本次调用上限 ${ctx.maxCalls}`; return null; }
     ctx.calls++;
     let text: string | null = null;
     try {
-      const r = await complete(ctx.provider, ctx.model, system, user);
+      const r = await complete(ctx.provider, ctx.model, system, user, timeoutMs);
       ctx.costUsd += r.costUsd ?? 0;
       text = r.text;
       const parsed = schema.safeParse(extractJson(r.text));

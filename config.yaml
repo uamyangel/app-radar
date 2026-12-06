@@ -58,13 +58,19 @@ insights:
   include_genres: [6007, 6000, 6017, 6013, 6020, 6015, 6002, 6027, 6008, 6012, 6026, 6006, 6023, 6003, 6011, 6018]
   # 第二层：开发者名单（platform 只抽样找周边工具；brand、content 排除；major、normal 正常分析）
   developers_file: config/developers.yaml
-  # 各订阅每一步的默认模型。cursor 只用自家模型（Composer、Grok，额度充足；其他模型超额按量计费）。
+  # 各订阅每一步的默认模型（写卡片除外，见 card_writer）。cursor 只用自家模型（Composer、Grok，额度充足；其他模型超额按量计费）。
   # 2026-11-23 实测（6 个模型 × 两遍）：
   #   提取 grok-4.7-low-fast：类型判断和 Sonnet 参照一致 80%（Composer 66%），70 秒/60 条
-  #   标场景沿用当时归并的结果 cursor-grok-4.6-low-fast：两遍一致 89%（Composer 78%）；grok-4.7 质量相同但慢一倍
-  #   卡片 grok-4.7-high-fast：判断最诚实，卡片调用次数少，值得用最好的
+  #   标场景、归并机会沿用当时归并需求的结果 cursor-grok-4.6-low-fast：两遍一致 89%（Composer 78%）；grok-4.7 质量相同但慢一倍
   default_models:
-    cursor: { extract: grok-4.7-low-fast, scenes: cursor-grok-4.6-low-fast, cards: grok-4.7-high-fast }
+    cursor: { extract: grok-4.7-low-fast, scenes: cursor-grok-4.6-low-fast }
+  # 写机会卡片固定用的订阅和模型，不跟 --provider / auto.provider 走。2026-12-06 同一份输入对比：
+  #   grok-4.7-high-fast 每张 7–10 分钟，4 张里 2 张超过 10 分钟没写出来，写法压缩、有读错的数字
+  #   Claude Sonnet 每张约 30 秒，接近手写样卡；按 API 价折算每张约 0.06 美元，从 Claude 订阅额度里出
+  card_writer: { provider: claude, model: sonnet }
+  # 你自己：机会卡片照常收录这些领域，但会在结论里点明你不做，并写出可以借到别的场景的机制
+  owner:
+    no_go: ["面向开发者的工具（赛道卷、变化快、用户动手能力强）", "宗教（不懂）"]
   # 定时自动运行（scripts/insights-agent.sh install 安装；开机、醒来、每 30 分钟检查一次，有待办才跑）
   auto: { provider: cursor, max_calls: 800, concurrency: 4, min_battery: 40 }
   long_tail_rotation_days: 7   # 榜单靠后的 App 每 7 天采一次评论

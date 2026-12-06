@@ -1,6 +1,6 @@
 /**
- * 细分场景：给有提法的 App 标上场景（品类下按「用户要完成的事」再分一层，同一场景里的 App 互为替代品）。
- * 事件卡片用它找同场景的 App 和换用评论。场景 id 一旦生成不变；每批写完立刻入库，下一批能看到刚建的场景。
+ * 细分场景：给有提法的 App 和机会事件里的 App 标上场景（品类下按「用户要完成的事」再分一层，同一场景里的 App 互为替代品）。
+ * 机会卡片用它找同场景的 App 和换用评论，归并机会时也拿它当提示。场景 id 一旦生成不变；每批写完立刻入库，下一批能看到刚建的场景。
  */
 import { appScenes, GENRES, scenes } from "@app-radar/shared";
 import { eq, sql } from "@app-radar/shared/orm";
@@ -39,20 +39,26 @@ name：简体中文，12 字以内。description：一句话说明包括哪些 A
 
 type AppRow = { app_id: number; genre_id: number; name: string; developer: string | null; about: string | null };
 
-/** 待标场景的 App：有提法、还没有场景 */
+/** 要标场景的 App：有提法的，加上机会事件里的（新上架的 App 多半没有提法，2026-12-06 前一直漏标）；品类用提法里记的或 App 的主品类 */
+const candidates = sql`
+  select s.app_id, s.genre_id from review_statements s
+  union all
+  select e.app_id, a.primary_genre_id from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country`;
+
+/** 待标场景的 App：还没有场景 */
 export const unlabeledApps = sql`
-  select distinct s.app_id from review_statements s
-  where not exists (select 1 from app_scenes x where x.app_id = s.app_id)`;
+  select distinct c.app_id from (${candidates}) c
+  where not exists (select 1 from app_scenes x where x.app_id = c.app_id)`;
 
 export async function runScenes(ctx: RunCtx) {
   const started = new Date();
   const s = { batches: 0, labeled: 0, new_scenes: 0, left: 0 };
-  // 每个 App 取一个国家的名称和简介（优先美国，英文简介模型最熟）；品类用提法里记录的主品类
+  // 每个 App 取一个国家的名称和简介（优先美国，英文简介模型最熟）
   const rows = await ctx.db.execute<AppRow>(sql`
     with todo as (
-      select s.app_id, min(s.genre_id) genre_id from review_statements s
-      where not exists (select 1 from app_scenes x where x.app_id = s.app_id)
-      ${ctx.genres ? sql`and s.genre_id = any(${`{${ctx.genres.join(",")}}`}::int[])` : sql``}
+      select c.app_id, min(c.genre_id) genre_id from (${candidates}) c
+      where c.genre_id is not null and not exists (select 1 from app_scenes x where x.app_id = c.app_id)
+      ${ctx.genres ? sql`and c.genre_id = any(${`{${ctx.genres.join(",")}}`}::int[])` : sql``}
       group by 1)
     select distinct on (t.app_id) t.app_id::float8 app_id, t.genre_id, a.name, a.developer,
       left(regexp_replace(btrim(a.description), '[[:space:]]+', ' ', 'g'), 220) about

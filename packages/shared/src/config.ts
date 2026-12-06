@@ -71,7 +71,11 @@ export const ConfigSchema = z.object({
       keep_days: z.number().int().positive(), // app_signals 保留多少天
     }),
     // 每个订阅、每一步默认用的模型（命令行 --model / --model-<步骤> 可覆盖）；依据见 DECISIONS.md 的模型基准
-    default_models: z.record(z.string(), z.object({ extract: z.string(), scenes: z.string(), cards: z.string() }).partial()).default({}),
+    default_models: z.record(z.string(), z.object({ extract: z.string(), scenes: z.string() }).partial()).default({}),
+    // 写机会卡片固定用的订阅和模型（命令行 --cards-provider / --model-cards 可覆盖）
+    card_writer: z.object({ provider: z.enum(["claude", "cursor", "codex"]), model: z.string().optional() }).default({ provider: "claude", model: "sonnet" }),
+    // 你自己的情况，写进机会卡片的输入
+    owner: z.object({ no_go: z.array(z.string()) }).default({ no_go: [] }),
     // 定时自动运行（pnpm insights auto，由 launchd 每 30 分钟触发）
     auto: z.object({
       provider: z.enum(["claude", "cursor", "codex"]),

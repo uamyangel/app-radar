@@ -8,7 +8,7 @@ import { AppPage } from "./pages/AppPage.tsx";
 import { CategoryPage } from "./pages/CategoryPage.tsx";
 import { FavoritesPage } from "./pages/FavoritesPage.tsx";
 import { LeadsPage } from "./pages/LeadsPage.tsx";
-import { EventsPage } from "./pages/EventsPage.tsx";
+import { OpportunitiesPage } from "./pages/OpportunitiesPage.tsx";
 import { WatchPage } from "./pages/WatchPage.tsx";
 
 export function App() {
@@ -36,7 +36,7 @@ export function App() {
         : onFavs
         ? <FavoritesPage meta={meta.data} country={filters.country} search={search} />
         : onOpps
-        ? <EventsPage meta={meta.data} country={filters.country} search={search} />
+        ? <OpportunitiesPage meta={meta.data} search={search} />
         : onLeads
           ? <LeadsPage meta={meta.data} country={filters.country} search={search} />
           : <CategoryPage meta={meta.data} filters={filters} setFilters={setFilters} />}

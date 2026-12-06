@@ -1,0 +1,84 @@
+import { sql } from "@app-radar/shared/orm";
+import { z } from "zod";
+import { api } from "../_lib/api.ts";
+import type { OppCard, OppIncumbent, OppMember, OppQuote, OppRow, OppShowcase, OppsResp } from "../_lib/types.ts";
+
+const Q = z.object({
+  // follow 值得看 / watch 观察 / skip 噪声：卡片的结论；pending：还没写卡片
+  view: z.enum(["follow", "watch", "skip", "pending"]).default("follow"),
+});
+
+/** postgres 数组字面量；元素都是数字或数字形式的评论 id */
+const ids = (xs: (number | string)[]) => `{${xs.join(",")}}`;
+
+/** 机会（docs/opportunity-method.md）：事件按「同一群用户、同一种产品形态」归成机会，跨国家，一个机会一张卡片 */
+export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
+  const [counts] = await db.execute<OppsResp["counts"]>(sql`
+    select count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch,
+           count(*) filter (where card->>'verdict' = 'skip')::int skip, count(*) filter (where card is null)::int pending
+    from opportunities o where exists (select 1 from opportunity_events e where e.opportunity_id = o.id)`);
+  const viewCond = q.view === "pending" ? sql`o.card is null` : sql`o.card->>'verdict' = ${q.view}`;
+  const opps = await db.execute<{ id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null; feedback: OppRow["feedback"] }>(sql`
+    select o.id::float8 id, o.name, m.last::text "lastDetected", o.card, to_char(o.card_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') "cardAt",
+           case when f.opportunity_id is null then null else json_build_object('verdict', f.verdict, 'note', f.note,
+             'updatedAt', to_char(f.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) end feedback
+    from opportunities o
+    join lateral (select max(detected_on) last, count(distinct app_id) n from opportunity_events where opportunity_id = o.id) m on m.last is not null
+    left join opportunity_feedback f on f.opportunity_id = o.id
+    where ${viewCond}
+    order by m.last desc, m.n desc, o.id limit 200`);
+  if (opps.length === 0) return { counts: counts ?? { follow: 0, watch: 0, skip: 0, pending: 0 }, rows: [] };
+  const oppIds = opps.map((o) => o.id);
+
+  const members = await db.execute<OppMember & { oppId: number }>(sql`
+    select e.opportunity_id::float8 "oppId", e.id::float8 id, e.kind, e.app_id::float8 "appId", e.country, a.name, a.icon_url "iconUrl",
+           a.price::float8 price, a.currency, e.detected_on::text "detectedOn", e.latest_metrics latest, e.checks
+    from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+    where e.opportunity_id = any(${ids(oppIds)}::bigint[])
+    order by e.detected_on desc, (e.latest_metrics->>'rank')::int`);
+
+  // 展示的 App 的截图：优先美国区那一行（截图各国一般相同）
+  const showIds = [...new Set(opps.flatMap((o) => o.card?.showcase ?? []))];
+  const shots = showIds.length === 0 ? [] : await db.execute<{ appId: number; url: string | null }>(sql`
+    select distinct on (app_id) app_id::float8 "appId", screenshot_urls[1] url from apps
+    where app_id = any(${ids(showIds)}::bigint[]) and screenshot_urls is not null order by app_id, (country = 'us') desc`);
+  const shotOf = new Map(shots.map((s) => [s.appId, s.url]));
+
+  // 老大：优先用机会成员所在国家的数据
+  const incIds = [...new Set(opps.map((o) => o.card?.incumbent).filter((x): x is number => typeof x === "number"))];
+  const incRows = incIds.length === 0 ? [] : await db.execute<OppIncumbent>(sql`
+    select app_id::float8 "appId", country, name, icon_url "iconUrl", price::float8 price, currency, rating_count "ratingCount",
+           extract(year from release_date)::int "releasedYear"
+    from apps where app_id = any(${ids(incIds)}::bigint[])`);
+
+  const quoteIds = [...new Set(opps.flatMap((o) => o.card?.quote_ids ?? []))];
+  const quotes = quoteIds.length === 0 ? [] : await db.execute<OppQuote>(sql`
+    select distinct on (r.review_id) r.review_id id, r.app_id::float8 "appId", a.name app, r.rating::int stars, r.reviewed_at::date::text date,
+           left(coalesce(r.title || '：', '') || r.content, 400) text, left(coalesce(r.title_zh || '：', '') || r.content_zh, 400) "textZh"
+    from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country
+    where r.review_id = any(${ids(quoteIds)}::text[])`);
+  const quoteOf = new Map(quotes.map((x) => [x.id, x]));
+
+  const rows: OppRow[] = opps.map((o) => {
+    const ms = members.filter((m) => m.oppId === o.id).map(({ oppId: _, ...m }) => m);
+    const countries = [...new Set(ms.map((m) => m.country))];
+    const showcase: OppShowcase[] = (o.card?.showcase ?? []).flatMap((appId) => {
+      const mine = ms.filter((m) => m.appId === appId);
+      const first = mine[0];
+      if (!first) return [];
+      return [{
+        appId, country: first.country, name: first.name, iconUrl: first.iconUrl, price: first.price, currency: first.currency,
+        places: mine.map((m) => ({ country: m.country, chart: m.latest.best_chart, rank: m.latest.best_rank })),
+        screenshot: shotOf.get(appId) ?? null,
+      }];
+    });
+    const incAll = incRows.filter((r) => r.appId === o.card?.incumbent);
+    const incumbent = incAll.find((r) => countries.includes(r.country)) ?? incAll[0] ?? null;
+    return {
+      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card, cardAt: o.cardAt, feedback: o.feedback,
+      showcase, incumbent, members: ms,
+      quotes: (o.card?.quote_ids ?? []).map((id) => quoteOf.get(id)).filter((x): x is OppQuote => !!x),
+    };
+  });
+  return { counts: counts ?? { follow: 0, watch: 0, skip: 0, pending: 0 }, rows };
+}, { cache: false }); // 带你的标注，标完要立刻看到

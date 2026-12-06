@@ -1,5 +1,5 @@
 /**
- * 创建网站的写入账号：只能读写 feedback（需求反馈）、favorites（收藏的 App）、favorite_reviews（收藏的评论）、seen（看过的卡片）、event_feedback（事件卡片反馈），其他表一概没有权限。
+ * 创建网站的写入账号：只能读写 feedback（需求反馈）、favorites（收藏的 App）、favorite_reviews（收藏的评论）、seen（看过的卡片）、event_feedback（旧的事件卡片反馈）、opportunity_feedback（机会卡片反馈），其他表一概没有权限。
  * 只读账号 app_radar_ro 保持只读，不受影响。
  *
  * 用法：DATABASE_URL=<管理员连接串> [OUT=apps/web/.dev.vars] pnpm db:setup-feedback
@@ -13,7 +13,7 @@ import { sslFor } from "../packages/shared/src/db.ts";
 const admin = process.env.DATABASE_URL;
 if (!admin) throw new Error("缺少 DATABASE_URL");
 const ROLE = "app_radar_feedback";
-const WRITABLE = ["feedback", "favorites", "favorite_reviews", "seen", "event_feedback"];
+const WRITABLE = ["feedback", "favorites", "favorite_reviews", "seen", "event_feedback", "opportunity_feedback"];
 const password = randomBytes(24).toString("base64url");
 const sql = postgres(admin, { max: 1, ssl: sslFor(admin), onnotice: () => {} });
 const db = (await sql`select current_database() as d`)[0]!;

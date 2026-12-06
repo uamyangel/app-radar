@@ -1,0 +1,183 @@
+import { useState } from "react";
+import type { EventCheck, MetaResp, OppMember, OppRow, OppsResp, OppVerdict } from "../../functions/_lib/types.ts";
+import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
+import { FeedbackButtons } from "../components/FeedbackButtons.tsx";
+import { qs, useApi } from "../lib/api.ts";
+import { fmtCount, fmtPrice } from "../lib/format.ts";
+import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
+
+type View = OppVerdict | "pending";
+const VIEWS: View[] = ["follow", "watch", "skip", "pending"];
+const VIEW_TEXT: Record<View, string> = { follow: "值得看", watch: "观察", skip: "噪声", pending: "待分析" };
+const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
+const CHART: Record<string, string> = { free: "免费", paid: "付费", grossing: "畅销" };
+const KIND_TEXT: Record<string, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
+
+/** "6008:paid" + 2 → "付费 #2"；总榜加「总」 */
+const place = (chart: string | null, rank: number | null) => {
+  if (!chart || !rank) return null;
+  const [g, t] = chart.split(":");
+  return `${Number(g) === 0 ? "总" : ""}${CHART[t ?? ""] ?? t} #${rank}`;
+};
+/** Apple CDN 的图片按 URL 里的尺寸返回：{宽}x0w 表示指定宽度、高度按比例 */
+const sized = (u: string, w: number) => u.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${w}x0w.$1`);
+const appHref = (appId: number, country: string) => `/app/${appId}?country=${country}`;
+
+/** 机会：同一群用户、同一种产品形态的事件合成一张卡片，跨 App、跨国家 */
+export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }) {
+  const v = new URLSearchParams(search).get("view");
+  const view: View = (VIEWS as string[]).includes(v ?? "") ? (v as View) : "follow";
+  const res = useApi<OppsResp>(`/api/opportunities?${qs({ view })}`);
+  useScrollRestore(!!res.data && !res.loading);
+  const tab = (active: boolean) => `h-8 rounded-md px-3 text-sm ${active ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`;
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 pb-16">
+      <div className="mt-4 flex flex-wrap items-center gap-1">
+        {VIEWS.map((x) => (x === "pending" && !res.data?.counts.pending ? null : (
+          <button key={x} className={tab(view === x)} onClick={() => navigate(`/opps?${qs({ view: x === "follow" ? null : x })}`, { replace: true })}>
+            {VIEW_TEXT[x]} <span className="tabular text-xs opacity-70">{res.data?.counts[x] ?? ""}</span>
+          </button>
+        )))}
+      </div>
+      <div className="mt-4 space-y-4">
+        {res.error && <ErrorBox msg={res.error} />}
+        {res.loading && !res.data && <div className="h-64 animate-pulse rounded-lg bg-surface-2" />}
+        {res.data && res.data.rows.length === 0 && <Empty>这一栏现在是空的</Empty>}
+        {res.data?.rows.map((r) => <OppCardView key={r.id} r={r} />)}
+      </div>
+    </main>
+  );
+}
+
+function OppCardView({ r }: { r: OppRow }) {
+  const [open, setOpen] = useState<"quotes" | "members" | null>(null);
+  const c = r.card;
+  const toggle = (k: "quotes" | "members") => setOpen(open === k ? null : k);
+  const appCount = new Set(r.members.map((m) => m.appId)).size;
+  const countries = [...new Set(r.members.map((m) => CC[m.country] ?? m.country))].join("、");
+
+  return (
+    <article className="rounded-xl border border-line bg-surface p-5">
+      <div className="text-xs text-ink-3">{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}</div>
+      <h2 className="mt-1 text-lg font-semibold leading-snug">{c?.title ?? r.name}</h2>
+      {c && <p className="mt-1.5 text-sm leading-relaxed text-ink-2">{c.verdict_reason}</p>}
+
+      {(r.showcase.length > 0 || r.incumbent) && (
+        <div className="mt-4 flex flex-wrap gap-x-5 gap-y-3">
+          {r.showcase.map((a) => (
+            <a key={a.appId} href={appHref(a.appId, a.country)} onClick={onLinkClick} className="w-28 text-center text-xs leading-snug text-ink-2 hover:text-ink">
+              <div className="flex justify-center"><AppIcon url={a.iconUrl} size={52} alt={a.name} /></div>
+              <div className="mt-1.5 truncate text-[13px] font-medium text-ink">{a.name}</div>
+              <div className="tabular">{fmtPrice(a.price, a.currency)}</div>
+              <div className="tabular">{a.places.map((p) => [CC[p.country], place(p.chart, p.rank)].filter(Boolean).join("")).join(" · ")}</div>
+            </a>
+          ))}
+          {r.incumbent && (
+            <a href={appHref(r.incumbent.appId, r.incumbent.country)} onClick={onLinkClick} className="w-28 text-center text-xs leading-snug text-ink-3 opacity-70 hover:opacity-100">
+              <div className="flex justify-center"><AppIcon url={r.incumbent.iconUrl} size={52} alt={r.incumbent.name} /></div>
+              <div className="mt-1.5 truncate text-[13px] font-medium text-ink-2">{r.incumbent.name}</div>
+              <div>老大 · {fmtPrice(r.incumbent.price, r.incumbent.currency)}</div>
+              <div className="tabular">{[r.incumbent.releasedYear, r.incumbent.ratingCount !== null ? `${fmtCount(r.incumbent.ratingCount)} 评分` : null].filter(Boolean).join(" · ")}</div>
+            </a>
+          )}
+        </div>
+      )}
+
+      {r.showcase.some((a) => a.screenshot) && (
+        <div className="-mx-1 mt-4 flex gap-2 overflow-x-auto px-1 pb-1">
+          {r.showcase.filter((a) => a.screenshot).map((a) => (
+            <a key={a.appId} href={appHref(a.appId, a.country)} onClick={onLinkClick} className="shrink-0">
+              <img src={sized(a.screenshot!, 400)} alt={a.name} loading="lazy" className="h-52 rounded-lg border border-line" />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {c && c.verdict !== "skip" && (
+        <div className="mt-4 space-y-3 text-[15px] leading-relaxed">
+          <Part k="钱">{c.money}</Part>
+          {c.why_now.length > 0 && (
+            <Part k="为什么是现在">
+              <ol className="list-decimal space-y-1 pl-5">
+                {c.why_now.map((t) => <li key={t} className={t.startsWith("背景") ? "text-ink-3" : ""}>{t}</li>)}
+              </ol>
+            </Part>
+          )}
+          <Part k="用户还在骂什么">{c.complaints}</Part>
+          <Part k="老大为什么没挡住">{c.incumbent_note}</Part>
+          <Part k="风险">{c.risks}</Part>
+          <Part k="接下来看">{c.next}</Part>
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-line pt-3">
+        {c && <FeedbackButtons endpoint="/api/opportunity-feedback" keys={{ opportunityId: r.id }} invalidate={["/api/opportunities"]} initial={r.feedback} withNote labels={["有用", "没用"]} />}
+        {r.quotes.length > 0 && <Toggle on={open === "quotes"} onClick={() => toggle("quotes")}>评论原话 {r.quotes.length}</Toggle>}
+        <Toggle on={open === "members"} onClick={() => toggle("members")}>{r.members.length} 个事件</Toggle>
+      </div>
+
+      {open === "quotes" && (
+        <ul className="mt-2 space-y-2 text-sm">
+          {r.quotes.map((q) => (
+            <li key={q.id} className="rounded bg-surface-2/60 p-2">
+              <div className="text-xs text-ink-3">{"★".repeat(q.stars)} · {q.date}{q.app ? ` · ${q.app}` : ""}</div>
+              <div className="mt-0.5">{q.text}</div>
+              {q.textZh && <div className="mt-0.5 text-ink-3">{q.textZh}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {open === "members" && <ul className="mt-2 divide-y divide-line text-sm">{r.members.map((m) => <MemberLine key={m.id} m={m} />)}</ul>}
+    </article>
+  );
+}
+
+function Part({ k, children }: { k: string; children: React.ReactNode }) {
+  if (!children) return null;
+  return (
+    <section>
+      <h3 className="text-xs font-semibold tracking-wide text-ink-3">{k}</h3>
+      <div className="mt-0.5">{children}</div>
+    </section>
+  );
+}
+
+function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <button className="h-7 text-xs text-accent hover:underline" onClick={onClick} aria-expanded={on}>{children}</button>;
+}
+
+function MemberLine({ m }: { m: OppMember }) {
+  const x = m.latest;
+  const paidNew = m.kind === "paid_new";
+  const numbers = [
+    `上架 ${x.age} 天`,
+    `${x.ratings.toLocaleString()} 条评分`,
+    !paidNew && x.per_day_7d !== null ? `近 7 天日均 +${x.per_day_7d}` : null,
+    x.paid_best ? `付费榜最好 #${x.paid_best}` : null,
+    x.grossing_best ? `畅销榜最好 #${x.grossing_best}` : null,
+  ].filter(Boolean);
+  const checks = Object.entries(m.checks).sort(([a], [b]) => Number(a) - Number(b));
+  return (
+    <li className="py-2">
+      <a href={appHref(m.appId, m.country)} onClick={onLinkClick} className="flex items-center gap-2 hover:underline">
+        <AppIcon url={m.iconUrl} size={22} />
+        <span className="truncate">{m.name}</span>
+        <span className="shrink-0 text-xs text-ink-3">{CC[m.country] ?? m.country} · {KIND_TEXT[m.kind] ?? m.kind} · {m.detectedOn} · {fmtPrice(m.price, m.currency)}</span>
+      </a>
+      <div className="tabular mt-0.5 flex flex-wrap gap-x-3 pl-[30px] text-xs text-ink-2">
+        {numbers.map((t) => <span key={t}>{t}</span>)}
+        {checks.map(([d, c]) => <CheckText key={d} days={d} x={c} paidNew={paidNew} />)}
+      </div>
+    </li>
+  );
+}
+
+function CheckText({ days, x, paidNew }: { days: string; x: EventCheck; paidNew: boolean }) {
+  const ranks = [x.paid_rank ? `付费榜第 ${x.paid_rank}` : null, x.grossing_rank ? `畅销榜第 ${x.grossing_rank}` : null].filter(Boolean).join("、");
+  const what = x.dropped ? "已掉出跟踪的榜单"
+    : paidNew ? ranks || "不在付费榜和畅销榜上"
+    : x.per_day_since !== null ? `触发以来日均 +${x.per_day_since}` : "没有评分数据";
+  const verdict = paidNew ? (x.held ? "还站在榜上" : "掉下去了") : x.held ? "还在涨" : "已停涨";
+  return <span className={x.held ? "text-up" : "text-down"}>第 {days} 天复核：{what}，{verdict}</span>;
+}

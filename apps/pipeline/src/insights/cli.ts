@@ -3,9 +3,10 @@
  *
  *   pnpm insights status
  *   pnpm insights auto    # 定时运行用：检查电源和待办，有活才按 config.yaml 的 insights.auto 跑默认步骤
- *   pnpm insights run --provider claude|cursor|codex [--model 模型名]   # 不指定模型时用 config.yaml 的 insights.default_models [--model-extract …] [--model-scenes …] [--model-cards …]
- *                     [--steps devs,scenes,events,checks,eventcards]   # 机会事件（默认，docs/opportunity-method.md）
- *                     [--steps extract]  # 从评论提取提法（事件卡片的换用证据、标场景的范围），需要时显式指定 [--country us,jp] [--genre 6007,6013]
+ *   pnpm insights run --provider claude|cursor|codex [--model 模型名]   # 不指定模型时用 config.yaml 的 insights.default_models [--model-extract …] [--model-scenes …]
+ *                     [--cards-provider … --model-cards …]   # 写卡片默认用 config.yaml 的 insights.card_writer，不跟 --provider 走
+ *                     [--steps devs,events,checks,scenes,group,oppcards]   # 机会（默认，docs/opportunity-method.md） [--opps 12,15 只写这几个机会的卡片]
+ *                     [--steps extract]  # 从评论提取提法（机会卡片的换用证据），需要时显式指定 [--country us,jp] [--genre 6007,6013]
  *                     [--max-calls 50] [--concurrency 3] [--redo-extract-since 2026-11-01]
  */
 import { parseArgs } from "node:util";
@@ -15,15 +16,17 @@ import { createDb } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
 import { acquireSingleton, notify, pendingWork, powerOk, recordOutcome, startWatchdog } from "./auto.ts";
 import { runDevs } from "./devs.ts";
-import { runChecks, runEventCards, runEvents } from "./events.ts";
+import { runChecks, runEvents } from "./events.ts";
+import { runGroup, runOppCards } from "./opps.ts";
 import { runExtract } from "./extract.ts";
 import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel } from "./providers.ts";
 import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
 // 默认跑机会事件（docs/opportunity-method.md）。extract 需要时显式指定
-const STEPS = ["devs", "extract", "scenes", "events", "checks", "eventcards"] as const;
-const DEFAULT_STEPS = ["devs", "scenes", "events", "checks", "eventcards"];
+// 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片
+const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards"] as const;
+const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -34,12 +37,14 @@ async function main() {
       "model-extract": { type: "string" }, // 每一步可单独指定模型，不指定就用 --model
       "model-scenes": { type: "string" },
       "model-cards": { type: "string" },
+      "cards-provider": { type: "string" },
       steps: { type: "string", default: DEFAULT_STEPS.join(",") },
       country: { type: "string" },
       genre: { type: "string" },
       "max-calls": { type: "string", default: "100" },
       concurrency: { type: "string", default: "1" },
       "redo-extract-since": { type: "string" },
+      opps: { type: "string" },
       config: { type: "string", default: "config.yaml" },
     },
   });
@@ -65,7 +70,7 @@ async function main() {
     if (auto) {
       const w = await pendingWork(db, cfg);
       if (!w.any) { log("auto", "没有待办，这次不跑"); return; }
-      log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待写卡片的事件 ${w.cards}，待复核 ${w.checks}`);
+      log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待归并的事件 ${w.ungrouped}，待写卡片的机会 ${w.cards}，待复核 ${w.checks}`);
       startWatchdog();
     }
 
@@ -80,31 +85,42 @@ async function main() {
 
     // 每一步的模型：--model-<步骤> > --model > config.yaml 的 insights.default_models
     const defaults = cfg.insights.default_models[provider] ?? {};
-    const modelFor = (step: "extract" | "scenes" | "cards") => values[`model-${step}`] ?? values.model ?? defaults[step];
+    const modelFor = (step: "extract" | "scenes") => values[`model-${step}`] ?? values.model ?? defaults[step];
+    // 写卡片单独定订阅和模型（质量差距大，见 config.yaml 的 card_writer）
+    const cardProvider = (values["cards-provider"] ?? cfg.insights.card_writer.provider) as Provider;
+    if (!PROVIDERS.includes(cardProvider)) throw new Error(`--cards-provider 必须是 ${PROVIDERS.join(" / ")} 之一`);
+    const cardModel = values["model-cards"] ?? cfg.insights.card_writer.model;
     // 开跑前就检查模型，避免跑到一半才发现
-    if (provider === "cursor") for (const k of ["extract", "scenes", "cards"] as const) checkCursorModel(modelFor(k));
+    if (provider === "cursor") for (const k of ["extract", "scenes"] as const) checkCursorModel(modelFor(k));
+    if (cardProvider === "cursor") checkCursorModel(cardModel);
 
     const ctx: RunCtx = {
       cfg, db, provider, model: values.model, countries, genres,
       maxCalls: Number(values["max-calls"]), concurrency: Math.max(1, Math.min(8, Number(values.concurrency))), calls: 0, costUsd: 0, stopped: null,
     };
-    const models = (["extract", "scenes", "cards"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
-    log("run", `订阅 ${provider}，模型 ${models}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
+    const models = (["extract", "scenes"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
+    log("run", `订阅 ${provider}，模型 ${models}，写卡片 ${cardProvider}/${cardModel ?? "默认"}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
 
     await withLock(db, async () => {
       const use = (m: string | undefined) => { ctx.model = m; };
       if (steps.includes("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
       if (steps.includes("extract") && !ctx.stopped) { use(modelFor("extract")); await runExtract(ctx, { redoSince: values["redo-extract-since"] ?? null }); }
-      if (steps.includes("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
       // 找事件和复核不调用 AI，额度停下也照跑
       if (steps.includes("events")) await runEvents(ctx);
       if (steps.includes("checks")) await runChecks(ctx);
-      if (steps.includes("eventcards") && !ctx.stopped) { use(modelFor("cards")); await runEventCards(ctx); }
+      if (steps.includes("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
+      // 归并和标场景是同一类工作（按目录归类），用同一个模型
+      if (steps.includes("group") && !ctx.stopped) { use(modelFor("scenes")); await runGroup(ctx); }
+      if (steps.includes("oppcards") && !ctx.stopped) {
+        ctx.provider = cardProvider;
+        use(cardModel);
+        await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
+      }
     });
     if (auto) {
       recordOutcome(true, "");
       const [c] = await db.execute<{ follow: number; watch: number }>(sql`
-        select count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch from opportunity_events`);
+        select count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch from opportunities`);
       if (ctx.calls > 0) notify(`自动分析完成：调用 ${ctx.calls} 次，值得跟进 ${c?.follow} 个、观察 ${c?.watch} 个${ctx.stopped ? `（提前停止：${ctx.stopped.slice(0, 60)}，下次接着做）` : ""}`);
     }
     log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${ctx.stopped ? `；提前停止：${ctx.stopped}。再次运行会接着做` : ""}`);

@@ -95,35 +95,48 @@ export type LeadsResp = { date: string | null; counts: Record<string, number>; r
 /** 你对一张卡片的标注 */
 export type Feedback = { verdict: "up" | "down"; note: string | null; updatedAt: string };
 
-// ───────── 机会事件（docs/opportunity-method.md）─────────
-/** follow 值得跟进 / watch 观察 / skip 噪声 */
-export type EventVerdict = "follow" | "watch" | "skip";
-/** v3 简报；v2 及以前的卡片只剩 headline、verdict_reason 可用（重写完成前过渡） */
-export type EventCard = {
-  verdict: EventVerdict; verdict_reason: string; headline: string;
-  brief?: string; money?: string; why?: string; scene?: string; doubts?: string[];
+// ───────── 机会（docs/opportunity-method.md）─────────
+/** follow 值得看 / watch 观察 / skip 噪声 */
+export type OppVerdict = "follow" | "watch" | "skip";
+/** opp-card-v1：标题写市场在发生什么，正文回答钱、为什么是现在、用户还在骂什么、老大为什么没挡住、风险、接下来看 */
+export type OppCard = {
+  verdict: OppVerdict; title: string; verdict_reason: string;
+  showcase: number[]; incumbent: number | null;
+  money: string; why_now: string[]; complaints: string; incumbent_note: string; risks: string; next: string;
   quote_ids: string[];
 };
+/** rising 起量且赚钱 / paid_new 付费新品 */
+export type EventKind = "rising" | "paid_new";
 export type EventMetrics = {
   age: number; ratings: number; per_day: number; per_day_7d: number | null; rank: number;
   rating_avg: number | null; best_rank: number | null; best_chart: string | null; suspicious: boolean | null; older_apps: string[];
   /** 近 7 天本品类付费榜、畅销榜的最好名次和在榜天数；2026-11-30 之前触发的事件没有 */
   paid_best?: number | null; paid_days?: number; grossing_best?: number | null; grossing_days?: number;
 };
-/** rising 起量且赚钱 / paid_new 付费新品 */
-export type EventKind = "rising" | "paid_new";
 export type EventCheck = {
   on: string; ratings: number | null; per_day_since: number | null; best_rank: number | null;
   paid_rank?: number | null; grossing_rank?: number | null; dropped: boolean; held: boolean;
 };
-export type EventQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
-export type EventRow = {
-  id: number; kind: EventKind; appId: number; name: string; developer: string | null; iconUrl: string | null; genreId: number; sceneName: string | null;
-  detectedOn: string; first: EventMetrics; latestOn: string; latest: EventMetrics;
-  status: "watching" | "held" | "faded" | "skip"; checks: Record<string, EventCheck>;
-  card: EventCard | null; cardAt: string | null; quotes: EventQuote[]; feedback: Feedback | null;
+/** 机会里的一个数据事件 */
+export type OppMember = {
+  id: number; kind: EventKind; appId: number; country: string; name: string; iconUrl: string | null;
+  price: number | null; currency: string | null; detectedOn: string; latest: EventMetrics; checks: Record<string, EventCheck>;
 };
-export type EventsResp = { counts: { follow: number; watch: number; skip: number; pending: number }; rows: EventRow[] };
+/** 卡片上展示的 App：链接到哪个国家的详情页、价格和各国位置都取自成员事件 */
+export type OppShowcase = {
+  appId: number; country: string; name: string; iconUrl: string | null; price: number | null; currency: string | null;
+  places: { country: string; chart: string | null; rank: number | null }[]; screenshot: string | null;
+};
+export type OppIncumbent = {
+  appId: number; country: string; name: string; iconUrl: string | null; price: number | null; currency: string | null;
+  ratingCount: number | null; releasedYear: number | null;
+};
+export type OppQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
+export type OppRow = {
+  id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null;
+  showcase: OppShowcase[]; incumbent: OppIncumbent | null; members: OppMember[]; quotes: OppQuote[]; feedback: Feedback | null;
+};
+export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number }; rows: OppRow[] };
 
 // ───────── 收藏的 App ─────────
 export type Favorite = { country: string; note: string | null; createdAt: string };

@@ -27,8 +27,8 @@ export function FilterBar({ meta, filters, onChange, page }: Props) {
           <a href={`/watch?country=${filters.country}`} onClick={onLinkClick} className={`rounded px-2 py-1 ${page === "watch" ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>竞品</a>
           <a href={`/favorites?country=${filters.country}`} onClick={onLinkClick} className={`rounded px-2 py-1 ${page === "favs" ? "bg-surface-2 text-ink" : "text-ink-2 hover:text-ink"}`}>收藏</a>
         </nav>
-        {/* 国家/地区：分段按钮，最常切换 */}
-        <div className="flex overflow-hidden rounded-md border border-line" role="radiogroup" aria-label="国家/地区">
+        {/* 国家/地区：分段按钮，最常切换；机会页跨国家，不用切 */}
+        {page !== "opps" && <div className="flex overflow-hidden rounded-md border border-line" role="radiogroup" aria-label="国家/地区">
           {meta.countries.map((c) => (
             <button
               key={c.code}
@@ -40,7 +40,7 @@ export function FilterBar({ meta, filters, onChange, page }: Props) {
               {c.name}
             </button>
           ))}
-        </div>
+        </div>}
         {page === "charts" && <>
         <select aria-label="品类" className={sel} value={filters.genre} onChange={(e) => onChange({ genre: Number(e.target.value), quick: "" })}>
           {groups.map((g) => (

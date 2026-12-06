@@ -23,7 +23,7 @@ do $$ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'app_radar_feedback') then
     grant usage on schema public to app_radar_feedback;
-    grant select, insert, update, delete on feedback, favorites, favorite_reviews, seen, event_feedback to app_radar_feedback;
+    grant select, insert, update, delete on feedback, favorites, favorite_reviews, seen, event_feedback, opportunity_feedback to app_radar_feedback;
   end if;
 end $$;
 SQL
