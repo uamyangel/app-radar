@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { EventCheck, MetaResp, OppMember, OppRow, OppsResp, OppVerdict } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { FeedbackButtons } from "../components/FeedbackButtons.tsx";
+import { Lightbox } from "../components/Lightbox.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtPrice } from "../lib/format.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
@@ -52,6 +53,8 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
 
 function OppCardView({ r }: { r: OppRow }) {
   const [open, setOpen] = useState<"quotes" | "members" | null>(null);
+  const [shot, setShot] = useState<number | null>(null);
+  const shots = r.showcase.filter((a) => a.screenshot).map((a) => ({ name: a.name, thumb: sized(a.screenshot!, 400), full: sized(a.screenshot!, 1290) }));
   const c = r.card;
   const toggle = (k: "quotes" | "members") => setOpen(open === k ? null : k);
   const appCount = new Set(r.members.map((m) => m.appId)).size;
@@ -84,15 +87,27 @@ function OppCardView({ r }: { r: OppRow }) {
         </div>
       )}
 
-      {r.showcase.some((a) => a.screenshot) && (
+      {shots.length > 0 && (
         <div className="-mx-1 mt-4 flex gap-2 overflow-x-auto px-1 pb-1">
-          {r.showcase.filter((a) => a.screenshot).map((a) => (
-            <a key={a.appId} href={appHref(a.appId, a.country)} onClick={onLinkClick} className="shrink-0">
-              <img src={sized(a.screenshot!, 400)} alt={a.name} loading="lazy" className="h-52 rounded-lg border border-line" />
+          {shots.map((im, i) => (
+            <a
+              key={im.full}
+              href={im.full}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                setShot(i);
+              }}
+              className="shrink-0 cursor-zoom-in"
+            >
+              <img src={im.thumb} alt={im.name} loading="lazy" className="h-52 rounded-lg border border-line" />
             </a>
           ))}
         </div>
       )}
+      {shot !== null && <Lightbox images={shots} start={shot} onClose={() => setShot(null)} />}
 
       {c && c.verdict !== "skip" && (
         <div className="mt-4 space-y-3 text-[15px] leading-relaxed">
