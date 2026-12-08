@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { watchIds } from "./apps.ts";
+import { fullHistoryIds, watchIds } from "./apps.ts";
 import { reviewLists } from "./scope.ts";
 
-test("watchIds：只取在这个国家上架的", () => {
-  const cfg = { watch: [{ id: 1, countries: ["us" as const, "jp" as const] }, { id: 2, countries: ["cn" as const] }] };
-  assert.deepEqual(watchIds(cfg, "us"), [1]);
+test("watchIds：只取在这个国家上架的；fullHistoryIds 再只取标了 full_history 的", () => {
+  const cfg = { watch: [
+    { id: 1, countries: ["us" as const, "jp" as const], full_history: false },
+    { id: 2, countries: ["cn" as const], full_history: false },
+    { id: 3, countries: ["us" as const], full_history: true },
+  ] };
+  assert.deepEqual(watchIds(cfg, "us"), [1, 3]);
   assert.deepEqual(watchIds(cfg, "cn"), [2]);
+  assert.deepEqual(fullHistoryIds(cfg, "us"), [3]);
+  assert.deepEqual(fullHistoryIds(cfg, "jp"), []);
   assert.deepEqual(watchIds({ watch: [] }, "us"), []);
 });
 

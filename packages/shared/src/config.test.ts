@@ -8,10 +8,11 @@ import { ConfigSchema, loadConfig } from "./config.ts";
 const path = fileURLToPath(new URL("../../../config.yaml", import.meta.url));
 const base = () => parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 
-test("config.yaml 能通过校验，追踪名单 18 个 App", () => {
+test("config.yaml 能通过校验，追踪名单 19 个 App，只有 Slidebox 翻全部历史", () => {
   const cfg = loadConfig(path);
-  assert.equal(cfg.watch.length, 18);
+  assert.equal(cfg.watch.length, 19);
   assert.deepEqual(cfg.watch.find((w) => w.id === 6479338276)?.countries, ["cn"]);
+  assert.deepEqual(cfg.watch.filter((w) => w.full_history).map((w) => w.id), [984305203]);
 });
 
 test("watch：不写时为空名单", () => {

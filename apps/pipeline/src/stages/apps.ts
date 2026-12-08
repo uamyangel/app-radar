@@ -23,6 +23,11 @@ export function watchIds(cfg: Pick<Ctx["cfg"], "watch">, cc: Country): number[] 
   return cfg.watch.filter((w) => w.countries.includes(cc)).map((w) => w.id);
 }
 
+/** 追踪名单里标了 full_history 的：首次回填翻完全部历史评论 */
+export function fullHistoryIds(cfg: Pick<Ctx["cfg"], "watch">, cc: Country): number[] {
+  return cfg.watch.filter((w) => w.full_history && w.countries.includes(cc)).map((w) => w.id);
+}
+
 /**
  * App 详情阶段：当天出现在榜单里的所有 App 加上追踪名单，按国家批量 lookup，
  * upsert apps（first_seen 只在首次插入时写），并写当天的评分快照。

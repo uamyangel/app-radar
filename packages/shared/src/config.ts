@@ -23,8 +23,13 @@ export const ConfigSchema = z.object({
     rss_fallback: z.boolean(), // 网页接口失败时改用 RSS（SPEC 3.3 原接口）
   }),
   // 追踪名单：不管在不在榜、排第几，每天更新详情和评分、采集评论（首次进入时回填）。只写真正上架的国家
+  // full_history：首次回填不设页数上限，翻完全部历史评论
   watch: z
-    .array(z.object({ id: z.number().int().positive(), countries: z.array(z.enum(COUNTRY_CODES as [Country, ...Country[]])).min(1) }))
+    .array(z.object({
+      id: z.number().int().positive(),
+      countries: z.array(z.enum(COUNTRY_CODES as [Country, ...Country[]])).min(1),
+      full_history: z.boolean().default(false),
+    }))
     .default([])
     .refine((ws) => new Set(ws.map((w) => w.id)).size === ws.length, "watch 里有重复的 App ID"),
   http: z.object({

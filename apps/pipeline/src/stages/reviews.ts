@@ -5,11 +5,14 @@ import {
 } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
 import { rankedScope, reviewLists } from "./scope.ts";
-import { loadSnapshots, watchIds } from "./apps.ts";
+import { fullHistoryIds, loadSnapshots, watchIds } from "./apps.ts";
 import { appFilters, decide, onRotation, syncDevelopers } from "../insights.ts";
 
-/** analyze：在 AI 分析范围内（品类白名单 + 开发者为 major / normal）；longTail：榜单靠后的 App，按周轮转 */
-type Task = { cc: Country; appId: number; backfill: boolean; seenBefore: boolean; analyze: boolean; longTail: boolean };
+/**
+ * analyze：在 AI 分析范围内（品类白名单 + 开发者为 major / normal）；longTail：榜单靠后的 App，按周轮转；
+ * fullHistory：追踪名单里标了 full_history，回填时翻完全部历史评论
+ */
+type Task = { cc: Country; appId: number; backfill: boolean; seenBefore: boolean; analyze: boolean; longTail: boolean; fullHistory: boolean };
 type Stats = {
   apps_in_scope: number; watched: number; games_skipped: number; fetch_only: number; long_tail: number; apps_done: number; backfill_tasks: number;
   web_requests: number; web_retries: number; web_failed_apps: number; web_404: number; stopped_at_known: number; hit_page_cap: number;
@@ -23,6 +26,7 @@ type Stats = {
  * 来源：apps.apple.com 网页接口按时间倒序翻页，遇到已入库的评论就停（增量）；
  *       网页接口失败时用 RSS 兜底（RSS 实测大面积返回空数据，见 docs/m0-report.md）。
  * 回填：App 首次进入范围时最多翻 backfill_pages 页，每个国家每天最多 backfill_daily_cap 个。
+ *       追踪名单里标了 full_history 的不设页数上限，翻到没有下一页为止。
  */
 export async function runReviews(ctx: Ctx) {
   const job = await new Job(ctx, "reviews").start();
@@ -78,12 +82,21 @@ async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewIt
   const rc = ctx.cfg.reviews;
   // dry-run 没有库可查已有评论，按稳态（每天 1 页）估算
   // 从没抓过、又没轮到回填的 App 只抓 1 页：库里没有它的评论，增量翻页停不下来，会一直翻到上限
+  const full = ctx.db !== null && t.backfill && t.fullHistory;
   const maxPages = !ctx.db ? 1
+    : full ? Infinity
     : t.backfill ? Math.max(rc.backfill_pages, rc.max_pages_per_day)
     : t.seenBefore ? rc.max_pages_per_day : 1;
   const out: ReviewItem[] = [];
   const seen = new Set<string>();
+  // 全部历史没翻完（超时、中途失败）：已拿到的照常入库，但不记回填完成，下次从头再翻（入库按 ID 去重）
+  const unfinished = (p: number) => {
+    job.error(`${t.cc}/${t.appId} 全部历史评论停在第 ${p} 页，没翻完，下次重来`);
+    t.backfill = false; // markCrawled 不写 backfilled_at
+    return out;
+  };
   for (let p = 0; p < maxPages; p++) {
+    if (full && p > 0 && Date.now() > ctx.deadline) return unfinished(p);
     s.web_requests++;
     const r = await ctx.http.get(webReviewsUrl(t.cc, t.appId, p * 20), { headers: WEB_HEADERS, maxRetries: 3 });
     s.web_retries += r.attempts - 1; // 重试几乎都是 429
@@ -91,11 +104,13 @@ async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewIt
     if (r.status === 404 && p === 0) { s.web_404++; return null; }
     if (!r.ok) {
       job.error(`${t.cc}/${t.appId} 网页评论 p${p} HTTP ${r.status}`);
+      if (full) unfinished(p);
       return p === 0 ? null : out; // 第一页就失败才算失败；后面的页失败保留已拿到的
     }
     let page: { items: ReviewItem[]; hasNext: boolean };
     try { page = parseWebReviews(r.text); } catch (e) {
       job.error(`${t.cc}/${t.appId} 网页评论解析失败：${String(e).slice(0, 200)}`);
+      if (full) unfinished(p);
       return p === 0 ? null : out;
     }
     // 本地测试见过翻页返回重复条目，统计出来观察；入库时会按 ID 去重
@@ -160,6 +175,7 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   for (const cc of ctx.countries) {
     // 追踪名单在最前，每日范围按名次排序在后；长尾最后，时间不够时先截掉的是长尾
     const watched = new Set(watchIds(ctx.cfg, cc));
+    const fullHistory = new Set(fullHistoryIds(ctx.cfg, cc));
     const { daily, tail } = reviewLists(
       [...watched],
       (scope.get(cc) ?? []).map(([id]) => id),
@@ -194,7 +210,7 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
       if (backfill) budget--;
       if (longTail) s.long_tail++;
       if (watched.has(appId)) s.watched++;
-      tasks.push({ cc, appId, backfill, seenBefore: seen.has(appId), analyze, longTail });
+      tasks.push({ cc, appId, backfill, seenBefore: seen.has(appId), analyze, longTail, fullHistory: fullHistory.has(appId) });
     }
   }
   return tasks;
