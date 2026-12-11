@@ -54,3 +54,7 @@ test("只修 bug：逐句判断，加了东西的不算", () => {
   assert.equal(notesKind("针对上个版本的细节进行优化"), "trivial");
   assert.equal(notesKind("Fixed bugs. Added AI framing with live feedback."), "normal");
 });
+
+test("构图功能：换示例照片、教程的内容刷新不算", () => {
+  assert.equal(coreFeature("更新了 Romy 英文人像构图教程的示例照片和取景引导。"), false);
+});

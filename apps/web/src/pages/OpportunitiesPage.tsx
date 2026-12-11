@@ -8,10 +8,10 @@ import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtPrice } from "../lib/format.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 
-type View = "all" | OppVerdict | "pending" | "nogo";
+type View = "all" | "single" | OppVerdict | "pending" | "nogo";
 // 值得看和观察合成一栏按先后分排：复核显示卡片的分档还没跑赢对照组。follow / watch 仍可用地址打开
-const VIEWS: View[] = ["all", "skip", "nogo", "pending"];
-const VIEW_TEXT: Record<View, string> = { all: "机会", follow: "值得看", watch: "观察", skip: "噪声", nogo: "不做的领域", pending: "待分析" };
+const VIEWS: View[] = ["all", "single", "skip", "nogo", "pending"];
+const VIEW_TEXT: Record<View, string> = { all: "机会", single: "个例", follow: "值得看", watch: "观察", skip: "噪声", nogo: "不做的领域", pending: "待分析" };
 const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
 const CHART: Record<string, string> = { free: "免费", paid: "付费", grossing: "畅销" };
 const KIND_TEXT: Record<string, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
@@ -50,6 +50,7 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
       <div className="mt-4 space-y-4">
         {res.error && <ErrorBox msg={res.error} />}
         {res.loading && !res.data && <div className="h-64 animate-pulse rounded-lg bg-surface-2" />}
+        {view === "single" && !only && <p className="text-sm text-ink-3">只有一个开发者、一个国家的信号。出现第二个开发者或第二个国家时自动移到「机会」。</p>}
         {res.data && res.data.rows.length === 0 && <Empty>这一栏现在是空的</Empty>}
         {res.data?.rows.map((r) => <OppCardView key={r.id} r={r} />)}
       </div>

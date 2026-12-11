@@ -8,7 +8,7 @@ import type { OppCard, OppDaily, OppIncumbent, OppMarket, OppMember, OppQuote, O
 const Q = z.object({
   // follow 值得看 / watch 观察 / skip 噪声：卡片的结论；pending：还没写卡片；liked：你标了有用的；nogo：你不做的领域
   // all：值得看和观察合在一起按先后分排（卡片分档没跑赢对照组之前不按它分栏）
-  view: z.enum(["all", "follow", "watch", "skip", "pending", "liked", "nogo"]).default("all"),
+  view: z.enum(["all", "single", "follow", "watch", "skip", "pending", "liked", "nogo"]).default("all"),
   // 只看这几个机会（本周页、机制页链过来）
   ids: z.string().regex(/^\d+(,\d+){0,99}$/).optional().transform((s) => s?.split(",").map(Number)),
 });
@@ -16,11 +16,15 @@ const TREND_DAYS = 30;
 
 /** postgres 数组字面量；元素都是数字或数字形式的评论 id */
 const ids = (xs: (number | string)[]) => `{${xs.join(",")}}`;
+/** 个例：只有一个开发者、一个国家有事件（和 priority.ts 的 single 同一条规则） */
+const SINGLE = sql`((select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id) < 2
+  and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
 
 /** 机会（docs/opportunity-method.md）：事件按「同一群用户、同一种产品形态」归成机会，跨国家，一个机会一张卡片 */
 export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
   const [counts] = await db.execute<OppsResp["counts"]>(sql`
-    select count(*) filter (where card->>'verdict' in ('follow', 'watch') and fit->>'noGo' is null)::int "all",
+    select count(*) filter (where card->>'verdict' in ('follow', 'watch') and fit->>'noGo' is null and not ${SINGLE})::int "all",
+           count(*) filter (where card->>'verdict' in ('follow', 'watch') and fit->>'noGo' is null and ${SINGLE})::int single,
            count(*) filter (where card->>'verdict' = 'follow' and fit->>'noGo' is null)::int follow,
            count(*) filter (where card->>'verdict' = 'watch' and fit->>'noGo' is null)::int watch,
            count(*) filter (where card->>'verdict' = 'skip')::int skip, count(*) filter (where card is null)::int pending,
@@ -32,7 +36,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     : q.view === "liked" ? sql`f.verdict = 'up'`
     : q.view === "nogo" ? sql`o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is not null`
     : q.view === "skip" ? sql`o.card->>'verdict' = 'skip'`
-    : q.view === "all" ? sql`o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null`
+    : q.view === "all" ? sql`o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null and not ${SINGLE}`
+    : q.view === "single" ? sql`o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null and ${SINGLE}`
     : sql`o.card->>'verdict' = ${q.view} and o.fit->>'noGo' is null`;
   const opps = await db.execute<{ id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null; feedback: OppRow["feedback"]; fit: OppRow["fit"] }>(sql`
     select o.id::float8 id, o.name, m.last::text "lastDetected", o.card, to_char(o.card_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') "cardAt", o.fit,
@@ -43,7 +48,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     left join opportunity_feedback f on f.opportunity_id = o.id
     where ${viewCond}
     order by m.last desc, m.n desc, o.id limit 200`);
-  const empty = { all: 0, follow: 0, watch: 0, skip: 0, pending: 0, liked: 0, nogo: 0 };
+  const empty = { all: 0, single: 0, follow: 0, watch: 0, skip: 0, pending: 0, liked: 0, nogo: 0 };
   if (opps.length === 0) return { counts: counts ?? empty, rows: [] };
   const oppIds = opps.map((o) => o.id);
 
@@ -127,6 +132,6 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     };
   });
   // 值得看、观察按先后排；其他视图保持最近冒头的在前
-  if (q.view === "all" || q.view === "follow" || q.view === "watch" || q.ids) rows.sort((a, b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
+  if (q.view === "all" || q.view === "single" || q.view === "follow" || q.view === "watch" || q.ids) rows.sort((a, b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
   return { counts: counts ?? empty, rows };
 }, { cache: false }); // 带你的标注，标完要立刻看到

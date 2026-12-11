@@ -8,6 +8,7 @@
  *             换算出来不到第 100 名、或品类评分太少而最大的成员每周新增评分不到 20 的，不进「先看」和通知
  *   广度   5  几个国家在榜、而且每周新增评分至少 5 个
  *   相关   5  和你正在做的产品同一群用户
+ * 个例（只有一个开发者、一个国家有事件）照常打分，但不进「先看」和通知。
  * 小团队难做（fit 步骤判断：网络效应、内容授权、监管、硬件、后端成本高、靠品牌或投放）：空间最多 5 分，不进「先看」和通知。
  * 不做的领域和噪声不排。卡片结论的分档（值得看 / 观察）不进分：复核成绩显示它还没有预测力。
  */
@@ -33,7 +34,9 @@ export type PriorityCountry = {
   ratings7dMax?: number | null;
   relevance: Relevance | null; scale: Scale | null;
 };
-export type PriorityInput = { id: number; verdict: string | null; noGo: string | null; near: boolean; hard?: string | null; countries: PriorityCountry[] };
+export type PriorityInput = { id: number; verdict: string | null; noGo: string | null; near: boolean; hard?: string | null;
+  /** 有事件的开发者数、国家数：都只有 1 个的是个例 */
+  devs?: number; eventCountries?: number; countries: PriorityCountry[] };
 export type Priority = {
   score: number | null; // 不排的为 null
   excluded: "no_go" | "skip" | null;
@@ -43,6 +46,8 @@ export type Priority = {
   small: boolean;
   /** 小团队难做的原因：不进「先看」和通知 */
   hard: string | null;
+  /** 个例：只有一个开发者、一个国家的信号。不进「先看」和通知，机会页单独一栏，等第二个 App 或第二个国家出现 */
+  single: boolean;
   /** 最大的成员相当于本品类畅销榜第几名的量；不到第 100 名或比不出来为 null */
   equivRank: number | null;
   parts: { money: number; momentum: number; space: number; scale: number; breadth: number; near: number };
@@ -60,8 +65,8 @@ const moneyOf = (c: PriorityCountry) =>
 
 export function priorityOf(x: PriorityInput, genreName: (id: number) => string = String): Priority {
   const parts = { money: 0, momentum: 0, space: 0, scale: 0, breadth: 0, near: 0 };
-  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, equivRank: null, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
-  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, equivRank: null, parts, reasons: [], scaleText: null, main: null };
+  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, single: false, equivRank: null, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
+  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, single: false, equivRank: null, parts, reasons: [], scaleText: null, main: null };
   const reasons: string[] = [];
   const cs = x.countries;
   // 主要国家：钱最多的那个
@@ -168,7 +173,9 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   if (x.near) { parts.near = 5; reasons.push("和你的产品同一群用户"); }
 
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
-  return { score, excluded: null, crowded, small, hard, equivRank, parts, reasons, scaleText, main: main?.country ?? null };
+  const single = (x.devs ?? 2) < 2 && (x.eventCountries ?? 2) < 2;
+  if (single) reasons.push("个例：只有一个开发者、一个国家");
+  return { score, excluded: null, crowded, small, hard, single, equivRank, parts, reasons, scaleText, main: main?.country ?? null };
 }
 
 /** 名次曲线：每个名次取前后 4 名的中位数去掉单个 App 的抖动，再保证名次越靠后量不会更大；有数据的名次不到 30 个时返回 null */
@@ -200,12 +207,15 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
   if (ids.length === 0) return out;
   const arr = `{${ids.join(",")}}`;
   const rows = await db.execute<{
-    id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; country: string; genre: number | null;
+    id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; devs: number; ecc: number; country: string; genre: number | null;
     gg: number | null; pg: number | null; g: number | null; p: number | null; g0: number | null; p0: number | null; had0: boolean; r7: number | null; r7m: number | null; r7p: number | null;
     relevance: Relevance | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
-    with o as (select id, card->>'verdict' verdict, fit from opportunities where id = any(${arr}::bigint[])),
+    with o as (select o.id, o.card->>'verdict' verdict, o.fit,
+        (select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id)::int devs,
+        (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id)::int ecc
+      from opportunities o where o.id = any(${arr}::bigint[])),
     t as (select max(snapshot_date) d from opportunity_daily),
     cc as (select distinct opportunity_id id, country from opportunity_events where opportunity_id = any(${arr}::bigint[])),
     gen as (
@@ -213,7 +223,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
       from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
       where e.opportunity_id = any(${arr}::bigint[]) and a.primary_genre_id is not null
       group by 1, 2, 3 order by e.opportunity_id, e.country, count(*) desc)
-    select o.id::float8 id, o.verdict, o.fit, cc.country, gen.genre,
+    select o.id::float8 id, o.verdict, o.fit, o.devs, o.ecc, cc.country, gen.genre,
       n.grossing_genre gg, n.paid_genre pg, n.grossing_best g, n.paid_best p, b.grossing_best g0, b.paid_best p0, b.opportunity_id is not null had0,
       n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 p10, s.paid_50 p50, s.genre_id sg
@@ -230,7 +240,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     left join category_scale s on s.country = cc.country and s.genre_id = coalesce(n.grossing_genre, n.paid_genre, gen.genre)`);
   const by = new Map<number, PriorityInput>();
   for (const r of rows) {
-    const x = by.get(r.id) ?? { id: r.id, verdict: r.verdict, noGo: r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, countries: [] };
+    const x = by.get(r.id) ?? { id: r.id, verdict: r.verdict, noGo: r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
       ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, relevance: r.relevance,

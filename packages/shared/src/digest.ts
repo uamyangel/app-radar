@@ -269,7 +269,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   // 同类拥挤的不进「先看」：小团队挤不进去
-  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small && !p.hard).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small && !p.hard && !p.single).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
   const topApps = await appsOf(topIds);
   const titles = new Map<number, { title: string; verdict: string }>();
   for (const o of shownOpps) titles.set(o.id, o);
@@ -326,8 +326,8 @@ const MODEL_RE = /(now free|free to use|completely free|no (more )?subscription|
 const TRIVIAL_RE = /^[\s•·\-*]*((minor )?bug ?fix(es)?( and (performance |stability )?improvements)?|(performance|stability) improvements|修复(了)?(一些)?(已知)?(问题|bug|缺陷)|优化(了)?(产品)?(使用)?(体验|性能)|性能优化|不具合(の)?修正|軽微な(不具合の)?修正|パフォーマンスの改善)[\s,，。.、；;和及与&and修复优化已知问题体验性能提升改进]*$/i;
 /** 更新涉及实时构图、取景、姿势指导（追踪名单是拍照构图相机的竞品，这是你产品的核心功能） */
 const CORE_RE = /(framing|composition|viewfinder|live feedback|pose guid|posing guid|camera guid|构图|取景|姿势指导|拍照指导|構図|ポーズ.{0,6}(ガイド|提案)|撮影ガイド)/i;
-/** 修 bug、提速、稳定性这类句子：提到构图也不算功能变化 */
-const FIX_RE = /(fix|crash|bug|stabil|faster|performance|issue|修复|闪退|崩溃|稳定|卡顿|加载|不具合|修正|安定)/i;
+/** 修 bug、提速、稳定性、换示例图或教程文案这类句子：提到构图也不算功能变化 */
+const FIX_RE = /(fix|crash|bug|stabil|faster|performance|issue|修复|闪退|崩溃|稳定|卡顿|加载|不具合|修正|安定|示例照片|sample photo|教程|tutorial|文案|翻译|translat|locali[sz]|サンプル)/i;
 /** 按句子切：换行、句号、项目符号 */
 const sentences = (notes: string | null) => (notes ?? "").split(/\n+|(?<=[。！？!?])\s*|(?<=\.)\s+|\s[•·\-–]\s|^[•·\-–]\s/m).map((x) => x.replace(/^[\s•·\-–]+/, "").trim()).filter(Boolean);
 function coreSentence(notes: string | null): string | null {
@@ -371,11 +371,11 @@ const HEADER_RE = /^(new in|what'?s new|version|v?\d+(\.\d+)+|更新内容|本�
  * 事件站住率不比对照组高，说明「被选出来」本身没有多带信息；值得看不比观察高，说明卡片的分档没有多带信息。
  */
 export async function computeScorecard(db: Db): Promise<{ scorecard: ScoreRow[]; control: ControlRow[] }> {
-  const rows = await db.execute<{ grp: string; kind: string; n: number; held: number; better: number; formal: number; formalHeld: number }>(sql`
+  const rows = await db.execute<{ grp: string; kind: string; r: boolean; n: number; held: number; better: number; formal: number; formalHeld: number }>(sql`
     with t as (select max(snapshot_date) t from chart_snapshots),
     ev as (select e.app_id, e.country, e.kind, e.detected_on d, e.first_verdict v, e.checks
            from opportunity_events e, t where e.first_verdict is not null and e.detected_on <= t.t - 7),
-    dates as (select distinct country, d from ev union select distinct country, (select t from t) from ev),
+    dates as (select distinct country, d from ev union select distinct country, d - 7 from ev union select distinct country, (select t from t) from ev),
     pos as (
       select cs.country, cs.snapshot_date d, u.app_id,
              min(u.rk) filter (where cs.chart_type = 'grossing')::int g, min(u.rk) filter (where cs.chart_type = 'paid')::int p
@@ -383,40 +383,54 @@ export async function computeScorecard(db: Db): Promise<{ scorecard: ScoreRow[];
       cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
       where cs.genre_id <> 0 and cs.chart_type in ('grossing', 'paid')
       group by 1, 2, 3),
+    -- r：触发前 7 天名次在涨（起量看畅销榜、付费新品看付费榜；7 天前不在榜也算）。被挑出来的多半在涨，
+    -- 涨上来的之后容易回落，所以对照组按同样的 r 分层，免得「畅销榜更靠前」天然对事件不利
     evx as (
-      select ev.v grp, ev.kind, th.g g0, nw.g g1, nw.p p1, ev.checks from ev
+      select ev.v grp, ev.kind, th.g g0, nw.g g1, nw.p p1, ev.checks,
+        case when ev.kind = 'paid_new' then coalesce(th.p, th.g) is not null and (coalesce(w7.p, w7.g) is null or coalesce(w7.p, w7.g) - coalesce(th.p, th.g) >= 5)
+             else th.g is not null and (w7.g is null or w7.g - th.g >= 10) end r
+      from ev
       left join pos th on th.country = ev.country and th.d = ev.d and th.app_id = ev.app_id
+      left join pos w7 on w7.country = ev.country and w7.d = ev.d - 7 and w7.app_id = ev.app_id
       left join pos nw on nw.country = ev.country and nw.d = (select t from t) and nw.app_id = ev.app_id),
     ctl as (
-      select distinct k.kind, th.country, th.d, th.app_id, th.g g0, nw.g g1, nw.p p1
+      select distinct k.kind, th.country, th.d, th.app_id, th.g g0, nw.g g1, nw.p p1,
+        case when k.kind = 'paid_new' then coalesce(th.p, th.g) is not null and (coalesce(w7.p, w7.g) is null or coalesce(w7.p, w7.g) - coalesce(th.p, th.g) >= 5)
+             else th.g is not null and (w7.g is null or w7.g - th.g >= 10) end r
       from (select distinct kind, country, d from ev) k
       join pos th on th.country = k.country and th.d = k.d
       join apps a on a.app_id = th.app_id and a.country = th.country
+      left join pos w7 on w7.country = th.country and w7.d = k.d - 7 and w7.app_id = th.app_id
       left join pos nw on nw.country = th.country and nw.d = (select t from t) and nw.app_id = th.app_id
       where not exists (select 1 from opportunity_events x where x.app_id = th.app_id and x.country = th.country)
         and ((k.kind = 'paid_new' and (th.p <= 10 or th.g <= 50) and a.release_date::date between k.d - 120 and k.d - 7)
           or (k.kind = 'rising' and th.g <= 100 and a.release_date::date between k.d - 730 and k.d - 14 and a.rating_count >= 300))),
     all_ as (
-      select grp, kind, g0, g1, p1, checks from evx
-      union all select 'control', kind, g0, g1, p1, null from ctl)
-    select grp, kind, count(*)::int n,
+      select grp, kind, r, g0, g1, p1, checks from evx
+      union all select 'control', kind, r, g0, g1, p1, null from ctl)
+    select grp, kind, r, count(*)::int n,
       count(*) filter (where case when kind = 'paid_new' then coalesce(p1 <= 25, false) or coalesce(g1 <= 100, false) else coalesce(g1 <= 100, false) end)::int held,
       count(*) filter (where g1 is not null and (g0 is null or g1 < g0))::int better,
       count(*) filter (where checks ? '30')::int formal, count(*) filter (where (checks->'30'->>'held')::boolean)::int "formalHeld"
-    from all_ group by 1, 2`);
-  const control: ControlRow[] = rows.filter((r) => r.grp === "control").map((r) => ({ kind: r.kind, n: r.n, held: r.held, better: r.better }));
-  const rate = (kind: string, k: "held" | "better") => {
-    const c = control.find((x) => x.kind === kind);
-    return c && c.n > 0 ? c[k] / c.n : null;
+    from all_ group by 1, 2, 3`);
+  const ctl = rows.filter((r) => r.grp === "control");
+  // 页面上的对照组按事件类型合计；折算期望值按（事件类型 × 触发前是否在涨）分层
+  const control: ControlRow[] = [...new Set(ctl.map((r) => r.kind))].map((kind) => {
+    const xs = ctl.filter((r) => r.kind === kind);
+    return { kind, n: xs.reduce((a, r) => a + r.n, 0), held: xs.reduce((a, r) => a + r.held, 0), better: xs.reduce((a, r) => a + r.better, 0) };
+  });
+  const rate = (kind: string, rising: boolean, k: "held" | "better") => {
+    const c = ctl.find((x) => x.kind === kind && x.r === rising);
+    return c && c.n >= 10 ? c[k] / c.n : null;
   };
   const scorecard: ScoreRow[] = ["follow", "watch", "skip"].map((v) => {
     const rs = rows.filter((r) => r.grp === v);
     const n = rs.reduce((a, r) => a + r.n, 0);
-    // 对照组的期望值：按这一组里两类事件的比例加权
+    // 对照组的期望值：按这一组里（事件类型 × 触发前是否在涨）的比例加权
     const expect = (k: "held" | "better") => {
       if (n === 0) return null;
       let e = 0;
-      for (const r of rs) { const c = rate(r.kind, k); if (c === null) return null; e += (r.n / n) * c; }
+      for (const r of rs) { const c = rate(r.kind, r.r, k); if (c === null) return null; e += (r.n / n) * c; }
       return Math.round(e * n * 10) / 10;
     };
     return {

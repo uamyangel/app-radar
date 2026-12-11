@@ -161,7 +161,7 @@ async function main() {
       // 卡片的分档没跑赢对照组，通知不看它：新机会的先后分到 60、同类不拥挤、不是你不做的领域才打扰你；每周摘要另外通知（digest 步骤）
       if (fresh.length) {
         const prio = await loadPriority(db, fresh.map((f) => f.id), (g) => GENRES[g]?.zh ?? String(g));
-        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => f.p?.score != null && f.p.score >= NOTIFY_SCORE && !f.p.crowded && !f.p.small && !f.p.hard)
+        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => f.p?.score != null && f.p.score >= NOTIFY_SCORE && !f.p.crowded && !f.p.small && !f.p.hard && !f.p.single)
           .sort((a, b) => b.p!.score! - a.p!.score!);
         if (hit.length) notify(`新机会 ${hit[0]!.p!.score} 分${hit.length > 1 ? `（另有 ${hit.length - 1} 个）` : ""}：${hit[0]!.title.slice(0, 60)}｜${hit[0]!.p!.reasons.slice(0, 2).join("；")}`);
       }

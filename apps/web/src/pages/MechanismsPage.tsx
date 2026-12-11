@@ -1,4 +1,5 @@
-import type { MechanismsResp, MetaResp } from "../../functions/_lib/types.ts";
+import { useState } from "react";
+import type { Mechanism, MechanismsResp, MetaResp } from "../../functions/_lib/types.ts";
 import { Empty, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
 import { onLinkClick, useScrollRestore } from "../lib/router.ts";
@@ -6,9 +7,16 @@ import { onLinkClick, useScrollRestore } from "../lib/router.ts";
 const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
 
 /** 机制：跨机会卡片归纳出的、能搬到别的场景的做法。每条挂着来源机会，并标出有多少可能是筛选方式造成的 */
+/** 来源场景里新上架的同类跑出来的比例，是全部机会的几倍；新上架不到 200 个的比不出来 */
+const lift = (m: Mechanism) => (m.newcomers >= 200 && m.baseNewcomers > 0 && m.baseNewcomersRan > 0 ? (m.newcomersRan / m.newcomers) / (m.baseNewcomersRan / m.baseNewcomers) : null);
+
 export function MechanismsPage(_: { meta: MetaResp }) {
   const res = useApi<MechanismsResp>("/api/mechanisms");
+  const [more, setMore] = useState(false);
   useScrollRestore(!!res.data);
+  // 先列来源场景里新人更容易跑出来的（1.5 倍以上），其余折起来：它们只说明有人这么做，不说明这么做更容易成
+  const strong = res.data?.rows.filter((m) => (lift(m) ?? 0) >= 1.5) ?? [];
+  const rest = res.data?.rows.filter((m) => (lift(m) ?? 0) < 1.5) ?? [];
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16">
       {res.error && <div className="mt-4"><ErrorBox msg={res.error} /></div>}
@@ -18,9 +26,16 @@ export function MechanismsPage(_: { meta: MetaResp }) {
         <>
           <p className="mt-5 text-sm text-ink-3">
             {res.data.builtOn?.slice(5)} 从值得看和观察的卡片里整理，每周重整一次。只在一个场景出现的不算机制。
+            {strong.length === 0 ? "这周没有一条的来源场景比平均更容易跑出新人。" : `下面 ${strong.length} 条的来源场景里，新上架的同类跑出来的比例至少是平均的 1.5 倍。`}
           </p>
+          {rest.length > 0 && (
+            <div className="mt-3 text-sm">
+              <button onClick={() => setMore(!more)} className="text-accent hover:underline">{more ? "收起" : `其余 ${rest.length} 条和平均差不多或比不出来`}</button>
+              {!more && <span className="text-ink-3">：{rest.map((m) => m.name).join("、")}</span>}
+            </div>
+          )}
           <ol className="mt-4 space-y-6">
-            {res.data.rows.map((m) => {
+            {(more ? [...strong, ...rest] : strong).map((m) => {
               const skew = m.paidNewShare - m.baseShare;
               const ids = m.opps.map((o) => o.id).join(",");
               return (

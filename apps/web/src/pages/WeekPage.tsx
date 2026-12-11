@@ -13,6 +13,8 @@ const LAST_VISIT = "app-radar:week-visit";
 const oppHref = (ids: number[]) => `/opps?ids=${ids.join(",")}`;
 const appHref = (a: DigestApp) => `/app/${a.appId}?country=${a.country}`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+/** 比例的 95% 误差范围（正态近似），按百分点 */
+const moe = (a: number, b: number) => (b ? Math.round(1.96 * Math.sqrt((a / b) * (1 - a / b) / b) * 100) : 0);
 
 /** 上次打开网站的日期（本机记住，打开时读一次再更新）：比它新的条目标「新」 */
 const LAST_VISIT_DATE: string | null = (() => {
@@ -54,7 +56,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
       {x.top.length > 0 && (
-        <Block title={`先看这 ${x.top.length} 个`} extra="有动静的机会里按钱、势头、同类空间排；同类拥挤、量太小或看不出、小团队难做的不进">
+        <Block title={`先看这 ${x.top.length} 个`} extra="有动静、至少两个开发者或两个国家的机会里，按钱、势头、同类空间排；同类拥挤、量太小或看不出、小团队难做的不进">
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
           </ol>
@@ -200,9 +202,9 @@ function Backtest({ bt }: { bt: WeekDigest["backtest"] }) {
               <tr key={r.band}>
                 <td className="py-1.5">{B[r.band]} <span className="text-xs text-ink-3">{r.minScore}–{r.maxScore} 分</span></td>
                 <td className="py-1.5 text-right text-ink-2">{r.n}</td>
-                <td className="py-1.5 text-right">{pct(r.held, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.held, c.n)}</span></td>
-                <td className="py-1.5 text-right">{pct(r.accel, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.accel, c.n)}</span></td>
-                <td className="py-1.5 text-right">{pct(r.better, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.better, c.n)}</span></td>
+                <td className="py-1.5 text-right">{pct(r.held, r.n)}<span className="text-xs text-ink-3">±{moe(r.held, r.n)}</span> <span className="text-xs text-ink-3">按名次 {pct(c.held, c.n)}</span></td>
+                <td className="py-1.5 text-right">{pct(r.accel, r.n)}<span className="text-xs text-ink-3">±{moe(r.accel, r.n)}</span> <span className="text-xs text-ink-3">按名次 {pct(c.accel, c.n)}</span></td>
+                <td className="py-1.5 text-right">{pct(r.better, r.n)}<span className="text-xs text-ink-3">±{moe(r.better, r.n)}</span> <span className="text-xs text-ink-3">按名次 {pct(c.better, c.n)}</span></td>
               </tr>
             );
           })}
@@ -222,10 +224,9 @@ function TopCard({ t, i }: { t: DigestTop; i: number }) {
     <li>
       <a href={oppHref([t.id])} onClick={onLinkClick} className="block rounded-lg border border-line px-4 py-3 hover:bg-surface-2">
         <div className="flex items-center gap-2 text-xs text-ink-3">
+          {/* 卡片分档和分数都没跑赢只按名次排（见「判得准不准」），这里只给排序和依据 */}
           <span className="tabular font-semibold text-ink">{i + 1}</span>
-          <Verdict v={t.verdict} />
           <span className="tabular">{t.why}</span>
-          <span className="tabular ml-auto">{t.score} 分</span>
         </div>
         <div className="mt-1 font-medium leading-snug">{t.title}</div>
         <ul className="tabular mt-1.5 flex flex-wrap gap-1.5 text-xs">
@@ -321,7 +322,7 @@ function Scorecard({ rows, control }: { rows: ScoreRow[]; control: ControlRow[] 
   const n = control.reduce((a, c) => a + c.n, 0);
   const cell = (v: number, base: number | null, total: number) => (
     <>
-      {pct(v, total)}
+      {pct(v, total)}<span className="text-xs text-ink-3">±{moe(v, total)}</span>
       {base !== null && <span className={`ml-1 text-xs ${v - base >= total * 0.05 ? "text-up" : v - base <= -total * 0.05 ? "text-down" : "text-ink-3"}`}>对照 {pct(base, total)}</span>}
     </>
   );
@@ -350,8 +351,8 @@ function Scorecard({ rows, control }: { rows: ScoreRow[]; control: ControlRow[] 
       </table>
       <p className="mt-1.5 text-xs leading-relaxed text-ink-3">
         只算触发满 7 天的事件。还在榜：付费新品在品类付费榜前 25 或畅销榜前 100，起量在品类畅销榜前 100。
-        对照组 {n.toLocaleString()} 个：触发那天同一国家、同一名次段、上架时长相近、没被挑出来的 App，按每组的事件类型比例折算。
-        「先看」的分数从 12-12 起每天存档，满 14 天后在这里比高分和低分的后续。
+        对照组 {n.toLocaleString()} 个：触发那天同一国家、同一名次段、上架时长相近、没被挑出来的 App；按事件类型和「触发前 7 天名次是否在涨」分层折算，
+        免得刚涨上来、之后容易回落的事件天然吃亏。±是 95% 误差范围。第一批第 30 天复核 12-28 到期。
       </p>
     </>
   );
