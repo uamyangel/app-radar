@@ -64,5 +64,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       from reviews r
       where r.country = ${q.country} and r.app_id = any(${ids}) and r.reviewed_at > now() - make_interval(days => ${FEED_DAYS})
     ) x order by at desc limit 300`);
-  return { apps, feed };
+  // 每周摘要里 Sonnet 写的竞品结论（三国一起写的，不按国家分）
+  const [d] = await db.execute<{ week: string; rivals: { text: string; appIds: number[] }[] | null }>(sql`
+    select week_start::text week, rivals from digests where rivals is not null order by week_start desc limit 1`);
+  return { apps, feed, rivals: d?.rivals?.length ? { week: d.week, points: d.rivals } : null };
 });

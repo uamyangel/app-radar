@@ -35,6 +35,14 @@ export function WatchPage({ meta, country }: { meta: MetaResp; country: string }
       {!res.data && !res.error && <div className="mt-4 h-64 animate-pulse rounded-lg bg-surface-2" />}
       {res.data && (
         <>
+          {res.data.rivals && (
+            <section className="mt-4 rounded-lg bg-surface-2/60 p-4">
+              <h2 className="text-xs text-ink-3">{res.data.rivals.week.slice(5)} 那周的结论（三国一起看）</h2>
+              <ul className="mt-1.5 space-y-1.5 text-[15px] leading-relaxed">
+                {res.data.rivals.points.map((p, i) => <li key={i}>{p.text}</li>)}
+              </ul>
+            </section>
+          )}
           <ul className="mt-3 divide-y divide-line border-y border-line">
             {res.data.apps.map((a) => <AppRow key={a.appId} a={a} country={country} genreName={genreName} chartName={chartName} />)}
           </ul>

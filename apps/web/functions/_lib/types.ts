@@ -194,4 +194,4 @@ export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
   rating: number | null; title: string | null; lang: string | null;
 };
-export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[] };
+export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; rivals: { week: string; points: { text: string; appIds: number[] }[] } | null };
