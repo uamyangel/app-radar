@@ -8,6 +8,7 @@
  */
 import { GENRES, opportunityEvents } from "@app-radar/shared";
 import { computeScorecard } from "@app-radar/shared/digest";
+import { computePriorityBacktestAuto } from "@app-radar/shared/priority";
 import { sql } from "@app-radar/shared/orm";
 import { pgTextArray } from "../stages/scope.ts";
 import { log, recordStep, type RunCtx } from "./runner.ts";
@@ -179,6 +180,10 @@ export async function runChecks(ctx: RunCtx) {
   // 复核成绩和对照组（约 15 秒），算好存起来给本周页读
   const sc = await computeScorecard(ctx.db);
   await ctx.db.execute(sql`insert into insight_cache (key, value, computed_at) values ('scorecard', ${JSON.stringify(sc)}::jsonb, now())
+    on conflict (key) do update set value = excluded.value, computed_at = excluded.computed_at`);
+  // 先后分回测：14 天前（数据不够就 10、7 天）打的分，和今天的结果比；对照是只按当天名次排
+  const bt = await computePriorityBacktestAuto(ctx.db, (g) => GENRES[g]?.zh ?? String(g));
+  if (bt) await ctx.db.execute(sql`insert into insight_cache (key, value, computed_at) values ('priority_backtest', ${JSON.stringify(bt)}::jsonb, now())
     on conflict (key) do update set value = excluded.value, computed_at = excluded.computed_at`);
   const f = sc.scorecard.find((r) => r.verdict === "follow");
   if (f) log("checks", `复核成绩：值得看 ${f.events} 个事件，还在榜 ${f.held}（对照组折算 ${f.baseHeld}），畅销榜更靠前 ${f.better}（对照组折算 ${f.baseBetter}）`);

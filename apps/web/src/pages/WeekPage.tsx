@@ -1,13 +1,12 @@
 import { watch } from "virtual:app-config";
 import { useState } from "react";
-import type { ControlRow, DigestApp, DigestOpp, DigestTop, MetaResp, ScoreRow, WatchChange, WeekDigest } from "../../functions/_lib/types.ts";
+import type { ControlRow, DigestApp, DigestTop, MetaResp, ScoreRow, WatchChange, WeekDigest } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 
 const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
 const VERDICT: Record<string, string> = { follow: "值得看", watch: "观察", skip: "噪声" };
-const KIND: Record<string, string> = { rising: "起量", paid_new: "付费新品" };
 const RANGES = [7, 14, 30] as const;
 const LAST_VISIT = "app-radar:week-visit";
 
@@ -40,8 +39,8 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
   if (res.error) return <main className="mx-auto max-w-3xl px-4 pb-16"><div className="mt-4"><ErrorBox msg={res.error} /></div></main>;
   if (!res.data) return <main className="mx-auto max-w-3xl px-4 pb-16"><div className="mt-4 h-64 animate-pulse rounded-lg bg-surface-2" /></main>;
   const x = res.data;
-  const follow = x.newOpps.filter((o) => o.verdict === "follow").length;
   const freshLead = x.lead && x.leadWeek && Date.parse(x.to) - Date.parse(x.leadWeek) < 7 * 86_400_000 ? x.lead : null;
+  const rest = restRows(x);
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16">
@@ -54,76 +53,15 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
       {x.top.length > 0 && (
-        <Block title={`先看这 ${x.top.length} 个`} extra="这段时间新出现、有新成员或在上升的机会里，按钱、势头、同类空间排">
+        <Block title={`先看这 ${x.top.length} 个`} extra="有动静的机会里按钱、势头、同类空间排；同类拥挤的、最大的 App 每周新增评分不到 20 的不进">
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
           </ol>
         </Block>
       )}
 
-      <Block title="新机会" extra={`值得看 ${follow} · 观察 ${x.newOpps.length - follow}${x.newSkips ? ` · 另有 ${x.newSkips} 个噪声` : ""}${x.newNoGo ? ` · ${x.newNoGo} 个属于你不做的领域，不列` : ""}`}>
-        {x.newOpps.length === 0 ? <Empty>这段时间没有新机会</Empty> : (
-          <>
-            {/* 值得看：标题、理由、图标都给；观察：一行标题，多了折起来 */}
-            <ul className="divide-y divide-line border-y border-line">
-              {x.newOpps.filter((o) => o.verdict === "follow").map((o) => (
-                <li key={o.id}>
-                  <a href={oppHref([o.id])} onClick={onLinkClick} className="block px-1 py-3 hover:bg-surface-2">
-                    <div className="flex items-center gap-2 text-xs text-ink-3">
-                      <Verdict v={o.verdict} />
-                      <span>{o.name} · {o.countries.map((c) => CC[c] ?? c).join("、")} · {o.firstSeen.slice(5)} 发现</span>
-                      {isNew(o.firstSeen) && <NewDot />}
-                    </div>
-                    <div className="mt-1 font-medium leading-snug">{o.title}</div>
-                    {o.reasons.length > 0 && <div className="tabular mt-1 text-sm text-ink-2">{o.reasons.join(" · ")}</div>}
-                    {o.apps.length > 0 && <div className="mt-2 flex gap-1.5">{o.apps.map((a) => <AppIcon key={a.appId} url={a.iconUrl} size={28} alt={a.name} />)}</div>}
-                  </a>
-                </li>
-              ))}
-            </ul>
-            <WatchOpps rows={x.newOpps.filter((o) => o.verdict !== "follow")} isNew={isNew} />
-          </>
-        )}
-      </Block>
-
-      {x.moves.length > 0 && (
-        <Block title="走势" extra={`和 ${x.days} 天前比`}>
-          <ul className="space-y-2 text-sm">
-            {x.moves.map((m) => (
-              <li key={`${m.id}-${m.country}`} className="flex gap-2">
-                <span className={`tabular shrink-0 ${m.direction === "up" ? "text-up" : "text-down"}`}>{m.direction === "up" ? "▲" : "▼"}</span>
-                <div className="min-w-0">
-                  <a href={oppHref([m.id])} onClick={onLinkClick} className="font-medium hover:underline">{m.name}</a>
-                  <span className="tabular text-ink-2"> {m.text}</span>
-                  <div className="truncate text-xs text-ink-3">{m.title}</div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      )}
-
-      {x.joined.length > 0 && (
-        <Block title="已有机会的新成员">
-          <ul className="space-y-3">
-            {x.joined.map((j) => (
-              <li key={j.id} className="text-sm">
-                <a href={oppHref([j.id])} onClick={onLinkClick} className="font-medium hover:underline"><Verdict v={j.verdict} /> {j.title}</a>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                  {j.apps.map((a) => (
-                    <a key={`${a.appId}-${a.country}`} href={appHref(a)} onClick={onLinkClick} className="flex items-center gap-1.5 text-ink-2 hover:text-ink">
-                      <AppIcon url={a.iconUrl} size={20} />{a.name}<span className="text-xs text-ink-3">{CC[a.country]} · {KIND[a.kind] ?? a.kind} · {a.detectedOn.slice(5)}</span>
-                    </a>
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      )}
-
       {(x.watch.length > 0 || x.rivals) && (
-        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论，下面是这段时间的原始变化` : undefined}>
+        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论` : undefined}>
           {x.rivals && (
             <ul className="mb-4 space-y-2 text-[15px] leading-relaxed">
               {x.rivals.points.map((p, i) => <li key={i} className="flex gap-2"><span className="text-ink-3">·</span><span>{p.text}</span></li>)}
@@ -133,21 +71,10 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
         </Block>
       )}
 
-      {x.pricing.length > 0 && (
-        <Block title="定价和定位变化" extra="机会里的 App">
-          <ul className="space-y-1.5 text-sm">
-            {x.pricing.map((p) => (
-              <li key={`${p.app.appId}-${p.app.country}-${p.seenOn}`}>
-                <a href={appHref(p.app)} onClick={onLinkClick} className="inline-flex items-center gap-1.5 font-medium hover:underline"><AppIcon url={p.app.iconUrl} size={18} />{p.app.name}</a>
-                <span className="text-xs text-ink-3"> {CC[p.app.country]} · {p.seenOn.slice(5)}</span>
-                <div className="pl-6 text-ink-2">{p.texts.join("；")}</div>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      )}
+      <Rest rows={rest} isNew={isNew} skips={x.newSkips} noGo={x.newNoGo} days={x.days} pricing={x.pricing} />
 
-      <Block title="卡片判得准不准">
+      <Block title="判得准不准">
+        <Backtest bt={x.backtest} />
         <Scorecard rows={x.scorecard} control={x.control} />
         {x.checks.length > 0 && (
           <ul className="mt-3 space-y-1.5 text-sm">
@@ -171,26 +98,120 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
   );
 }
 
-/** 观察：一行一个，先给 6 个，其余点开 */
-function WatchOpps({ rows, isNew }: { rows: DigestOpp[]; isNew: (d: string) => boolean }) {
-  const [all, setAll] = useState(false);
-  if (rows.length === 0) return null;
-  const shown = all ? rows : rows.slice(0, 6);
+/** 其余变化：每个机会一行（新出现、新成员、各国走势合在一起），按先后分排；先看里已有的不重复 */
+type RestRow = { id: number; title: string; score: number | null; firstSeen: string | null; bits: string[]; up: boolean | null };
+function restRows(x: WeekDigest): RestRow[] {
+  const top = new Set(x.top.map((t) => t.id));
+  const by = new Map<number, RestRow>();
+  const get = (id: number, title: string, score: number | null) => {
+    const r = by.get(id) ?? { id, title, score, firstSeen: null, bits: [], up: null };
+    by.set(id, r);
+    return r;
+  };
+  for (const o of x.newOpps) {
+    const r = get(o.id, o.title, o.score);
+    r.firstSeen = o.firstSeen;
+    r.bits.push(`${o.firstSeen.slice(5)} 新出现`, ...o.reasons.slice(0, 2));
+  }
+  for (const j of x.joined) get(j.id, j.title, null).bits.push(`新成员 ${j.apps.map((a) => `${a.name}（${CC[a.country]}）`).slice(0, 2).join("、")}`);
+  for (const m of x.moves) {
+    const r = get(m.id, m.title, null);
+    r.bits.push(`${m.direction === "up" ? "▲" : "▼"} ${m.text}`);
+    r.up = r.up === null ? m.direction === "up" : r.up || m.direction === "up";
+  }
+  return [...by.values()].filter((r) => !top.has(r.id)).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+}
+
+function Rest({ rows, isNew, skips, noGo, days, pricing }: { rows: RestRow[]; isNew: (d: string) => boolean; skips: number; noGo: number; days: number; pricing: WeekDigest["pricing"] }) {
+  const [open, setOpen] = useState(false);
+  const n = rows.length + pricing.length;
   return (
-    <ul className="mt-2 space-y-1 text-sm">
-      {shown.map((o) => (
-        <li key={o.id}>
-          <a href={oppHref([o.id])} onClick={onLinkClick} className="flex items-baseline gap-2 rounded px-1 py-0.5 hover:bg-surface-2">
-            <span className="shrink-0 text-xs text-ink-3">观察 · {o.countries.map((c) => CC[c] ?? c).join("")}</span>
-            <span className="min-w-0 truncate text-ink-2" title={o.title}>{o.title}</span>
-            {isNew(o.firstSeen) && <NewDot />}
-          </a>
-        </li>
-      ))}
-      {rows.length > 6 && (
-        <li><button onClick={() => setAll(!all)} className="px-1 text-xs text-accent hover:underline">{all ? "收起" : `其余 ${rows.length - 6} 个`}</button></li>
+    <section className="mt-8">
+      <button onClick={() => setOpen(!open)} className="text-sm text-accent hover:underline">
+        {open ? "收起" : `其余 ${n} 条变化，本周可以不看`}
+      </button>
+      <span className="ml-2 text-xs text-ink-3">和 {days} 天前比{skips ? ` · 另有 ${skips} 个噪声` : ""}{noGo ? ` · ${noGo} 个属于你不做的领域` : ""}</span>
+      {open && (
+        <>
+          <ul className="mt-3 divide-y divide-line border-y border-line text-sm">
+            {rows.map((r) => (
+              <li key={r.id}>
+                <a href={oppHref([r.id])} onClick={onLinkClick} className="block px-1 py-2 hover:bg-surface-2">
+                  <div className="flex items-baseline gap-2">
+                    <span className="tabular w-10 shrink-0 text-xs text-ink-3">{r.score !== null ? `${r.score} 分` : ""}</span>
+                    <span className="min-w-0 font-medium leading-snug">{r.title}</span>
+                    {r.firstSeen && isNew(r.firstSeen) && <NewDot />}
+                  </div>
+                  <div className="tabular pl-12 text-xs text-ink-2">{r.bits.join(" · ")}</div>
+                </a>
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-5 text-sm font-semibold">定价和定位变化 <span className="font-normal text-xs text-ink-3">机会里的 App</span></h3>
+          {pricing.length === 0 ? <p className="mt-1 text-sm text-ink-3">这段时间没有变化</p> : (
+            <ul className="mt-1.5 space-y-1.5 text-sm">
+              {pricing.map((p) => (
+                <li key={`${p.app.appId}-${p.app.country}-${p.seenOn}`}>
+                  <a href={appHref(p.app)} onClick={onLinkClick} className="inline-flex items-center gap-1.5 font-medium hover:underline"><AppIcon url={p.app.iconUrl} size={18} />{p.app.name}</a>
+                  <span className="text-xs text-ink-3"> {CC[p.app.country]} · {p.seenOn.slice(5)}</span>
+                  <div className="pl-6 text-ink-2">{p.texts.join("；")}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
-    </ul>
+    </section>
+  );
+}
+
+/** 先后分回测：高、中、低三档的后续，和只按当天名次排的对照比；差不到 5 个百分点就直说没多带信息 */
+function Backtest({ bt }: { bt: WeekDigest["backtest"] }) {
+  if (!bt) return <p className="mb-3 text-sm text-ink-3">先后分的回测要有至少 7 天前的打分，数据还不够。</p>;
+  const rate = (r: { n: number }, v: number) => (r.n ? v / r.n : 0);
+  const [hi, , lo] = bt.rows;
+  const [rhi] = bt.byRank;
+  if (!hi || !lo || !rhi) return null;
+  const pp = (x: number) => Math.round(x * 100);
+  const vsRank = pp(rate(hi, hi.accel) - rate(rhi, rhi.accel));
+  const say = `用 ${bt.asOf.slice(5)} 的数据打分、看到 ${bt.to.slice(5)}：高分一档还在榜 ${pp(rate(hi, hi.held))}%、量没掉 ${pp(rate(hi, hi.accel))}%，低分一档是 ${pp(rate(lo, lo.held))}% 和 ${pp(rate(lo, lo.accel))}%。` +
+    (Math.abs(vsRank) < 5 ? "但只按当天畅销榜名次排的前三分之一也是这个水平：先后分目前没有比「现在排得高」多带信息，用它排顺序，不要把分数当预测。"
+      : vsRank > 0 ? `比只按当天名次排的前三分之一多 ${vsRank} 个百分点，先后分多带了一些信息。` : `比只按当天名次排的前三分之一少 ${-vsRank} 个百分点。`);
+  const B: Record<string, string> = { high: "高", mid: "中", low: "低" };
+  return (
+    <div className="mb-5">
+      <h3 className="text-sm font-semibold">先后分</h3>
+      <p className="mt-1 text-[15px] leading-relaxed">{say}</p>
+      <table className="tabular mt-2 w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs text-ink-3">
+            <th className="py-1 font-normal">分档（{bt.days} 天前的分）</th>
+            <th className="py-1 text-right font-normal">机会</th>
+            <th className="py-1 text-right font-normal">还在榜</th>
+            <th className="py-1 text-right font-normal">量没掉</th>
+            <th className="py-1 text-right font-normal">畅销榜更靠前</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line border-y border-line">
+          {bt.rows.map((r, i) => {
+            const c = bt.byRank[i]!;
+            return (
+              <tr key={r.band}>
+                <td className="py-1.5">{B[r.band]} <span className="text-xs text-ink-3">{r.minScore}–{r.maxScore} 分</span></td>
+                <td className="py-1.5 text-right text-ink-2">{r.n}</td>
+                <td className="py-1.5 text-right">{pct(r.held, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.held, c.n)}</span></td>
+                <td className="py-1.5 text-right">{pct(r.accel, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.accel, c.n)}</span></td>
+                <td className="py-1.5 text-right">{pct(r.better, r.n)} <span className="text-xs text-ink-3">按名次 {pct(c.better, c.n)}</span></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="mt-1.5 text-xs leading-relaxed text-ink-3">
+        只算那天之前就有事件的机会，成员也只算那天之前触发的。还在榜：有成员在品类畅销榜前 100 或付费榜前 25；量没掉：近 7 天新增评分不低于那天。同类数量和规模参照用的是现在的数据。样本少，差 10 个百分点以内都可能是运气。
+      </p>
+      <h3 className="mt-5 text-sm font-semibold">卡片的分档</h3>
+    </div>
   );
 }
 
@@ -227,7 +248,7 @@ function WatchList({ rows }: { rows: WatchChange[] }) {
         <li key={`${c.app.appId}-${c.app.country}-${c.kind}-${i}`} className="flex gap-2">
           <a href={appHref(c.app)} onClick={onLinkClick} className="flex shrink-0 items-center gap-1.5 font-medium hover:underline"><AppIcon url={c.app.iconUrl} size={18} />{c.app.name}</a>
           <span className="shrink-0 text-xs leading-5 text-ink-3">{c.countries.map((x) => CC[x] ?? x).join("")} · {c.at.slice(5)}</span>
-          <span className={`min-w-0 truncate ${c.kind === "model" ? "text-down" : "text-ink-2"}`} title={c.text}>{c.text}</span>
+          <span className={`min-w-0 truncate ${c.kind === "model" || c.kind === "core" ? "text-down" : "text-ink-2"}`} title={c.text}>{c.text}</span>
         </li>
       ))}
       {rows.length > 8 && <li><button onClick={() => setAll(!all)} className="text-xs text-accent hover:underline">{all ? "收起" : `其余 ${rows.length - 8} 条`}</button></li>}

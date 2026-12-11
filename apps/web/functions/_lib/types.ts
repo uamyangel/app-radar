@@ -140,7 +140,7 @@ export type OppRow = {
   fit: { noGo: string | null; near: boolean } | null;
   priority: Priority | null;
 };
-export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number; liked: number; nogo: number }; rows: OppRow[] };
+export type OppsResp = { counts: { all: number; follow: number; watch: number; skip: number; pending: number; liked: number; nogo: number }; rows: OppRow[] };
 
 // ───────── 本周 ─────────
 export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, ControlRow, DigestTop, RivalPoint, StoreChange, WatchChange } from "@app-radar/shared/digest";

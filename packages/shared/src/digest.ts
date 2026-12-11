@@ -10,7 +10,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
-import { loadPriority } from "./priority.ts";
+import { loadPriority, type Backtest } from "./priority.ts";
 
 export type DigestApp = { appId: number; country: string; name: string; iconUrl: string | null };
 export type DigestOpp = {
@@ -39,7 +39,7 @@ export type DigestTop = { id: number; title: string; verdict: string; score: num
 export type RivalPoint = { text: string; appIds: number[] };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
-export type WatchChange = { app: DigestApp; kind: "model" | "version" | "rank" | "store"; at: string; text: string; countries: string[] };
+export type WatchChange = { app: DigestApp; kind: "model" | "core" | "version" | "rank" | "store"; at: string; text: string; countries: string[] };
 export type WeekDigest = {
   from: string; to: string; days: number;
   lead: string | null; leadWeek: string | null;
@@ -48,7 +48,7 @@ export type WeekDigest = {
   joined: DigestJoin[];
   moves: DigestMove[];
   checks: DigestCheck[];
-  scorecard: ScoreRow[]; control: ControlRow[];
+  scorecard: ScoreRow[]; control: ControlRow[]; backtest: Backtest | null;
   rivals: { week: string; points: RivalPoint[] } | null;
   pricing: StoreChange[];
   watch: WatchChange[];
@@ -175,6 +175,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   // ── 复核成绩：按卡片第一次给的结论，和同期对照组比（computeScorecard，复核步骤每天算好存进 insight_cache）
   const [cached] = await db.execute<{ value: { scorecard: ScoreRow[]; control: ControlRow[] } }>(sql`select value from insight_cache where key = 'scorecard'`);
   const { scorecard, control } = cached?.value ?? { scorecard: [], control: [] };
+  const [bt] = await db.execute<{ value: Backtest }>(sql`select value from insight_cache where key = 'priority_backtest'`);
 
   // ── 定价和定位变化：机会相关 App 和追踪名单，第一次抓到的那行不算变化
   const watchPairs = opts.watch.flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
@@ -213,10 +214,13 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
       const kinds = g.map((x) => notesKind(x.notes));
       if (kinds.every((k) => k === "trivial")) continue;
       const model = kinds.indexOf("model");
-      const v = model >= 0 ? g[model]! : [...g].sort((a, b) => pref(a.country) - pref(b.country))[0]!;
+      const core = g.findIndex((x) => coreFeature(x.notes));
+      const v = model >= 0 ? g[model]! : core >= 0 ? g[core]! : [...g].sort((a, b) => pref(a.country) - pref(b.country))[0]!;
       const at = g.map((x) => x.at).sort()[0]!;
-      watch.push({ app: { appId: v.appId, country: v.country, name: v.name, iconUrl: v.iconUrl }, kind: model >= 0 ? "model" : "version", at, countries: g.map((x) => x.country).sort((a, b) => pref(a) - pref(b)),
-        text: model >= 0 ? `提到收费或付费页 · 新版本 ${v.version}：${modelSnippet(v.notes, 140)}` : `新版本 ${v.version}${v.notes ? `：${v.notes.replace(/\s+/g, " ")}` : ""}` });
+      watch.push({ app: { appId: v.appId, country: v.country, name: v.name, iconUrl: v.iconUrl }, kind: model >= 0 ? "model" : core >= 0 ? "core" : "version", at, countries: g.map((x) => x.country).sort((a, b) => pref(a) - pref(b)),
+        text: model >= 0 ? `提到收费或付费页 · 新版本 ${v.version}：${modelSnippet(v.notes, 140)}`
+          : core >= 0 ? `涉及构图或取景指导 · 新版本 ${v.version}：${coreSnippet(v.notes, 140)}`
+          : `新版本 ${v.version}${v.notes ? `：${v.notes.replace(/\s+/g, " ")}` : ""}` });
     }
     const ranks = await db.execute<{ appId: number; country: string; name: string; iconUrl: string | null; genre: number | null; chart: string | null; rk: number | null; rk0: number | null; rc: number | null; rc7: number | null }>(sql`
       with w(app_id, country) as (values ${sql.raw(watchPairs.join(","))}),
@@ -243,7 +247,8 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     }
   }
   // 改收费方式的在最前，其余按时间
-  watch.sort((a, b) => (a.kind === "model" ? 0 : 1) - (b.kind === "model" ? 0 : 1) || b.at.localeCompare(a.at));
+  const pri = (k: WatchChange["kind"]) => (k === "model" ? 0 : k === "core" ? 1 : 2);
+  watch.sort((a, b) => pri(a.kind) - pri(b.kind) || b.at.localeCompare(a.at));
 
   const [mech] = await db.execute<{ builtOn: string | null; count: number }>(sql`select max(built_on)::text "builtOn", count(*)::int count from mechanisms`);
   const [lead] = await db.execute<{ lead: string; week: string; rivals: RivalPoint[] | null }>(sql`select lead, week_start::text week, rivals from digests order by week_start desc limit 1`);
@@ -259,7 +264,8 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     if (p) Object.assign(o, { score: p.score, reasons: p.reasons, scaleText: p.scaleText });
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  // 同类拥挤的不进「先看」：小团队挤不进去
+  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
   const topApps = await appsOf(topIds);
   const titles = new Map<number, { title: string; verdict: string }>();
   for (const o of shownOpps) titles.set(o.id, o);
@@ -273,7 +279,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
 
   return {
     from, to, days, lead: lead?.lead ?? null, leadWeek: lead?.week ?? null,
-    top, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
+    top, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
     rivals: lead?.rivals?.length ? { week: lead.week, points: lead.rivals } : null,
     mechanisms: { builtOn: mech?.builtOn ?? null, count: mech?.count ?? 0 },
   };
@@ -314,6 +320,20 @@ function checkDetail(kind: string, c: Record<string, unknown>): string {
 /** 更新说明：提到收费方式（转免费、订阅、买断、改价）的是 model；只有修 bug、优化体验的是 trivial */
 const MODEL_RE = /(now free|free to use|completely free|no (more )?subscription|subscription|lifetime|one[- ]time (purchase|payment)|pricing|price|paywall|免费使用|改为免费|订阅|买断|终身|永久版|价格|降价|涨价|無料|サブスク|買い切り|価格|値下げ|値上げ|料金)/i;
 const TRIVIAL_RE = /^[\s•·\-*]*((minor )?bug ?fix(es)?( and (performance |stability )?improvements)?|(performance|stability) improvements|修复(了)?(一些)?(已知)?(问题|bug|缺陷)|优化(了)?(产品)?(使用)?(体验|性能)|性能优化|不具合(の)?修正|軽微な(不具合の)?修正|パフォーマンスの改善)[\s,，。.、；;和及与&and修复优化已知问题体验性能提升改进]*$/i;
+/** 更新涉及实时构图、取景、姿势指导（追踪名单是拍照构图相机的竞品，这是你产品的核心功能） */
+const CORE_RE = /(framing|composition|viewfinder|live feedback|pose guid|posing guid|camera guid|构图|取景|姿势指导|拍照指导|構図|ポーズ.{0,6}(ガイド|提案)|撮影ガイド)/i;
+export function coreFeature(notes: string | null): boolean {
+  return CORE_RE.test(notes ?? "");
+}
+/** 截出更新说明里提到构图指导的那一段 */
+export function coreSnippet(notes: string | null, width = 90): string {
+  const t = (notes ?? "").replace(/\s+/g, " ").trim();
+  const m = CORE_RE.exec(t);
+  if (!m) return t.slice(0, width);
+  const start = Math.max(0, m.index - Math.floor(width / 3));
+  return `${start > 0 ? "…" : ""}${t.slice(start, start + width)}${start + width < t.length ? "…" : ""}`;
+}
+
 /** 更新说明里提到收费的那一段（前后各留一点），整段太长时只看开头会错过 */
 export function modelSnippet(notes: string | null, width = 90): string {
   const t = (notes ?? "").replace(/\s+/g, " ").trim();

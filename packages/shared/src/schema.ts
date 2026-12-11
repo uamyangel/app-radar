@@ -420,8 +420,11 @@ export const opportunityDaily = pgTable(
     bestChart: text("best_chart"), // "6008:paid"
     paidBest: integer("paid_best"),
     grossingBest: integer("grossing_best"),
+    paidGenre: integer("paid_genre"), // paid_best / grossing_best 是在哪个品类榜上（标名次时用，不能拿成员的主品类代替）
+    grossingGenre: integer("grossing_genre"),
     ratings: integer("ratings"), // 成员评分数合计
     ratings7d: integer("ratings_7d"), // 成员近 7 天新增评分数合计（两头都有数据的成员才算）
+    ratings7dMax: integer("ratings_7d_max"), // 其中最大的一个成员（和单个 App 的参照比时用它，不用合计）
   },
   (t) => [primaryKey({ columns: [t.opportunityId, t.country, t.snapshotDate] })],
 );
@@ -511,6 +514,8 @@ export const categoryScale = pgTable(
     grossing100: integer("grossing_100"), // 畅销榜 51–100
     paid10: integer("paid_10"), // 付费榜前 10
     paid50: integer("paid_50"), // 付费榜 11–50
+    /** 畅销榜第 1–100 名各自的近 7 天新增评分（下标 0 是第 1 名，缺数据为 null），把机会的量换算成「相当于第几名」 */
+    grossingCurve: integer("grossing_curve").array(),
   },
   (t) => [primaryKey({ columns: [t.country, t.genreId] })],
 );

@@ -8,9 +8,10 @@ import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtPrice } from "../lib/format.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 
-type View = OppVerdict | "pending" | "nogo";
-const VIEWS: View[] = ["follow", "watch", "skip", "nogo", "pending"];
-const VIEW_TEXT: Record<View, string> = { follow: "值得看", watch: "观察", skip: "噪声", nogo: "不做的领域", pending: "待分析" };
+type View = "all" | OppVerdict | "pending" | "nogo";
+// 值得看和观察合成一栏按先后分排：复核显示卡片的分档还没跑赢对照组。follow / watch 仍可用地址打开
+const VIEWS: View[] = ["all", "skip", "nogo", "pending"];
+const VIEW_TEXT: Record<View, string> = { all: "机会", follow: "值得看", watch: "观察", skip: "噪声", nogo: "不做的领域", pending: "待分析" };
 const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
 const CHART: Record<string, string> = { free: "免费", paid: "付费", grossing: "畅销" };
 const KIND_TEXT: Record<string, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
@@ -30,7 +31,7 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
   const p = new URLSearchParams(search);
   const v = p.get("view");
   const only = /^\d+(,\d+)*$/.test(p.get("ids") ?? "") ? p.get("ids") : null;
-  const view: View = (VIEWS as string[]).includes(v ?? "") ? (v as View) : "follow";
+  const view: View = ([...VIEWS, "follow", "watch"] as string[]).includes(v ?? "") ? (v as View) : "all";
   const res = useApi<OppsResp>(`/api/opportunities?${qs(only ? { ids: only } : { view })}`);
   useScrollRestore(!!res.data && !res.loading);
   const tab = (active: boolean) => `h-8 rounded-md px-3 text-sm ${active ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`;
@@ -41,7 +42,7 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
         {only ? (
           <a href="/opps" onClick={onLinkClick} className="h-8 rounded-md px-1 text-sm leading-8 text-ink-2 hover:text-ink">← 全部机会</a>
         ) : VIEWS.map((x) => ((x === "pending" || x === "nogo") && !res.data?.counts[x] ? null : (
-          <button key={x} className={tab(view === x)} onClick={() => navigate(`/opps?${qs({ view: x === "follow" ? null : x })}`, { replace: true })}>
+          <button key={x} className={tab(view === x)} onClick={() => navigate(`/opps?${qs({ view: x === "all" ? null : x })}`, { replace: true })}>
             {VIEW_TEXT[x]} <span className="tabular text-xs opacity-70">{res.data?.counts[x] ?? ""}</span>
           </button>
         )))}
@@ -68,7 +69,7 @@ export function OppCardView({ r }: { r: OppRow }) {
   return (
     <article className="rounded-xl border border-line bg-surface p-5">
       <div className="flex flex-wrap gap-x-1 text-xs text-ink-3">
-        <span>{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}{r.cardAt && ` · 卡片写于 ${r.cardAt.slice(5, 10)}`}</span>
+        <span>{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}{r.cardAt && ` · 卡片写于 ${r.cardAt.slice(5, 10)}`}{c && c.verdict !== "skip" && ` · 卡片判${VIEW_TEXT[c.verdict]}`}</span>
         {r.priority?.score != null && <span className="tabular ml-auto">{r.priority.score} 分</span>}
       </div>
       <h2 className="mt-1 text-lg font-semibold leading-snug">{c?.title ?? r.name}</h2>

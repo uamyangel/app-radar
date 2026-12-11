@@ -1,11 +1,11 @@
 /**
  * 竞品提醒（不调 AI）：追踪名单里的 App 出现下面几件事，发一条本机通知，同一件事只发一次（alerts_sent）
  *   冲进品类付费榜或畅销榜前 10（昨天还不在前 10）
- *   新版本的更新说明提到收费方式或付费页
+ *   新版本的更新说明提到收费方式或付费页，或者涉及实时构图、取景、姿势指导（你的产品的核心功能）
  *   商店页的内购或买断价变了
  * 每周摘要之外，只有这些和新的「值得看」会打扰你。
  */
-import { modelSnippet, notesKind, storeDiff } from "@app-radar/shared/digest";
+import { coreFeature, coreSnippet, modelSnippet, notesKind, storeDiff } from "@app-radar/shared/digest";
 import { sql } from "@app-radar/shared/orm";
 import { notify } from "./auto.ts";
 import { log, type RunCtx } from "./runner.ts";
@@ -41,7 +41,10 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     where v.first_seen >= current_date - 2
       and exists (select 1 from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen)
     order by v.app_id, v.version, (v.country = 'cn') desc`);
-  for (const v of vers) if (notesKind(v.notes) === "model") found.push({ key: `ver:${v.appId}:${v.version}`, text: `竞品 ${v.name} ${v.version} 提到收费或付费页：${modelSnippet(v.notes, 70)}` });
+  for (const v of vers) {
+    if (notesKind(v.notes) === "model") found.push({ key: `ver:${v.appId}:${v.version}`, text: `竞品 ${v.name} ${v.version} 提到收费：${modelSnippet(v.notes, 70)}` });
+    else if (coreFeature(v.notes)) found.push({ key: `ver:${v.appId}:${v.version}`, text: `竞品 ${v.name} ${v.version} 改了构图或取景指导：${coreSnippet(v.notes, 70)}` });
+  }
 
   const changes = await ctx.db.execute<{ appId: number; country: string; name: string; seenOn: string; sub: string | null; iap: Iap[] | null; price: number | null; sub0: string | null; iap0: Iap[] | null; price0: number | null; currency: string | null }>(sql`
     with w(app_id, country) as (values ${sql.raw(pairs.join(","))})

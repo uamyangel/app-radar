@@ -10,6 +10,8 @@ import { z } from "zod";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
 const BATCH = 25;
+/** App Store 的「开发者工具」品类：成员过半在这个品类的机会直接算你不做的领域，不交给模型判断 */
+const DEV_TOOLS = 6026;
 
 const Out = z.object({
   items: z.array(z.object({ id: z.coerce.number(), no_go: z.string().nullable().catch(null), near: z.boolean().catch(false) })),
@@ -24,10 +26,13 @@ const SYSTEM = `你在帮一位做 iOS App 的创业者给应用市场的「机�
 export async function runFit(ctx: RunCtx) {
   const started = new Date();
   const s = { candidates: 0, saved: 0, no_go: 0, near: 0 };
-  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null }>(sql`
+  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number }>(sql`
     select o.id::float8 id, o.name, o.card->>'title' title,
       (select string_agg(distinct a.name, '；') from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
-        where e.opportunity_id = o.id) members
+        where e.opportunity_id = o.id) members,
+      -- 成员里主品类是开发者工具（6026）的比例
+      (select avg((a.primary_genre_id = ${DEV_TOOLS})::int)::float8 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+        where e.opportunity_id = o.id) dev
     from opportunities o
     where o.card is not null and (o.fit is null or (o.fit->>'at')::timestamptz < o.card_at)
     order by o.id`);
@@ -36,13 +41,15 @@ export async function runFit(ctx: RunCtx) {
   const watchNames = ctx.cfg.watch.length ? (await ctx.db.execute<{ name: string }>(sql`
     select distinct on (app_id) name from apps where app_id = any(${`{${ctx.cfg.watch.map((w) => w.id).join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc`)).map((r) => r.name) : [];
   const system = `${SYSTEM}\n\n他不做的领域：\n${owner.no_go.map((x) => `- ${x}`).join("\n")}\n\n他正在做的产品：${owner.project || "（未填）"}\n它的竞品：${watchNames.join("、")}`;
+  const devNoGo = owner.no_go.find((x) => x.includes("开发者")) ?? null;
   for (let i = 0; i < todo.length && !ctx.stopped; i += BATCH) {
     const batch = todo.slice(i, i + BATCH);
     const out = await ask(ctx, Out, system, batch.map((o) => `#${o.id} ${o.name}｜${o.title}｜${o.members ?? ""}`).join("\n"));
     if (!out) continue;
     const want = new Set(batch.map((o) => o.id));
     for (const it of out.items.filter((x) => want.has(x.id))) {
-      const noGo = it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null;
+      const devRule = (batch.find((o) => o.id === it.id)?.dev ?? 0) >= 0.5 ? devNoGo : null;
+      const noGo = devRule ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
       await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
       s.saved++;
       if (noGo) s.no_go++;

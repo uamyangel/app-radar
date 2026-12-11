@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { priorityOf, type PriorityCountry } from "./priority.ts";
 
 const base: PriorityCountry = {
-  country: "us", genreId: 6008, grossing: null, paid: null, grossing0: null, paid0: null, had0: true,
+  country: "us", genreId: 6008, grossingGenre: null, paidGenre: null, grossing: null, paid: null, grossing0: null, paid0: null, had0: true,
   ratings7d: null, ratings7dPrev: null, relevance: null, scale: null,
 };
 
@@ -19,9 +19,16 @@ test("畅销榜靠前、在上升的排在只上付费榜的前面", () => {
   assert.ok(up.reasons.some((r) => r.includes("畅销榜 #8")));
 });
 
-test("规模参照太小时不算倍数", () => {
-  const scale = { genreId: 6000, grossing10: 9, grossing50: 3, grossing100: 1, paid10: 0, paid50: 0 };
-  const p = priorityOf({ id: 1, verdict: "follow", noGo: null, near: false, countries: [{ ...base, country: "jp", grossing: 8, ratings7d: 4, scale }] });
-  assert.ok(!p.reasons.some((r) => r.includes("倍")));
-  assert.match(p.scaleText ?? "", /比不出来/);
+test("规模：最大的成员换算成畅销榜第几名；每周新增评分不到 20 的算量小", () => {
+  const curve = Array.from({ length: 100 }, (_, i) => Math.round(1000 / (i + 1)) + 20);
+  const scale = { genreId: 6008, grossing10: 100, grossing50: 20, grossing100: 10, paid10: 0, paid50: 0, curve };
+  const big = priorityOf({ id: 1, verdict: "follow", noGo: null, near: false, countries: [{ ...base, grossing: 8, ratings7d: 900, ratings7dMax: 140, scale }] });
+  assert.equal(big.equivRank, 9);
+  assert.equal(big.small, false);
+  const tiny = priorityOf({ id: 2, verdict: "follow", noGo: null, near: false, countries: [{ ...base, paid: 3, ratings7d: 2, ratings7dMax: 2, scale }] });
+  assert.equal(tiny.small, true);
+  // 评分很少的品类：曲线不可用，不换算；量够就不算小
+  const sparse = priorityOf({ id: 3, verdict: "follow", noGo: null, near: false, countries: [{ ...base, grossing: 40, ratings7d: 50, scale: { ...scale, curve: Array(100).fill(3) } }] });
+  assert.equal(sparse.equivRank, null);
+  assert.equal(sparse.small, false);
 });

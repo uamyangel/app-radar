@@ -21,6 +21,7 @@ import { runChecks, runEvents } from "./events.ts";
 import { runGroup, runOppCards } from "./opps.ts";
 import { runTrends } from "./trends.ts";
 import { runMarket } from "./market.ts";
+import { loadPriority } from "@app-radar/shared/priority";
 import { runAlerts } from "./alerts.ts";
 import { runFit } from "./fit.ts";
 import { runMechanisms } from "./mechanisms.ts";
@@ -34,6 +35,8 @@ import { runScenes } from "./scenes.ts";
 // 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片；
 // 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
 const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
+/** 新机会的先后分到这个数才发通知 */
+const NOTIFY_SCORE = 60;
 const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
 
 async function main() {
@@ -114,7 +117,7 @@ async function main() {
     const models = (["extract", "scenes"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
     log("run", `订阅 ${provider}，模型 ${models}，写卡片 ${cardProvider}/${cardModel ?? "默认"}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
 
-    const newFollow: string[] = [];
+    const fresh: { id: number; title: string }[] = [];
     await withLock(db, async () => {
       const use = (m: string | undefined) => { ctx.model = m; };
       if (steps.includes("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
@@ -129,7 +132,7 @@ async function main() {
         ctx.provider = cardProvider;
         use(cardModel);
         const r = await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
-        newFollow.push(...r.newFollow);
+        fresh.push(...r.fresh);
       }
       if (steps.includes("fit") && !ctx.stopped) { ctx.provider = provider; use(modelFor("scenes")); await runFit(ctx); }
       // 每日序列不调 AI，额度停下也照跑
@@ -155,8 +158,13 @@ async function main() {
     });
     if (auto) {
       recordOutcome(true, "");
-      // 只在出现新的「值得看」时打扰你；每周摘要另外通知（digest 步骤）
-      if (newFollow.length) notify(`新的值得看${newFollow.length > 1 ? ` ${newFollow.length} 个` : ""}：${newFollow[0]!.slice(0, 80)}`);
+      // 卡片的分档没跑赢对照组，通知不看它：新机会的先后分到 60、同类不拥挤、不是你不做的领域才打扰你；每周摘要另外通知（digest 步骤）
+      if (fresh.length) {
+        const prio = await loadPriority(db, fresh.map((f) => f.id), (g) => GENRES[g]?.zh ?? String(g));
+        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => f.p?.score != null && f.p.score >= NOTIFY_SCORE && !f.p.crowded && !f.p.small)
+          .sort((a, b) => b.p!.score! - a.p!.score!);
+        if (hit.length) notify(`新机会 ${hit[0]!.p!.score} 分${hit.length > 1 ? `（另有 ${hit.length - 1} 个）` : ""}：${hit[0]!.title.slice(0, 60)}｜${hit[0]!.p!.reasons.slice(0, 2).join("；")}`);
+      }
     }
     log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${ctx.stopped ? `；提前停止：${ctx.stopped}。再次运行会接着做` : ""}`);
   } finally {

@@ -25,19 +25,22 @@ export async function runTrends(ctx: RunCtx) {
       rk as (
         select opp, country, d, count(distinct app_id)::int on_chart, min(rk) best_rank,
                (array_agg(genre_id || ':' || chart_type order by rk))[1] best_chart,
-               min(rk) filter (where chart_type = 'paid') paid_best, min(rk) filter (where chart_type = 'grossing') grossing_best
+               min(rk) filter (where chart_type = 'paid') paid_best, min(rk) filter (where chart_type = 'grossing') grossing_best,
+               (array_agg(genre_id order by rk) filter (where chart_type = 'paid'))[1] paid_genre,
+               (array_agg(genre_id order by rk) filter (where chart_type = 'grossing'))[1] grossing_genre
         from ranks group by 1, 2, 3),
       rt as (
         select m.opp, m.country, dy.d, count(*)::int apps, sum(r.rating_count)::int ratings,
-               sum(r.rating_count - p.rating_count) filter (where p.rating_count is not null and r.rating_count is not null)::int ratings_7d
+               sum(r.rating_count - p.rating_count) filter (where p.rating_count is not null and r.rating_count is not null)::int ratings_7d,
+               max(r.rating_count - p.rating_count) filter (where p.rating_count is not null and r.rating_count is not null)::int ratings_7d_max
         from mem m join days dy on dy.country = m.country
         left join lateral (select rating_count from app_rating_daily x where x.app_id = m.app_id and x.country = m.country
                              and x.snapshot_date <= dy.d and x.rating_count is not null order by x.snapshot_date desc limit 1) r on true
         left join lateral (select rating_count from app_rating_daily x where x.app_id = m.app_id and x.country = m.country
                              and x.snapshot_date between dy.d - 10 and dy.d - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) p on true
         group by 1, 2, 3)
-      insert into opportunity_daily (opportunity_id, country, snapshot_date, apps, on_chart, best_rank, best_chart, paid_best, grossing_best, ratings, ratings_7d)
-      select rt.opp, rt.country, rt.d, rt.apps, coalesce(rk.on_chart, 0), rk.best_rank, rk.best_chart, rk.paid_best, rk.grossing_best, rt.ratings, rt.ratings_7d
+      insert into opportunity_daily (opportunity_id, country, snapshot_date, apps, on_chart, best_rank, best_chart, paid_best, grossing_best, paid_genre, grossing_genre, ratings, ratings_7d, ratings_7d_max)
+      select rt.opp, rt.country, rt.d, rt.apps, coalesce(rk.on_chart, 0), rk.best_rank, rk.best_chart, rk.paid_best, rk.grossing_best, rk.paid_genre, rk.grossing_genre, rt.ratings, rt.ratings_7d, rt.ratings_7d_max
       from rt left join rk using (opp, country, d)
       returning 1`);
     return (rows as unknown as unknown[]).length;
@@ -74,14 +77,20 @@ export async function runCategoryScale(ctx: RunCtx): Promise<number> {
         join lateral (select rating_count from app_rating_daily x where x.app_id = r.app_id and x.country = r.country
                         and x.snapshot_date <= r.d and x.rating_count is not null order by x.snapshot_date desc limit 1) now_ on true
         join lateral (select rating_count from app_rating_daily x where x.app_id = r.app_id and x.country = r.country
-                        and x.snapshot_date between r.d - 10 and r.d - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) prev on true)
-      insert into category_scale (country, genre_id, snapshot_date, grossing_10, grossing_50, grossing_100, paid_10, paid_50)
+                        and x.snapshot_date between r.d - 10 and r.d - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) prev on true),
+      curve as (
+        select g.country, g.genre_id, array_agg(v.v7 order by s.rk)::int[] c
+        from (select distinct country, genre_id from v where chart_type = 'grossing') g cross join generate_series(1, 100) s(rk)
+        left join v on v.country = g.country and v.genre_id = g.genre_id and v.chart_type = 'grossing' and v.rk = s.rk
+        group by 1, 2)
+      insert into category_scale (country, genre_id, snapshot_date, grossing_10, grossing_50, grossing_100, paid_10, paid_50, grossing_curve)
       select country, genre_id, max(d),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk <= 10),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk between 11 and 50),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk between 51 and 100),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'paid' and rk <= 10),
-        percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'paid' and rk between 11 and 50)
+        percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'paid' and rk between 11 and 50),
+        (select c from curve where curve.country = v.country and curve.genre_id = v.genre_id)
       from v group by country, genre_id
       returning 1`);
     const k = (rows as unknown as unknown[]).length;
