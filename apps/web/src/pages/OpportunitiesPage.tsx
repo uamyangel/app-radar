@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { EventCheck, MetaResp, OppMember, OppRow, OppsResp, OppVerdict } from "../../functions/_lib/types.ts";
+import type { EventCheck, MetaResp, OppDaily, OppMarket, OppMember, OppRow, OppsResp, OppVerdict } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { FeedbackButtons } from "../components/FeedbackButtons.tsx";
 import { Lightbox } from "../components/Lightbox.tsx";
+import { Sparkline } from "../components/Sparkline.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtPrice } from "../lib/format.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
@@ -24,18 +25,22 @@ const place = (chart: string | null, rank: number | null) => {
 const sized = (u: string, w: number) => u.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${w}x0w.$1`);
 const appHref = (appId: number, country: string) => `/app/${appId}?country=${country}`;
 
-/** 机会：同一群用户、同一种产品形态的事件合成一张卡片，跨 App、跨国家 */
+/** 机会：同一群用户、同一种产品形态的事件合成一张卡片，跨 App、跨国家。?ids= 只看这几张（本周页、机制页链过来） */
 export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }) {
-  const v = new URLSearchParams(search).get("view");
+  const p = new URLSearchParams(search);
+  const v = p.get("view");
+  const only = /^\d+(,\d+)*$/.test(p.get("ids") ?? "") ? p.get("ids") : null;
   const view: View = (VIEWS as string[]).includes(v ?? "") ? (v as View) : "follow";
-  const res = useApi<OppsResp>(`/api/opportunities?${qs({ view })}`);
+  const res = useApi<OppsResp>(`/api/opportunities?${qs(only ? { ids: only } : { view })}`);
   useScrollRestore(!!res.data && !res.loading);
   const tab = (active: boolean) => `h-8 rounded-md px-3 text-sm ${active ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`;
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16">
       <div className="mt-4 flex flex-wrap items-center gap-1">
-        {VIEWS.map((x) => (x === "pending" && !res.data?.counts.pending ? null : (
+        {only ? (
+          <a href="/opps" onClick={onLinkClick} className="h-8 rounded-md px-1 text-sm leading-8 text-ink-2 hover:text-ink">← 全部机会</a>
+        ) : VIEWS.map((x) => (x === "pending" && !res.data?.counts.pending ? null : (
           <button key={x} className={tab(view === x)} onClick={() => navigate(`/opps?${qs({ view: x === "follow" ? null : x })}`, { replace: true })}>
             {VIEW_TEXT[x]} <span className="tabular text-xs opacity-70">{res.data?.counts[x] ?? ""}</span>
           </button>
@@ -51,7 +56,7 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
   );
 }
 
-function OppCardView({ r }: { r: OppRow }) {
+export function OppCardView({ r }: { r: OppRow }) {
   const [open, setOpen] = useState<"quotes" | "members" | null>(null);
   const [shot, setShot] = useState<number | null>(null);
   const shots = r.showcase.filter((a) => a.screenshot).map((a) => ({ name: a.name, thumb: sized(a.screenshot!, 400), full: sized(a.screenshot!, 1290) }));
@@ -108,6 +113,8 @@ function OppCardView({ r }: { r: OppRow }) {
         </div>
       )}
       {shot !== null && <Lightbox images={shots} start={shot} onClose={() => setShot(null)} />}
+
+      {c && c.verdict !== "skip" && <DataBlock r={r} />}
 
       {c && c.verdict !== "skip" && (
         <div className="mt-4 space-y-3 text-[15px] leading-relaxed">
@@ -195,4 +202,95 @@ function CheckText({ days, x, paidNew }: { days: string; x: EventCheck; paidNew:
     : x.per_day_since !== null ? `触发以来日均 +${x.per_day_since}` : "没有评分数据";
   const verdict = paidNew ? (x.held ? "还站在榜上" : "掉下去了") : x.held ? "还在涨" : "已停涨";
   return <span className={x.held ? "text-up" : "text-down"}>第 {days} 天复核：{what}，{verdict}</span>;
+}
+
+/** 程序取的数据（不经过模型）：商店页的定位和收费、近 30 天走势、同类有多少 */
+function DataBlock({ r }: { r: OppRow }) {
+  const apps = [...r.showcase.map((a) => ({ name: a.name, store: a.store, inc: false })),
+    ...(r.incumbent?.store ? [{ name: r.incumbent.name, store: r.incumbent.store, inc: true }] : [])]
+    .filter((a) => a.store && (a.store.subtitle || a.store.iap.length));
+  const countries = [...new Set(r.daily.map((d) => d.country))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  if (!apps.length && !countries.length && !r.markets.length) return null;
+  return (
+    <div className="mt-4 space-y-3 rounded-lg bg-surface-2/60 p-3 text-sm">
+      {apps.length > 0 && (
+        <Part k="商店页上怎么说、怎么收">
+          <ul className="space-y-1">
+            {apps.map((a) => (
+              <li key={a.name}>
+                <span className="font-medium">{a.name}</span>{a.inc && <span className="text-ink-3">（老大）</span>}
+                {a.store!.subtitle && <span className="text-ink-2"> — {a.store!.subtitle}</span>}
+                {a.store!.iap.length > 0 && <div className="tabular text-xs text-ink-2">{iapLine(a.store!.iap)}</div>}
+              </li>
+            ))}
+          </ul>
+        </Part>
+      )}
+      {countries.length > 0 && (
+        <Part k="近 30 天">
+          <ul className="space-y-1.5">{countries.map((cc) => <TrendRow key={cc} cc={cc} rows={r.daily.filter((d) => d.country === cc)} />)}</ul>
+        </Part>
+      )}
+      {r.markets.length > 0 && (
+        <Part k="同类有多少（商店搜索，过去 12 个月）">
+          <ul className="space-y-1.5">
+            {[...r.markets].sort((a, b) => ORDER.indexOf(a.country) - ORDER.indexOf(b.country)).map((m) => <MarketRow key={m.country} m={m} />)}
+          </ul>
+        </Part>
+      )}
+    </div>
+  );
+}
+
+const ORDER = ["us", "jp", "cn"];
+
+/** 内购：同名去重，按价格从低到高，最多 6 个 */
+function iapLine(xs: { name: string; priceText: string; price: number }[]) {
+  const seen = new Set<string>();
+  const uniq = [...xs].sort((a, b) => a.price - b.price).filter((x) => {
+    const k = `${x.name}|${x.price}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+  return uniq.slice(0, 6).map((x) => `${x.name} ${x.priceText}`).join(" · ") + (uniq.length > 6 ? " …" : "");
+}
+
+/** 一个国家一行：画在榜天数最多的那个榜（畅销、付费，同样多时取畅销），都不在就看任一品类榜 */
+function TrendRow({ cc, rows }: { cc: string; rows: OppDaily[] }) {
+  const days = (k: "grossingBest" | "paidBest") => rows.filter((d) => d[k] !== null).length;
+  const g = days("grossingBest"), pd = days("paidBest");
+  const key: keyof OppDaily = g === 0 && pd === 0 ? "bestRank" : g >= pd ? "grossingBest" : "paidBest";
+  const label = key === "grossingBest" ? "畅销榜最好名次" : key === "paidBest" ? "付费榜最好名次" : "品类榜最好名次";
+  const pts = rows.map((d) => ({ date: d.date, value: d[key] as number | null }));
+  const first = pts.find((p) => p.value !== null)?.value ?? null;
+  const lastRow = rows.at(-1);
+  const last = lastRow ? (lastRow[key] as number | null) : null;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="w-4 text-ink-3">{CC[cc] ?? cc}</span>
+      {first === null ? <span className="text-ink-3">成员都不在榜</span> : (
+        <>
+          <Sparkline points={pts} invert format={(v) => `#${v}`} label={`${CC[cc]}${label}`} />
+          <span className="tabular text-xs text-ink-2">{label.replace("最好名次", "")} #{first} → {last === null ? "榜外" : `#${last}`}</span>
+        </>
+      )}
+      {lastRow && (
+        <span className="tabular text-xs text-ink-3">
+          {lastRow.onChart}/{lastRow.apps} 个在榜{lastRow.ratings7d !== null ? ` · 近 7 天 +${lastRow.ratings7d.toLocaleString()} 评分` : ""}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function MarketRow({ m }: { m: OppMarket }) {
+  const terms = m.terms.map((t) => `「${t}」`).join("");
+  if (m.total === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没有同品类的 App{m.country !== "us" ? "，这个国家可能还空着" : ""}</li>;
+  const winners = m.winners.slice(0, 3).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
+  return (
+    <li className="leading-relaxed">
+      <span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：同类 {m.total} 个{m.total >= 190 ? "以上" : ""}，新上架 <b className="font-semibold">{m.new12m}</b> 个，
+      评分过 100 的 <b className="font-semibold">{m.new12m100}</b> 个、过 1000 的 {m.new12m1000} 个
+      {winners && <span className="text-ink-2">；跑出来的：{winners}</span>}
+    </li>
+  );
 }

@@ -59,12 +59,12 @@ function remember(f: Filters) {
 export function useFilters() {
   const loc = useLocation();
   const filters = useMemo(() => readFilters(loc.search), [loc.search]);
-  /** 在品类页上改筛选；在详情页上改国家只刷新当前 App，改其他条件回到品类页 */
+  /** 在榜单页上改筛选；在详情页和其他按国家看的页面上改国家只刷新当前页，改其他条件去榜单页 */
   const setFilters = (patch: Partial<Filters>) => {
     const next = { ...filters, ...patch };
     remember(next);
     const onApp = loc.path.startsWith("/app/");
-    const onLeads = ["/leads", "/opps", "/favorites"].some((p) => loc.path.startsWith(p));
+    const onLeads = ["/track", "/opps"].some((p) => loc.path.startsWith(p));
     const onlyCountry = Object.keys(patch).every((k) => k === "country");
     if (onLeads && onlyCountry) {
       const p = new URLSearchParams(loc.search);
@@ -73,7 +73,7 @@ export function useFilters() {
     } else if (onApp && onlyCountry) {
       navigate(`${loc.path}${filtersToSearch(next)}`, { replace: true });
     } else {
-      navigate(`/${filtersToSearch(next)}`, { replace: !onApp });
+      navigate(`/charts${filtersToSearch(next)}`, { replace: loc.path.startsWith("/charts") });
     }
   };
   return { filters, setFilters, path: loc.path, search: loc.search };

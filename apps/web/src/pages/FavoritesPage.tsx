@@ -3,13 +3,11 @@ import { AppIcon, Empty, ErrorBox, Stars } from "../components/bits.tsx";
 import { ReviewStar } from "../components/ReviewStar.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate } from "../lib/format.ts";
-import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
+import { onLinkClick, useScrollRestore } from "../lib/router.ts";
 
-/** 收藏：App 和评论两栏，最近收藏的在前；App 的数据优先用当前国家的 */
-export function FavoritesPage({ meta, country, search }: { meta: MetaResp; country: string; search: string }) {
+/** 收藏：App 和评论（在跟踪页里按 tab 切换），最近收藏的在前；App 的数据优先用当前国家的 */
+export function FavoritesPage({ meta, country, tab }: { meta: MetaResp; country: string; tab: "apps" | "reviews" }) {
   const res = useApi<FavoritesResp>(`/api/favorites?${qs({ country })}`);
-  const tab = new URLSearchParams(search).get("tab") === "reviews" ? "reviews" : "apps";
-  const tabCls = (active: boolean) => `h-8 rounded-md px-3 text-sm ${active ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`;
   useScrollRestore(!!res.data);
   const genreName = (id: number | null) => meta.genres.find((g) => g.id === id)?.zh ?? "";
   const countryName = (cc: string | null) => meta.countries.find((c) => c.code === cc)?.name ?? cc ?? "";
@@ -17,17 +15,6 @@ export function FavoritesPage({ meta, country, search }: { meta: MetaResp; count
 
   return (
     <main className="mx-auto max-w-4xl px-4 pb-16">
-      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex gap-1" role="tablist" aria-label="收藏类型">
-          <button role="tab" aria-selected={tab === "apps"} className={tabCls(tab === "apps")} onClick={() => navigate(`/favorites?country=${country}`, { replace: true })}>
-            App <span className="tabular text-xs opacity-70">{res.data?.rows.length ?? ""}</span>
-          </button>
-          <button role="tab" aria-selected={tab === "reviews"} className={tabCls(tab === "reviews")} onClick={() => navigate(`/favorites?country=${country}&tab=reviews`, { replace: true })}>
-            评论 <span className="tabular text-xs opacity-70">{res.data?.reviews.length ?? ""}</span>
-          </button>
-        </div>
-      </div>
-
       {res.error ? <div className="mt-4"><ErrorBox msg={res.error} /></div>
         : !res.data ? <div className="mt-4 h-32 animate-pulse rounded-lg bg-surface-2" />
         : tab === "reviews" ? <ReviewList rows={res.data.reviews} countryName={countryName} />

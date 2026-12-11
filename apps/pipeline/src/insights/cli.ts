@@ -5,7 +5,8 @@
  *   pnpm insights auto    # 定时运行用：检查电源和待办，有活才按 config.yaml 的 insights.auto 跑默认步骤
  *   pnpm insights run --provider claude|cursor|codex [--model 模型名]   # 不指定模型时用 config.yaml 的 insights.default_models [--model-extract …] [--model-scenes …]
  *                     [--cards-provider … --model-cards …]   # 写卡片默认用 config.yaml 的 insights.card_writer，不跟 --provider 走
- *                     [--steps devs,events,checks,scenes,group,oppcards]   # 机会（默认，docs/opportunity-method.md） [--opps 12,15 只写这几个机会的卡片]
+ *                     [--steps devs,events,checks,scenes,group,oppcards,trends,market,mechanisms,digest]   # 默认全部（docs/opportunity-method.md） [--opps 12,15 只写这几个机会的卡片]
+ *                     [--max-searches 120 市场分母这次最多搜几次] [--force-mechanisms 不管到没到期都重建机制] [--force-digest 重新生成本周摘要并发送]
  *                     [--steps extract]  # 从评论提取提法（机会卡片的换用证据），需要时显式指定 [--country us,jp] [--genre 6007,6013]
  *                     [--max-calls 50] [--concurrency 3] [--redo-extract-since 2026-11-01]
  */
@@ -18,15 +19,20 @@ import { acquireSingleton, notify, pendingWork, powerOk, recordOutcome, startWat
 import { runDevs } from "./devs.ts";
 import { runChecks, runEvents } from "./events.ts";
 import { runGroup, runOppCards } from "./opps.ts";
+import { runTrends } from "./trends.ts";
+import { runMarket } from "./market.ts";
+import { runMechanisms } from "./mechanisms.ts";
+import { runDigest } from "./digest.ts";
 import { runExtract } from "./extract.ts";
 import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel } from "./providers.ts";
 import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
 // 默认跑机会事件（docs/opportunity-method.md）。extract 需要时显式指定
-// 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片
-const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards"] as const;
-const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards"];
+// 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片；
+// 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
+const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards", "trends", "market", "mechanisms", "digest"] as const;
+const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards", "trends", "market", "mechanisms", "digest"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -45,6 +51,9 @@ async function main() {
       concurrency: { type: "string", default: "1" },
       "redo-extract-since": { type: "string" },
       opps: { type: "string" },
+      "max-searches": { type: "string" },
+      "force-mechanisms": { type: "boolean", default: false },
+      "force-digest": { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
     },
   });
@@ -70,7 +79,7 @@ async function main() {
     if (auto) {
       const w = await pendingWork(db, cfg);
       if (!w.any) { log("auto", "没有待办，这次不跑"); return; }
-      log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待归并的事件 ${w.ungrouped}，待写卡片的机会 ${w.cards}，待复核 ${w.checks}`);
+      log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待归并的事件 ${w.ungrouped}，待写卡片的机会 ${w.cards}，待复核 ${w.checks}，待查市场分母 ${w.markets}${w.mechanisms ? "，机制要重建" : ""}${w.digest ? "，要生成本周摘要" : ""}`);
       startWatchdog();
     }
 
@@ -101,6 +110,7 @@ async function main() {
     const models = (["extract", "scenes"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
     log("run", `订阅 ${provider}，模型 ${models}，写卡片 ${cardProvider}/${cardModel ?? "默认"}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
 
+    const newFollow: string[] = [];
     await withLock(db, async () => {
       const use = (m: string | undefined) => { ctx.model = m; };
       if (steps.includes("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
@@ -114,14 +124,32 @@ async function main() {
       if (steps.includes("oppcards") && !ctx.stopped) {
         ctx.provider = cardProvider;
         use(cardModel);
-        await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
+        const r = await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
+        newFollow.push(...r.newFollow);
+      }
+      // 每日序列不调 AI，额度停下也照跑
+      if (steps.includes("trends")) await runTrends(ctx);
+      if (steps.includes("market") && !ctx.stopped) {
+        ctx.provider = provider;
+        use(modelFor("scenes"));
+        await runMarket(ctx, { maxSearches: Number(values["max-searches"] ?? (auto ? 120 : 400)) });
+      }
+      // 机制和摘要的导语用写卡片的模型（要综合全部卡片，质量差距大）
+      if (steps.includes("mechanisms") && !ctx.stopped) {
+        ctx.provider = cardProvider;
+        use(cardModel);
+        await runMechanisms(ctx, { force: values["force-mechanisms"] });
+      }
+      if (steps.includes("digest") && !ctx.stopped) {
+        ctx.provider = cardProvider;
+        use(cardModel);
+        await runDigest(ctx, { force: values["force-digest"], siteUrl: cfg.insights.digest.site_url });
       }
     });
     if (auto) {
       recordOutcome(true, "");
-      const [c] = await db.execute<{ follow: number; watch: number }>(sql`
-        select count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch from opportunities`);
-      if (ctx.calls > 0) notify(`自动分析完成：调用 ${ctx.calls} 次，值得跟进 ${c?.follow} 个、观察 ${c?.watch} 个${ctx.stopped ? `（提前停止：${ctx.stopped.slice(0, 60)}，下次接着做）` : ""}`);
+      // 只在出现新的「值得看」时打扰你；每周摘要另外通知（digest 步骤）
+      if (newFollow.length) notify(`新的值得看${newFollow.length > 1 ? ` ${newFollow.length} 个` : ""}：${newFollow[0]!.slice(0, 80)}`);
     }
     log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${ctx.stopped ? `；提前停止：${ctx.stopped}。再次运行会接着做` : ""}`);
   } finally {

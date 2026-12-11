@@ -15,6 +15,8 @@ import { join } from "node:path";
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
+import { digestDue } from "./digest.ts";
+import { mechanismsDue } from "./mechanisms.ts";
 import { OPP_CARD_VERSION } from "./opps.ts";
 import { log, onProgress } from "./runner.ts";
 
@@ -57,7 +59,7 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
 export async function pendingWork(db: Db, cfg: Config) {
   const countries = cfg.countries as string[];
   const checkDays = cfg.insights.events.check_days;
-  const [x] = await db.execute<{ events_stale: boolean; ungrouped: number; cards: number; checks: number }>(sql`
+  const [x] = await db.execute<{ events_stale: boolean; ungrouped: number; cards: number; checks: number; trends_stale: boolean; markets: number }>(sql`
     with d as (select max(snapshot_date) d from app_rating_daily),
     last as (select max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
                     max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
@@ -67,10 +69,17 @@ export async function pendingWork(db: Db, cfg: Config) {
               join lateral (select array_agg(id order by id) ids from opportunity_events where opportunity_id = o.id) m on m.ids is not null
              where o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids)::int cards,
            (select count(*) from opportunity_events ev, unnest(${`{${checkDays.join(",")}}`}::int[]) n
-             where ev.detected_on <= d.d - n and not ev.checks ? n::text)::int checks
+             where ev.detected_on <= d.d - n and not ev.checks ? n::text)::int checks,
+           coalesce((select max(snapshot_date) from opportunity_daily) < d.d, true) trends_stale,
+           -- 值得看 / 观察的机会，有搜索词却 7 天内没查过市场分母（或还没有搜索词）
+           (select count(*) from opportunities o where o.card->>'verdict' in ('follow', 'watch')
+              and (o.search_terms is null or exists (select 1 from unnest(${`{${countries.join(",")}}`}::text[]) cc(cc)
+                where not exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.country = cc.cc and k.checked_on > current_date - 7))))::int markets
     from d, last`);
-  const w = x ?? { events_stale: false, ungrouped: 0, cards: 0, checks: 0 };
-  return { ...w, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 };
+  const w = x ?? { events_stale: false, ungrouped: 0, cards: 0, checks: 0, trends_stale: false, markets: 0 };
+  const mechanisms = await mechanismsDue(db);
+  const digest = (await digestDue(db)) !== null;
+  return { ...w, mechanisms, digest, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 || w.trends_stale || w.markets > 0 || mechanisms || digest };
 }
 
 /**

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { detectLang } from "@app-radar/shared";
-import { parseLegacyChart, parseLookup, parseRssReviews, parseWebReviews } from "./apple.ts";
+import { parseLegacyChart, parseLookup, parseRssReviews, parseWebApp, parseWebReviews } from "./apple.ts";
 
 test("旧版榜单：entry 只有一条时是对象而不是数组", () => {
   const one = { feed: { entry: { id: { attributes: { "im:id": "123" } }, category: { attributes: { "im:id": "6007" } } } } };
@@ -63,4 +63,20 @@ test("语言检测", () => {
   assert.equal(detectLang("kyc 别搞啊"), "zh");
   assert.equal(detectLang("❤️❤️❤️ 67"), "unknown");
   assert.equal(detectLang("ok"), "unknown");
+});
+
+test("商店页：副标题取 iPhone 的，内购带价格，没有内购时为空", () => {
+  const page = {
+    data: [{
+      attributes: { platformAttributes: { mac: { subtitle: "Mac 版" }, ios: { subtitle: " Photo Swipe, Delete " } } },
+      relationships: { "top-in-apps": { data: [
+        { attributes: { name: "1 Year", offers: [{ price: 19.99, priceFormatted: "$19.99" }] } },
+        { attributes: { name: "No offer" } },
+      ] } },
+    }],
+  };
+  assert.deepEqual(parseWebApp(JSON.stringify(page)), { subtitle: "Photo Swipe, Delete", iap: [{ name: "1 Year", price: 19.99, priceText: "$19.99" }] });
+  const bare = { data: [{ attributes: { platformAttributes: { mac: { subtitle: "只有 Mac" } } } }] };
+  assert.deepEqual(parseWebApp(JSON.stringify(bare)), { subtitle: "只有 Mac", iap: [] });
+  assert.throws(() => parseWebApp(JSON.stringify({ data: [] })));
 });

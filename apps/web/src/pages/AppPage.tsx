@@ -30,7 +30,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   const withData = app.data?.availableIn ?? [];
   const back = (
     <DetailTop
-      onBack={() => goBack(`/?country=${country}`)}
+      onBack={() => goBack("/")}
       country={country}
       countries={meta.countries.filter((c) => c.code === country || withData.includes(c.code))}
       onCountry={onCountry}
@@ -91,6 +91,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
         <AppIcon url={a.iconUrl} size={72} alt={a.name} />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold leading-tight">{a.name}</h1>
+          {a.subtitle && <div className="mt-0.5 text-sm text-ink">{a.subtitle}</div>}
           <div className="mt-0.5 text-sm text-ink-2">{a.developer} · {genreName(a.primaryGenreId)}</div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <span><Stars value={a.ratingAvg} /> <span className="text-ink-3">（{fmtCount(a.ratingCount)} 个评分）</span></span>
@@ -104,7 +105,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
               {positions.map((p) => (
                 <a
                   key={`${p.genreId}:${p.chartType}`}
-                  href={`/${filtersToSearch({ country, genre: p.genreId, chart: p.chartType as "free" })}`}
+                  href={`/charts${filtersToSearch({ country, genre: p.genreId, chart: p.chartType as "free" })}`}
                   onClick={onLinkClick}
                   className="tabular rounded border border-line px-1.5 py-0.5 text-xs text-ink-2 hover:bg-surface-2"
                 >
@@ -123,9 +124,18 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
 
       {a.screenshotUrls && a.screenshotUrls.length > 0 && <Screenshots urls={a.screenshotUrls} />}
 
-      {/* AI 摘要 */}
-      <Section title="AI 摘要" extra={summary && <span className="text-xs text-ink-3">{summary.weekStart} 当周</span>}>
-        {summary ? (
+      {a.iap && a.iap.length > 0 && (
+        <Section title="App 内购买项目" extra={<span className="text-xs text-ink-3">商店页 · {a.storeCheckedOn}</span>}>
+          <ul className="tabular flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            {a.iap.map((x, i) => <li key={`${x.name}-${i}`}><span className="text-ink-2">{x.name}</span> {x.priceText}</li>)}
+          </ul>
+        </Section>
+      )}
+
+      {/* AI 摘要：DeepSeek 周度摘要 2026-11-16 后停了，只显示 45 天内的 */}
+      {summary && Date.now() - Date.parse(summary.weekStart) < 45 * 86_400_000 && (
+      <Section title="AI 摘要" extra={<span className="text-xs text-ink-3">{summary.weekStart} 当周</span>}>
+        {(
           <div className="rounded-lg border border-line p-4 text-sm">
             <p className="font-medium">{summary.summary.one_liner}</p>
             <p className="mt-1 text-ink-2">{summary.summary.positioning}</p>
@@ -143,10 +153,9 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
             {summary.summary.notable_changes && <p className="mt-1 text-ink-2"><span className="font-semibold">近期变化：</span>{summary.summary.notable_changes}</p>}
             {summary.summary.opportunity_hint && <p className="mt-2 rounded-md bg-surface-2 px-3 py-2"><span className="font-semibold">机会提示：</span>{summary.summary.opportunity_hint}</p>}
           </div>
-        ) : (
-          <Empty>还没有生成（每周一由 AI 在后台为各榜前 50 的 App 生成）</Empty>
         )}
       </Section>
+      )}
 
       {/* 走势 */}
       <Section

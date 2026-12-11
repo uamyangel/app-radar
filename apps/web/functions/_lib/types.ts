@@ -27,15 +27,6 @@ export type ChartRow = {
 };
 export type ChartsResp = { date: string | null; historyDays: number; rows: ChartRow[] };
 
-export type BriefApp = { appId: number; name: string | null; iconUrl: string | null };
-export type Brief = {
-  headline: string;
-  new_entries: { app_id: number; note: string }[];
-  movers: { app_id: number; direction: "up" | "down"; note: string }[];
-  pain_points: { theme: string; description: string; frequency: string; example_review_ids: string[] }[];
-  opportunities: { signal: string; reasoning: string }[];
-};
-export type BriefResp = { weekStart: string; brief: Brief; apps: Record<string, BriefApp> } | null;
 
 export type AppSummary = {
   one_liner: string;
@@ -57,6 +48,8 @@ export type AppResp = {
     ratingAvg: number | null; ratingCount: number | null; version: string | null;
     releaseDate: string | null; versionDate: string | null; releaseNotes: string | null; description: string | null;
     iconUrl: string | null; storeUrl: string | null; firstSeen: string; screenshotUrls: string[] | null;
+    /** 商店页才有：副标题、App 内购买项目（只抓机会相关的 App 和追踪名单） */
+    subtitle: string | null; iap: Iap[] | null; storeCheckedOn: string | null;
   };
   summary: { weekStart: string; summary: AppSummary } | null;
   positions: { genreId: number; chartType: string; rank: number }[];
@@ -81,16 +74,6 @@ export type ReviewsResp = { reviews: Review[]; hasMore: boolean };
 
 export type SearchResp = { results: (AppBasic & { ratingCount: number | null })[] };
 
-export const LEAD_TAGS = ["陈旧在榜", "付费利基", "口碑差", "口碑下滑", "新品上榜", "小App快速上升", "疑似刷分"] as const;
-export type LeadTag = (typeof LEAD_TAGS)[number];
-export type LeadRow = {
-  appId: number; name: string; developer: string | null; devType: string; iconUrl: string | null; genreId: number | null;
-  snippet: string | null; bestRank: number | null; bestChart: string | null; ratingAvg: number | null; ratingCount: number | null;
-  ratingVelocity: number | null; rankDelta7d: number | null; daysSinceUpdate: number | null;
-  reviewN90d: number | null; reviewAvg90d: number | null; genreReviewMedian: number | null;
-  reviewAvg30d: number | null; reviewAvgPrev: number | null; suspicious: string[] | null; tags: string[];
-};
-export type LeadsResp = { date: string | null; counts: Record<string, number>; rows: LeadRow[] };
 
 /** 你对一张卡片的标注 */
 export type Feedback = { verdict: "up" | "down"; note: string | null; updatedAt: string };
@@ -123,20 +106,48 @@ export type OppMember = {
   price: number | null; currency: string | null; detectedOn: string; latest: EventMetrics; checks: Record<string, EventCheck>;
 };
 /** 卡片上展示的 App：链接到哪个国家的详情页、价格和各国位置都取自成员事件 */
+/** 商店页的副标题和内购价格（store 阶段）；country 是这份数据来自哪个国家 */
+export type Iap = { name: string; price: number; priceText: string };
+export type StoreInfo = { subtitle: string | null; iap: Iap[] | null };
+export type OppStore = { subtitle: string | null; iap: Iap[]; country: string } | null;
 export type OppShowcase = {
   appId: number; country: string; name: string; iconUrl: string | null; price: number | null; currency: string | null;
-  places: { country: string; chart: string | null; rank: number | null }[]; screenshot: string | null;
+  places: { country: string; chart: string | null; rank: number | null }[]; screenshot: string | null; store: OppStore;
 };
 export type OppIncumbent = {
   appId: number; country: string; name: string; iconUrl: string | null; price: number | null; currency: string | null;
-  ratingCount: number | null; releasedYear: number | null;
+  ratingCount: number | null; releasedYear: number | null; store?: OppStore;
+};
+/** 机会某国某天：成员在榜数、最好名次（各品类榜）、评分合计和近 7 天新增 */
+export type OppDaily = {
+  country: string; date: string; apps: number; onChart: number; bestRank: number | null; paidBest: number | null; grossingBest: number | null;
+  ratings: number | null; ratings7d: number | null;
+};
+export type MarketApp = { appId: number; name: string; released: string | null; ratings: number; price: number; currency: string | null };
+/** 市场分母：商店搜索出的同类 App，过去 12 个月新进场多少、跑出来几个 */
+export type OppMarket = {
+  country: string; checkedOn: string; terms: string[]; total: number; new12m: number; new12m100: number; new12m1000: number; paid: number;
+  top: MarketApp[]; winners: MarketApp[];
 };
 export type OppQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
 export type OppRow = {
   id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null;
   showcase: OppShowcase[]; incumbent: OppIncumbent | null; members: OppMember[]; quotes: OppQuote[]; feedback: Feedback | null;
+  daily: OppDaily[]; markets: OppMarket[];
 };
-export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number }; rows: OppRow[] };
+export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number; liked: number }; rows: OppRow[] };
+
+// ───────── 本周 ─────────
+export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, StoreChange, WatchChange } from "@app-radar/shared/digest";
+
+// ───────── 机制 ─────────
+export type MechanismOpp = { id: number; name: string; verdict: string; title: string; kinds: string[]; countries: string[] };
+export type Mechanism = {
+  id: number; rank: number; name: string; summary: string; borrow: string; bias: string | null; opps: MechanismOpp[];
+  /** 支持它的机会里，只由付费新品事件构成的占比；base 是全部值得看 / 观察机会里的同一占比 */
+  paidNewShare: number; baseShare: number;
+};
+export type MechanismsResp = { builtOn: string | null; rows: Mechanism[] };
 
 // ───────── 收藏的 App ─────────
 export type Favorite = { country: string; note: string | null; createdAt: string };

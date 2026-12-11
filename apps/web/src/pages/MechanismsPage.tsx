@@ -1,0 +1,68 @@
+import type { MechanismsResp, MetaResp } from "../../functions/_lib/types.ts";
+import { Empty, ErrorBox } from "../components/bits.tsx";
+import { useApi } from "../lib/api.ts";
+import { onLinkClick, useScrollRestore } from "../lib/router.ts";
+
+const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
+
+/** 机制：跨机会卡片归纳出的、能搬到别的场景的做法。每条挂着来源机会，并标出有多少可能是筛选方式造成的 */
+export function MechanismsPage(_: { meta: MetaResp }) {
+  const res = useApi<MechanismsResp>("/api/mechanisms");
+  useScrollRestore(!!res.data);
+  return (
+    <main className="mx-auto max-w-3xl px-4 pb-16">
+      {res.error && <div className="mt-4"><ErrorBox msg={res.error} /></div>}
+      {!res.data && !res.error && <div className="mt-4 h-64 animate-pulse rounded-lg bg-surface-2" />}
+      {res.data && res.data.rows.length === 0 && <div className="mt-4"><Empty>还没有整理出机制</Empty></div>}
+      {res.data && res.data.rows.length > 0 && (
+        <>
+          <p className="mt-5 text-sm text-ink-3">
+            {res.data.builtOn?.slice(5)} 从值得看和观察的卡片里整理，每周重整一次。只在一个场景出现的不算机制。
+          </p>
+          <ol className="mt-4 space-y-6">
+            {res.data.rows.map((m) => {
+              const skew = m.paidNewShare - m.baseShare;
+              const ids = m.opps.map((o) => o.id).join(",");
+              return (
+                <li key={m.id} className="rounded-xl border border-line p-5">
+                  <h2 className="text-lg font-semibold leading-snug"><span className="tabular mr-2 text-ink-3">{m.rank}</span>{m.name}</h2>
+                  <p className="mt-2 text-[15px] leading-relaxed">{m.summary}</p>
+                  <section className="mt-3">
+                    <h3 className="text-xs font-semibold tracking-wide text-ink-3">怎么搬</h3>
+                    <p className="mt-0.5 text-[15px] leading-relaxed">{m.borrow}</p>
+                  </section>
+                  {(m.bias || m.opps.length > 0) && (
+                    <section className="mt-3">
+                      <h3 className="text-xs font-semibold tracking-wide text-ink-3">有多少是筛选出来的</h3>
+                      <p className="mt-0.5 text-sm leading-relaxed text-ink-2">
+                        {m.bias}
+                        <span className={`tabular ${skew > 0.25 ? "text-down" : "text-ink-3"}`}>
+                          {" "}来源机会里只靠付费新品事件的占 {Math.round(m.paidNewShare * 100)}%（全部卡片 {Math.round(m.baseShare * 100)}%）。
+                        </span>
+                      </p>
+                    </section>
+                  )}
+                  <section className="mt-3">
+                    <h3 className="text-xs font-semibold tracking-wide text-ink-3">
+                      来源 {m.opps.length} 个机会 · <a href={`/opps?ids=${ids}`} onClick={onLinkClick} className="font-normal text-accent hover:underline">看这些卡片</a>
+                    </h3>
+                    <ul className="mt-1 space-y-1 text-sm">
+                      {m.opps.map((o) => (
+                        <li key={o.id} className="flex gap-2">
+                          <span className={`shrink-0 text-xs leading-5 ${o.verdict === "follow" ? "text-ink" : "text-ink-3"}`}>{o.verdict === "follow" ? "值得看" : "观察"}</span>
+                          <a href={`/opps?ids=${o.id}`} onClick={onLinkClick} className="min-w-0 text-ink-2 hover:text-ink hover:underline">
+                            {o.title} <span className="text-xs text-ink-3">{(o.countries ?? []).map((c) => CC[c] ?? c).join("、")}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </main>
+  );
+}

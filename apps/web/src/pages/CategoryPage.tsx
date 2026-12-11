@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import type { BriefResp, ChartsResp, MetaResp } from "../../functions/_lib/types.ts";
-import { BriefCard } from "../components/BriefCard.tsx";
+import type { ChartsResp, MetaResp } from "../../functions/_lib/types.ts";
 import { ChartTable } from "../components/ChartTable.tsx";
 import { Empty, ErrorBox, Section } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
@@ -13,9 +12,9 @@ type Props = { meta: MetaResp; filters: Filters; setFilters: (p: Partial<Filters
 export function CategoryPage({ meta, filters, setFilters }: Props) {
   const { country, genre, chart, date, quick } = filters;
   const charts = useApi<ChartsResp>(`/api/charts?${qs({ country, genre, chart, date })}`);
-  const brief = useApi<BriefResp>(`/api/briefs?${qs({ country, genre })}`);
-  // 从详情页后退时，等榜单和简报都渲染出来再滚回原来的位置
-  useScrollRestore(!!charts.data && !charts.loading && !brief.loading);
+  // 从详情页后退时，等榜单渲染出来再滚回原来的位置
+  // 品类简报（DeepSeek 周度生成）2026-11-16 后停了，2026-12-11 从这一页去掉，看变化去本周页
+  useScrollRestore(!!charts.data && !charts.loading);
 
   const rows = useMemo(() => (charts.data?.rows ?? []).map((r) => ({ ...r, tags: tagsOf(r, charts.data!.historyDays) })), [charts.data]);
   const counts = { new: rows.filter((r) => r.tags.isNew).length, surge: rows.filter((r) => r.tags.surge).length, lowhigh: rows.filter((r) => r.tags.lowHigh).length };
@@ -29,10 +28,6 @@ export function CategoryPage({ meta, filters, setFilters }: Props) {
 
   return (
     <main className="mx-auto max-w-6xl px-4 pb-16">
-      <div className="mt-4">
-        {brief.error ? <ErrorBox msg={brief.error} /> : brief.loading && !brief.data ? <div className="h-24 animate-pulse rounded-lg bg-surface-2" /> : <BriefCard data={brief.data ?? null} country={country} />}
-      </div>
-
       <Section
         title={`${countryName} · ${genreName} · ${chartName}`}
         extra={charts.data?.date && <span className="tabular text-xs text-ink-3">{charts.data.date}{charts.data.historyDays === 0 && " · 只有一天的数据，排名变化和标签从明天开始显示"}</span>}

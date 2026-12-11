@@ -1,6 +1,6 @@
 /**
  * 用法：
- *   pnpm pipeline run [--stage charts|apps|reviews|signals|classify|summaries|briefs|collect|ai|daily] [--country us,jp] [--genre 0,6007]
+ *   pnpm pipeline run [--stage charts|apps|store|reviews|signals|classify|summaries|briefs|collect|ai|daily] [--country us,jp] [--genre 0,6007]
  *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--allow-peak] [--skip-if-done]
  *   --skip-if-done：这些国家今天（北京时间）已经采完（signals 已写入）就直接退出。给一天触发多次的定时任务用
  *   pnpm pipeline report      打印各表行数、体积和最近的 job_runs
@@ -19,12 +19,14 @@ import { runClassify } from "./stages/classify.ts";
 import { runSummaries } from "./stages/summaries.ts";
 import { runBriefs } from "./stages/briefs.ts";
 import { runSignals } from "./stages/signals.ts";
+import { runStore } from "./stages/store.ts";
 import { report } from "./report.ts";
 
-const STAGES = { charts: runCharts, apps: runApps, reviews: runReviews, classify: runClassify, summaries: runSummaries, briefs: runBriefs, signals: runSignals } as const;
+const STAGES = { charts: runCharts, apps: runApps, store: runStore, reviews: runReviews, classify: runClassify, summaries: runSummaries, briefs: runBriefs, signals: runSignals } as const;
 type Stage = keyof typeof STAGES;
 // 采集（不花钱，凌晨跑）和 AI 处理（花钱，放在 DeepSeek 非高峰时段跑）分成两组
-const COLLECT: Stage[] = ["charts", "apps", "reviews", "signals"];
+// store 在 reviews 之前：它只有一两百个请求，评论阶段超时也不会挤掉它
+const COLLECT: Stage[] = ["charts", "apps", "store", "reviews", "signals"];
 // 摘要和简报每天都跑：本周已生成的会跳过，所以实际是周一生成，预算不够时后面几天补完
 const AI: Stage[] = ["classify", "summaries", "briefs"];
 

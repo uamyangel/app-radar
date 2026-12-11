@@ -189,3 +189,37 @@ export function parseWebReviews(text: string): { items: ReviewItem[]; hasNext: b
     })),
   };
 }
+
+/** 商店页的 App 详情（同一个免 token 接口）：副标题和「App 内购买项目」只有这里有，lookup 接口没有 */
+export const webAppUrl = (cc: Country, appId: number) =>
+  `https://apps.apple.com/api/apps/v1/catalog/${cc}/apps/${appId}?platform=web&additionalPlatforms=appletv,ipad,iphone,mac&l=${WEB_LANG[cc]}&extend=subtitle&include=top-in-apps`;
+
+const WebApp = z.object({
+  data: z.array(z.object({
+    attributes: z.object({
+      platformAttributes: z.record(z.string(), z.object({ subtitle: z.string().optional() }).passthrough()).optional(),
+    }).passthrough(),
+    relationships: z.object({
+      "top-in-apps": z.object({
+        data: z.array(z.object({
+          attributes: z.object({
+            name: z.string(),
+            offers: z.array(z.object({ price: z.number(), priceFormatted: z.string().optional() })).optional(),
+          }).passthrough(),
+        })).default([]),
+      }).optional(),
+    }).passthrough().optional(),
+  })).min(1),
+});
+export type StorePage = { subtitle: string | null; iap: { name: string; price: number; priceText: string }[] };
+/** 副标题优先取 iPhone（ios），没有再取别的平台；内购按商店页的顺序（Apple 按热门程度排），最多 10 个 */
+export function parseWebApp(text: string): StorePage {
+  const a = WebApp.parse(parseJson(text)).data[0]!;
+  const pa = a.attributes.platformAttributes ?? {};
+  const subtitle = pa.ios?.subtitle ?? Object.values(pa).map((p) => p.subtitle).find(Boolean) ?? null;
+  const iap = (a.relationships?.["top-in-apps"]?.data ?? []).flatMap((x) => {
+    const o = x.attributes.offers?.[0];
+    return o ? [{ name: x.attributes.name.trim(), price: o.price, priceText: o.priceFormatted ?? String(o.price) }] : [];
+  }).slice(0, 10);
+  return { subtitle: subtitle?.trim() || null, iap };
+}

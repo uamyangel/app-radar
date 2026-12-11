@@ -5,7 +5,7 @@ import {
 } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
 import { rankedScope, reviewLists } from "./scope.ts";
-import { fullHistoryIds, loadSnapshots, watchIds } from "./apps.ts";
+import { fullHistoryIds, loadSnapshots, trackedIds, watchIds } from "./apps.ts";
 import { appFilters, decide, onRotation, syncDevelopers } from "../insights.ts";
 
 /**
@@ -44,7 +44,7 @@ export async function runReviews(ctx: Ctx) {
   const tasks = ctx.limit ? all.slice(0, ctx.limit) : all;
   s.apps_in_scope = tasks.length;
   s.backfill_tasks = tasks.filter((t) => t.backfill).length;
-  log("reviews", `范围内 ${tasks.length} 个 App（追踪名单 ${s.watched}，长尾 ${s.long_tail}，只抓不分析 ${s.fetch_only}，排除游戏 ${s.games_skipped}），其中回填 ${s.backfill_tasks} 个`);
+  log("reviews", `范围内 ${tasks.length} 个 App（追踪名单和机会 App ${s.watched}，长尾 ${s.long_tail}，只抓不分析 ${s.fetch_only}，排除游戏 ${s.games_skipped}），其中回填 ${s.backfill_tasks} 个`);
 
   for (const [i, t] of tasks.entries()) {
     if (Date.now() > ctx.deadline) { s.stopped_by_deadline = true; break; }
@@ -161,8 +161,10 @@ async function anyKnown(ctx: Ctx, ids: string[]): Promise<boolean> {
  * 评论采集范围（抓取和 AI 处理分开：除游戏外都抓，AI 只处理白名单内的）：
  *   每日：各榜前 top_n_core / top_n_secondary（按最好名次排序）
  *   长尾：当天在榜的其他 App，按 ID 轮转，每 long_tail_rotation_days 天轮到一次
- *   追踪名单（config.yaml 的 watch）：不管在不在榜、排第几，每天都抓，排在最前
- *   游戏不抓（SPEC 非目标）；回填名额只给 AI 分析范围内的 App 和追踪名单
+ *   追踪名单（config.yaml 的 watch）和机会相关的 App（触发过事件的、卡片里的老大）：不管在不在榜、排第几，每天都抓，排在最前
+ *   游戏不抓（SPEC 非目标）；回填名额只给 AI 分析范围内的 App、追踪名单和机会相关的 App
+ * 2026-12-11 起每日范围从前 50 缩到前 20：机会卡片只用事件 App 和同场景 App 的评论，网页接口能翻到全部历史，
+ * 需要时随时能补；省下的 apps.apple.com 限流额度给 store 阶段。
  */
 async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const rc = ctx.cfg.reviews;
@@ -173,8 +175,8 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const tasks: Task[] = [];
 
   for (const cc of ctx.countries) {
-    // 追踪名单在最前，每日范围按名次排序在后；长尾最后，时间不够时先截掉的是长尾
-    const watched = new Set(watchIds(ctx.cfg, cc));
+    // 追踪名单和机会相关的 App 在最前，每日范围按名次排序在后；长尾最后，时间不够时先截掉的是长尾
+    const watched = new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc))]);
     const fullHistory = new Set(fullHistoryIds(ctx.cfg, cc));
     const { daily, tail } = reviewLists(
       [...watched],
@@ -205,7 +207,7 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
       const analyze = d === "analyze";
       if (!analyze) s.fetch_only++; // 白名单外品类、品牌、内容、平台：照抓，AI 不处理
       const longTail = !dailySet.has(appId);
-      // 追踪名单不管在不在 AI 分析范围内都回填（排在最前，先占名额）
+      // 追踪名单和机会相关的 App 不管在不在 AI 分析范围内都回填（排在最前，先占名额）
       const backfill = ctx.db !== null && (analyze || watched.has(appId)) && !backfilled.has(appId) && budget > 0;
       if (backfill) budget--;
       if (longTail) s.long_tail++;

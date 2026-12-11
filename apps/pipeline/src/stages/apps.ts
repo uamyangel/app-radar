@@ -23,24 +23,41 @@ export function watchIds(cfg: Pick<Ctx["cfg"], "watch">, cc: Country): number[] 
   return cfg.watch.filter((w) => w.countries.includes(cc)).map((w) => w.id);
 }
 
+/**
+ * 机会相关的 App：这个国家触发过机会事件的 App，加上机会卡片里的场景老大（这个国家有数据的）。
+ * 它们掉出榜单后也要每天查评分数，否则复核会把「掉出品类前 100」误判成「停涨」，卡片上的走势也会断。
+ */
+export async function trackedIds(ctx: Ctx, cc: Country): Promise<number[]> {
+  if (!ctx.db) return [];
+  const rows = await ctx.db.execute<{ id: number }>(sql`
+    select distinct app_id::float8 id from opportunity_events where country = ${cc}
+    union
+    select a.app_id::float8 from apps a
+    where a.country = ${cc} and a.app_id in (select (card->>'incumbent')::bigint from opportunities where jsonb_typeof(card->'incumbent') = 'number')`);
+  return rows.map((r) => r.id);
+}
+
 /** 追踪名单里标了 full_history 的：首次回填翻完全部历史评论 */
 export function fullHistoryIds(cfg: Pick<Ctx["cfg"], "watch">, cc: Country): number[] {
   return cfg.watch.filter((w) => w.full_history && w.countries.includes(cc)).map((w) => w.id);
 }
 
 /**
- * App 详情阶段：当天出现在榜单里的所有 App 加上追踪名单，按国家批量 lookup，
+ * App 详情阶段：当天出现在榜单里的所有 App，加上追踪名单和机会相关的 App（trackedIds），按国家批量 lookup，
  * upsert apps（first_seen 只在首次插入时写），并写当天的评分快照。
  */
 export async function runApps(ctx: Ctx) {
   const job = await new Job(ctx, "apps").start();
   const snaps = await loadSnapshots(ctx);
-  const s = { apps_requested: 0, apps_saved: 0, missing: 0, invalid: 0, batches_failed: 0 };
+  const s = { apps_requested: 0, apps_saved: 0, missing: 0, invalid: 0, batches_failed: 0, tracked_off_chart: 0 };
   ctx.mem.appGenres = new Map();
   if (snaps.length === 0) job.error("当天没有榜单快照，先跑 charts 阶段");
 
   for (const cc of ctx.countries) {
-    const ids = [...new Set([...snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds), ...watchIds(ctx.cfg, cc)])];
+    const charted = new Set(snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds));
+    const tracked = await trackedIds(ctx, cc);
+    s.tracked_off_chart += tracked.filter((id) => !charted.has(id)).length;
+    const ids = [...new Set([...charted, ...watchIds(ctx.cfg, cc), ...tracked])];
     s.apps_requested += ids.length;
     const size = ctx.cfg.lookup_batch_size;
     for (let i = 0; i < ids.length; i += size) {

@@ -136,52 +136,70 @@ async function findEvents(ctx: RunCtx, kind: EventKind) {
 }
 
 /**
- * 复核：触发后第 N 天。
+ * 复核：触发后第 N 天（check_days），结果写进 checks，状态改为 held / faded。
  *   rising   触发以来的日均评分增速 ≥ 触发时近 7 天日均增速 × held_ratio，算还在涨
  *   paid_new 复核那天还在本品类付费榜前 held_paid_top 或畅销榜前 held_grossing_top，算站住了
+ * 同一标准每天还给触发满 7 天的事件算一次「今天的状态」写进 live，本周页拿它按卡片的首次结论（first_verdict）
+ * 统计站住率，不用等到第 30 天才知道卡片的判断准不准。
+ * 机会相关的 App 掉出榜单后每天仍会查评分（apps 阶段的 trackedIds），所以起量事件一周以上没有评分数据，说明已下架或查不到。
  */
 export async function runChecks(ctx: RunCtx) {
   const started = new Date();
   const e = ctx.cfg.insights.events;
-  const s = { checked: 0, held: 0, faded: 0 };
-  for (const days of e.check_days) {
-    const due = await ctx.db.execute<{ id: number; kind: EventKind; first: Metrics; detected_on: string; status: string; rc: number | null; on: string | null; best_rank: number | null; today: string; paid: number | null; gross: number | null; charted: boolean }>(sql`
-      with d as (select max(snapshot_date) d from app_rating_daily), c as (select max(snapshot_date) d from chart_snapshots)
-      select ev.id::float8 id, ev.kind, ev.first_metrics first, ev.detected_on::text detected_on, ev.status, l.rating_count rc, l.snapshot_date::text "on",
-             (select best_rank from app_signals x where x.app_id = ev.app_id and x.country = ev.country order by snapshot_date desc limit 1) best_rank,
-             d.d::text today, k.paid, k.gross, k.charted
-      from opportunity_events ev cross join d cross join c
-      left join lateral (select rating_count, snapshot_date from app_rating_daily r where r.app_id = ev.app_id and r.country = ev.country
-                         order by snapshot_date desc limit 1) l on true
-      left join lateral (
-        select min(u.rk) filter (where cs.chart_type = 'paid')::int paid, min(u.rk) filter (where cs.chart_type = 'grossing')::int gross, count(*) > 0 charted
-        from chart_snapshots cs cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
-        where cs.snapshot_date = c.d and cs.country = ev.country and cs.genre_id <> 0 and u.app_id = ev.app_id) k on true
-      where ev.detected_on <= d.d - ${days}::int and not ev.checks ? ${String(days)}
-        and ev.country = any(${pgTextArray(ctx.countries)}::text[])`);
-    for (const ev of due) {
-      const since = (Date.parse(ev.today) - Date.parse(ev.detected_on)) / 86_400_000;
-      const perDay = ev.rc === null ? null : Math.round(((ev.rc - ev.first.ratings) / Math.max(since, 1)) * 10) / 10;
-      let dropped: boolean, held: boolean;
-      if (ev.kind === "paid_new") {
-        dropped = !ev.charted;
-        held = (ev.paid ?? 999) <= e.paid_new.held_paid_top || (ev.gross ?? 999) <= e.paid_new.held_grossing_top;
-      } else {
-        // 一周以上没有评分数据，说明已经掉出我们跟踪的榜单
-        dropped = ev.on === null || Date.parse(ev.today) - Date.parse(ev.on) > 7 * 86_400_000;
-        const base = ev.first.per_day_7d ?? ev.first.per_day;
-        held = !dropped && perDay !== null && perDay >= base * e.rising.held_ratio;
-      }
-      const check = { on: ev.today, ratings: ev.rc, per_day_since: perDay, best_rank: ev.best_rank, paid_rank: ev.paid, grossing_rank: ev.gross, dropped, held };
-      const status = ev.status === "skip" ? "skip" : held ? "held" : "faded";
-      await ctx.db.execute(sql`
-        update opportunity_events set checks = checks || jsonb_build_object(${String(days)}::text, ${JSON.stringify(check)}::jsonb), status = ${status}
-        where id = ${ev.id}`);
+  const s = { checked: 0, held: 0, faded: 0, live: 0, live_held: 0 };
+  const rows = await ctx.db.execute<CheckRow>(sql`
+    with d as (select max(snapshot_date) d from app_rating_daily), c as (select max(snapshot_date) d from chart_snapshots)
+    select ev.id::float8 id, ev.kind, ev.first_metrics first, ev.detected_on::text detected_on, ev.status, ev.checks, l.rating_count rc, l.snapshot_date::text "on",
+           (select best_rank from app_signals x where x.app_id = ev.app_id and x.country = ev.country order by snapshot_date desc limit 1) best_rank,
+           d.d::text today, (d.d - ev.detected_on)::int age, k.paid, k.gross, coalesce(k.charted, false) charted
+    from opportunity_events ev cross join d cross join c
+    left join lateral (select rating_count, snapshot_date from app_rating_daily r where r.app_id = ev.app_id and r.country = ev.country and r.rating_count is not null
+                       order by snapshot_date desc limit 1) l on true
+    left join lateral (
+      select min(u.rk) filter (where cs.chart_type = 'paid')::int paid, min(u.rk) filter (where cs.chart_type = 'grossing')::int gross, count(*) > 0 charted
+      from chart_snapshots cs cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
+      where cs.snapshot_date = c.d and cs.country = ev.country and cs.genre_id <> 0 and u.app_id = ev.app_id) k on true
+    where ev.detected_on <= d.d - 7 and ev.country = any(${pgTextArray(ctx.countries)}::text[])`);
+  for (const ev of rows) {
+    const check = evaluate(ev, e);
+    const due = e.check_days.filter((n) => ev.age >= n && !(String(n) in (ev.checks ?? {})));
+    let patch = sql`live = ${JSON.stringify({ ...check, age: ev.age })}::jsonb`;
+    for (const n of due) {
+      patch = sql`${patch}, checks = checks || jsonb_build_object(${String(n)}::text, ${JSON.stringify(check)}::jsonb)`;
       s.checked++;
-      if (held) s.held++; else s.faded++;
+      if (check.held) s.held++; else s.faded++;
     }
+    if (due.length) patch = sql`${patch}, status = ${ev.status === "skip" ? "skip" : check.held ? "held" : "faded"}`;
+    await ctx.db.execute(sql`update opportunity_events set ${patch} where id = ${ev.id}`);
+    s.live++;
+    if (check.held) s.live_held++;
   }
-  log("checks", `复核 ${s.checked} 个：站住 ${s.held}，没站住 ${s.faded}`);
+  log("checks", `正式复核 ${s.checked} 个：站住 ${s.held}，没站住 ${s.faded}；今天的状态 ${s.live} 个，其中站住 ${s.live_held}`);
   await recordStep(ctx, "checks", started, s, "ok");
   return s;
+}
+
+type CheckRow = {
+  id: number; kind: EventKind; first: Metrics; detected_on: string; status: string; checks: Record<string, unknown> | null;
+  rc: number | null; on: string | null; best_rank: number | null; today: string; age: number; paid: number | null; gross: number | null; charted: boolean;
+};
+export type EventCheck = {
+  on: string; ratings: number | null; per_day_since: number | null; best_rank: number | null;
+  paid_rank: number | null; grossing_rank: number | null; dropped: boolean; held: boolean;
+};
+
+/** 复核和「今天的状态」共用的判断 */
+export function evaluate(ev: Omit<CheckRow, "id" | "status" | "checks" | "age">, e: RunCtx["cfg"]["insights"]["events"]): EventCheck {
+  const since = (Date.parse(ev.today) - Date.parse(ev.detected_on)) / 86_400_000;
+  const perDay = ev.rc === null ? null : Math.round(((ev.rc - ev.first.ratings) / Math.max(since, 1)) * 10) / 10;
+  let dropped: boolean, held: boolean;
+  if (ev.kind === "paid_new") {
+    dropped = !ev.charted;
+    held = (ev.paid ?? 999) <= e.paid_new.held_paid_top || (ev.gross ?? 999) <= e.paid_new.held_grossing_top;
+  } else {
+    dropped = ev.on === null || Date.parse(ev.today) - Date.parse(ev.on) > 7 * 86_400_000;
+    const base = ev.first.per_day_7d ?? ev.first.per_day;
+    held = !dropped && perDay !== null && perDay >= base * e.rising.held_ratio;
+  }
+  return { on: ev.today, ratings: ev.rc, per_day_since: perDay, best_rank: ev.best_rank, paid_rank: ev.paid, grossing_rank: ev.gross, dropped, held };
 }

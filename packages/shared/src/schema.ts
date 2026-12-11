@@ -30,6 +30,10 @@ export const apps = pgTable(
     storeUrl: text("store_url"),
     bundleId: text("bundle_id"),
     screenshotUrls: text("screenshot_urls").array(), // iPhone 截图，没有时用 iPad 的；图片由浏览器直接从 Apple CDN 加载
+    // 商店页才有的字段（store 阶段，只抓机会事件、卡片里的老大和追踪名单的 App）：副标题、「App 内购买项目」（最多 10 个）
+    subtitle: text("subtitle"),
+    iap: jsonb("iap").$type<{ name: string; price: number; priceText: string }[]>(),
+    storeCheckedOn: date("store_checked_on"),
     firstSeen: date("first_seen").notNull(),
     updatedAt: ts("updated_at").notNull(),
   },
@@ -365,6 +369,11 @@ export const opportunityEvents = pgTable(
     cardModel: text("card_model"),
     cardAt: ts("card_at"),
     opportunityId: id64("opportunity_id"),
+    // 事件第一次出现在卡片上时卡片给的结论（follow / watch / skip），之后不改：复核结果拿它来检验卡片的判断，
+    // 不能用当前结论（卡片会重写，重写时模型已经看到了复核结果）
+    firstVerdict: text("first_verdict"),
+    // 按复核的同一标准算出的「今天的状态」（checks 步骤每天更新，触发满 7 天才算）：给本周页的复核成绩用，正式复核仍是第 30、90 天
+    live: jsonb("live"),
   },
   (t) => [
     uniqueIndex("opportunity_events_key").on(t.kind, t.appId, t.country), index("opportunity_events_status_idx").on(t.status),
@@ -389,7 +398,98 @@ export const opportunities = pgTable("opportunities", {
   provider: text("provider").notNull(),
   model: text("model").notNull(),
   createdAt: ts("created_at").notNull(),
+  // 市场分母用的商店搜索词，按国家：{ us: [...], jp: [...], cn: [...] }（market 步骤由模型给出，之后不改）
+  searchTerms: jsonb("search_terms").$type<Record<string, string[]>>(),
 });
+
+/**
+ * 机会的每日序列（insights 的 trends 步骤，纯 SQL，每次整段重算）：成员 App 在这个国家当天的情况。
+ * 名次只看各品类榜（不含总榜）；评分数取当天或之前最近一次的记录。
+ */
+export const opportunityDaily = pgTable(
+  "opportunity_daily",
+  {
+    opportunityId: id64("opportunity_id").notNull(),
+    country: text("country").notNull(),
+    snapshotDate: date("snapshot_date").notNull(),
+    apps: integer("apps").notNull(), // 这个国家有几个成员 App（以事件为准）
+    onChart: integer("on_chart").notNull(), // 当天在任一品类榜上的成员数
+    bestRank: integer("best_rank"),
+    bestChart: text("best_chart"), // "6008:paid"
+    paidBest: integer("paid_best"),
+    grossingBest: integer("grossing_best"),
+    ratings: integer("ratings"), // 成员评分数合计
+    ratings7d: integer("ratings_7d"), // 成员近 7 天新增评分数合计（两头都有数据的成员才算）
+  },
+  (t) => [primaryKey({ columns: [t.opportunityId, t.country, t.snapshotDate] })],
+);
+
+/**
+ * 市场分母（insights 的 market 步骤）：用商店搜索找出同类 App，数过去 12 个月有多少新进场、有几个跑出来。
+ * 每个机会每国每周最多一行；只算和成员同主品类的结果（排除游戏）。
+ */
+export const opportunityMarkets = pgTable(
+  "opportunity_markets",
+  {
+    opportunityId: id64("opportunity_id").notNull(),
+    country: text("country").notNull(),
+    checkedOn: date("checked_on").notNull(),
+    terms: text("terms").array().notNull(),
+    total: integer("total").notNull(), // 去重后的同类 App 数（搜索最多返回 200 个/词）
+    new12m: integer("new_12m").notNull(), // 首发在过去 12 个月内
+    new12m100: integer("new_12m_100").notNull(), // 其中评分数 ≥ 100
+    new12m1000: integer("new_12m_1000").notNull(), // 其中评分数 ≥ 1000
+    paid: integer("paid").notNull(), // 买断收费的个数
+    // 评分最多的几个（老大们）和过去 12 个月跑出来的新 App：[{ appId, name, released, ratings, price, currency }]
+    top: jsonb("top").notNull(),
+    winners: jsonb("winners").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.opportunityId, t.country, t.checkedOn] })],
+);
+
+/**
+ * 机制（insights 的 mechanisms 步骤）：跨机会卡片归纳出的、能搬到别的场景的做法。每次整批重建，built_on 相同的是同一批。
+ * bias：这条规律有多少是筛选方式造成的（比如付费新品事件按付费榜选，买断就会多）。
+ */
+export const mechanisms = pgTable("mechanisms", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  builtOn: date("built_on").notNull(),
+  rank: integer("rank").notNull(),
+  name: text("name").notNull(),
+  summary: text("summary").notNull(),
+  borrow: text("borrow").notNull(),
+  bias: text("bias"),
+  opportunityIds: bigint("opportunity_ids", { mode: "number" }).array().notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
+
+/** 每周摘要（insights 的 digest 步骤）：周一生成一句导语，发邮件和本机通知；页面内容由接口按数据现算 */
+export const digests = pgTable("digests", {
+  weekStart: date("week_start").primaryKey(),
+  lead: text("lead").notNull(),
+  stats: jsonb("stats").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: ts("created_at").notNull(),
+  emailedAt: ts("emailed_at"),
+  notifiedAt: ts("notified_at"),
+});
+
+/** 商店页字段的变化历史（副标题、内购、价格）：第一次抓到和每次变化各记一行。这些历史以后补不回来 */
+export const appStoreChanges = pgTable(
+  "app_store_changes",
+  {
+    appId: id64("app_id").notNull(),
+    country: text("country").notNull(),
+    seenOn: date("seen_on").notNull(),
+    subtitle: text("subtitle"),
+    iap: jsonb("iap"),
+    price: numeric("price", { precision: 10, scale: 2, mode: "number" }),
+  },
+  (t) => [primaryKey({ columns: [t.appId, t.country, t.seenOn] })],
+);
 
 /** 你对机会卡片的标注：有用 / 没用和原因，同时记下标注时卡片给的结论 */
 export const opportunityFeedback = pgTable("opportunity_feedback", {

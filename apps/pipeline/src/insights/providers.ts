@@ -114,3 +114,19 @@ export function extractJson(text: string): unknown {
   if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
   throw new Error("找不到 JSON");
 }
+
+/**
+ * 用本机 Claude Code 登录的 Gmail 连接器发一封信（每周摘要用）。只放行 send_message 这一个工具，
+ * 模型的任务只是把给定的收件人、主题、正文原样传给它。返回 Gmail 的结果说明；失败抛错。
+ */
+export async function sendMailViaClaude(to: string, subject: string, body: string, timeoutMs = 180_000): Promise<string> {
+  const system = "你是发信程序。调用 mcp__claude_ai_Gmail__send_message 恰好一次：to、subject、body 逐字取自用户给的 JSON，不增删改任何字符，不加签名。发送成功只回复 SENT；失败回复 FAILED: 原因。";
+  const args = ["-p", "--output-format", "json", "--tools", "", "--allowedTools", "mcp__claude_ai_Gmail__send_message",
+    "--no-session-persistence", "--model", "sonnet", "--system-prompt", system];
+  const r = await run("claude", args, JSON.stringify({ to: [to], subject, body }), timeoutMs);
+  let d: { result?: string; is_error?: boolean };
+  try { d = JSON.parse(r.stdout); } catch { throw new Error(`claude 输出不是 JSON：${(r.stdout || r.stderr).slice(0, 300)}`); }
+  const text = (d.result ?? "").trim();
+  if (d.is_error || r.code !== 0 || !/^SENT\b/.test(text)) throw new Error(`发信失败：${(text || r.stderr).slice(0, 300)}`);
+  return text;
+}

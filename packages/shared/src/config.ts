@@ -81,6 +81,8 @@ export const ConfigSchema = z.object({
     card_writer: z.object({ provider: z.enum(["claude", "cursor", "codex"]), model: z.string().optional() }).default({ provider: "claude", model: "sonnet" }),
     // 你自己的情况，写进机会卡片的输入
     owner: z.object({ no_go: z.array(z.string()) }).default({ no_go: [] }),
+    // 每周摘要：邮件和通知里的网站地址（收件人在环境变量 DIGEST_EMAIL，不进仓库）
+    digest: z.object({ site_url: z.string().url() }).default({ site_url: "https://app-radar-ers.pages.dev" }),
     // 定时自动运行（pnpm insights auto，由 launchd 每 30 分钟触发）
     auto: z.object({
       provider: z.enum(["claude", "cursor", "codex"]),

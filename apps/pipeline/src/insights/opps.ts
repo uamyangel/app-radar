@@ -268,15 +268,16 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
 export async function runOppCards(ctx: RunCtx, only?: number[]) {
   const started = new Date();
   const s = { candidates: 0, written: 0, failed: 0, follow: 0, watch: 0, skip: 0 };
-  const todo = await ctx.db.execute<OppRow>(sql`
-    select o.id::float8 id, o.name, o.description from opportunities o
+  const newFollow: string[] = []; // 这次新变成「值得看」的卡片标题（给本机通知用）
+  const todo = await ctx.db.execute<OppRow & { prev: string | null }>(sql`
+    select o.id::float8 id, o.name, o.description, o.card->>'verdict' prev from opportunities o
     join lateral (select array_agg(id order by id) ids, max(detected_on) last from opportunity_events where opportunity_id = o.id) m on m.ids is not null
     where (o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids)
       ${only ? sql`and o.id = any(${`{${only.join(",")}}`}::bigint[])` : sql``}
     order by m.last desc, o.id`);
   s.candidates = todo.length;
   let next = 0;
-  const write = async (opp: OppRow) => {
+  const write = async (opp: OppRow & { prev: string | null }) => {
     const { input, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
     // 一张卡片要综合几个 App 和三国的数据：Claude Sonnet 约 30 秒，grok-4.7-high 实测 7–10 分钟、有时更久
     const out = await ask(ctx, OppCardSchema, CARD_SYSTEM, JSON.stringify(input), 20 * 60_000);
@@ -289,6 +290,9 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
       update opportunities set card = ${JSON.stringify(out)}::jsonb, card_version = ${OPP_CARD_VERSION}, card_events = ${`{${eventIds.join(",")}}`}::bigint[],
         card_provider = ${ctx.provider}, card_model = ${ctx.model ?? "(默认)"}, card_at = now()
       where id = ${opp.id}`);
+    // 事件第一次上卡片时的结论，之后不改（复核成绩拿它检验卡片的判断）
+    await ctx.db.execute(sql`update opportunity_events set first_verdict = ${out.verdict} where opportunity_id = ${opp.id} and first_verdict is null`);
+    if (out.verdict === "follow" && opp.prev !== "follow") newFollow.push(out.title);
     s.written++;
     s[out.verdict]++;
     log("oppcards", `${opp.name}（${memberIds.size} 个 App）：[${out.verdict}] ${out.title}（调用 ${ctx.calls}）`);
@@ -296,5 +300,5 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
   const worker = async () => { while (!ctx.stopped && next < todo.length) await write(todo[next++]!); };
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, todo.length) }, worker));
   await recordStep(ctx, "oppcards", started, s, ctx.stopped ? "partial" : "ok");
-  return s;
+  return { ...s, newFollow };
 }
