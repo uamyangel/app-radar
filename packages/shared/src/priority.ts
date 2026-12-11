@@ -99,14 +99,19 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     const s = main.scale;
     const ref = s.grossing50;
     const usable = ref !== null && ref >= 20;
+    // 机会的评分增速是所有成员加起来的，参照是单个 App 的中位数：够得上前 10 时说「约几个前 10 App 的量」，不说倍数
+    const top = s.grossing10 !== null && s.grossing10 >= 20 ? s.grossing10 : null;
     if (usable) {
       const ratio = main.ratings7d / ref;
       parts.scale = ratio >= 1 ? 10 : ratio >= 0.3 ? 6 : ratio > 0 ? 3 : 0;
-      reasons.push(`规模约畅销榜 11–50 名的 ${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)} 倍`);
+      if (top !== null && main.ratings7d >= top) {
+        const n = Math.round(main.ratings7d / top);
+        reasons.push(n <= 1 ? "规模约等于畅销榜前 10 的一个 App" : `规模约等于 ${n} 个畅销榜前 10 的 App`);
+      } else reasons.push(`规模约畅销榜 11–50 名单个 App 的 ${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)} 倍`);
     } else parts.scale = 3;
     const g = genreName(s.genreId);
     const fmt = (v: number | null) => (v === null ? "–" : `+${v.toLocaleString()}`);
-    scaleText = `${CC[main.country]}${g}：这个机会近 7 天新增评分 ${fmt(main.ratings7d)}；同品类畅销榜前 10 的中位数 ${fmt(s.grossing10)}、11–50 名 ${fmt(s.grossing50)}，付费榜前 10 ${fmt(s.paid10)}` +
+    scaleText = `${CC[main.country]}${g}：这个机会的成员近 7 天新增评分合计 ${fmt(main.ratings7d)}；同品类畅销榜前 10 的中位数 ${fmt(s.grossing10)}、11–50 名 ${fmt(s.grossing50)}，付费榜前 10 ${fmt(s.paid10)}` +
       (usable ? "" : "。这个品类评分量太少，规模比不出来");
   }
 
