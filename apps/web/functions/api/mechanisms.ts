@@ -10,18 +10,30 @@ export const onRequestGet = api(z.object({}), async (_q, db): Promise<Mechanisms
   const opps = await db.execute<MechanismOpp>(sql`
     select o.id::float8 id, o.name, o.card->>'verdict' verdict, o.card->>'title' title,
       (select array_agg(distinct kind) from opportunity_events where opportunity_id = o.id) kinds,
-      (select array_agg(distinct country) from opportunity_events where opportunity_id = o.id) countries
-    from opportunities o where o.card->>'verdict' in ('follow', 'watch')`);
+      (select array_agg(distinct country) from opportunity_events where opportunity_id = o.id) countries,
+      -- 同类里近一年新上架的、其中过 100 评分的（模型筛过的同类，没有就用搜索结果）
+      (select sum(coalesce((m.relevance->>'new12m')::int, m.new_12m))::int from opportunity_markets m where m.opportunity_id = o.id) "new12m",
+      (select sum(coalesce((m.relevance->>'new12m100')::int, m.new_12m_100))::int from opportunity_markets m where m.opportunity_id = o.id) "new12m100"
+    from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null`);
   const byId = new Map(opps.map((o) => [o.id, o]));
   const onlyPaidNew = (o: MechanismOpp) => o.kinds.length > 0 && o.kinds.every((k) => k === "paid_new");
   const baseShare = opps.length ? opps.filter(onlyPaidNew).length / opps.length : 0;
+  // 新进入者跑出来的比例：近一年新上架的同类里几个过了 100 评分
+  const rate = (os: MechanismOpp[]) => {
+    const n = os.reduce((a, o) => a + (o.new12m ?? 0), 0), k = os.reduce((a, o) => a + (o.new12m100 ?? 0), 0);
+    return { n, k };
+  };
+  const base = rate(opps);
+  // 来源只算你做的领域；剩下不到两个机会的不列（只在一个场景出现的不算机制）
   const out: Mechanism[] = rows.map((m) => {
     const os = m.oppIds.map((id) => byId.get(id)).filter((x): x is MechanismOpp => !!x)
       .sort((a, b) => (a.verdict === "follow" ? 0 : 1) - (b.verdict === "follow" ? 0 : 1));
+    const r = rate(os);
     return {
       id: m.id, rank: m.rank, name: m.name, summary: m.summary, borrow: m.borrow, bias: m.bias, opps: os,
       paidNewShare: os.length ? os.filter(onlyPaidNew).length / os.length : 0, baseShare,
+      newcomers: r.n, newcomersRan: r.k, baseNewcomers: base.n, baseNewcomersRan: base.k,
     };
-  });
+  }).filter((m) => m.opps.length >= 2).map((m, i) => ({ ...m, rank: i + 1 }));
   return { builtOn: rows[0]?.builtOn ?? null, rows: out };
 });

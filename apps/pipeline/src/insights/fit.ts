@@ -2,6 +2,7 @@
  * 和你的关系（调 AI，用标场景的模型）：每个有卡片的机会判断两件事
  *   noGo：落在哪个不做的领域（config.yaml 的 insights.owner.no_go），不在就是 null
  *   near：是不是和你正在做的产品（insights.owner.project 和竞品名单）同一群用户、同一类需求
+ *   team：一到三个人的小团队做这个难不难，难就是一句原因（网络效应、内容授权、监管、硬件、后端成本、靠品牌或投放），不难为 null
  * 不做的领域不进「值得看」的排序、本周页和通知，只在机制里当来源；near 的机会排序时加分。
  * 卡片重写后标题会变，所以 fit 跟着卡片时间走：卡片比 fit 新就重判。
  */
@@ -14,18 +15,21 @@ const BATCH = 25;
 const DEV_TOOLS = 6026;
 
 const Out = z.object({
-  items: z.array(z.object({ id: z.coerce.number(), no_go: z.string().nullable().catch(null), near: z.boolean().catch(false) })),
+  items: z.array(z.object({ id: z.coerce.number(), no_go: z.string().nullable().catch(null), near: z.boolean().catch(false), team: z.string().nullable().catch(null).optional() })),
 });
 
 const SYSTEM = `你在帮一位做 iOS App 的创业者给应用市场的「机会」分类。每个机会给出：#编号、名称、卡片标题、成员 App。
 对每个机会回答：
 - no_go：它是否落在他不做的领域里。只能填下面列表里的某一项原文，或者 null。判断看用户是谁、拿它做什么：给程序员、开发调试、编程 Agent 用的是开发者工具；读经、祷告、灵修是宗教。只是用到了 AI 或手机能力的不算
 - near：它是否和他正在做的产品服务同一群用户、解决同一类需求（会互相抢用户或者可以直接借鉴做法）。只是同属「摄影」大类不算，要具体到拍照这件事本身
-只输出 JSON：{"items":[{"id":1,"no_go":null,"near":false}]}`;
+- team：一到三个人、没有融资的小团队做这类产品难不难。不难填 null；难就写一句原因（20 字以内）。只有这几种算难：
+  要网络效应或双边供给（交友、社区、撮合，人少就没法用）；要内容或版权授权（音乐、影视、明星、品牌 IP）；受监管或要资质（医疗诊断、金融牌照、彩票）；
+  要做硬件；后端成本高（大容量云存储、大量视频生成、实时多人）；靠母公司品牌、大额投放或线下渠道才起得来。只是要调 AI 接口、要做内容运营的不算难
+只输出 JSON：{"items":[{"id":1,"no_go":null,"near":false,"team":null}]}`;
 
 export async function runFit(ctx: RunCtx) {
   const started = new Date();
-  const s = { candidates: 0, saved: 0, no_go: 0, near: 0 };
+  const s = { candidates: 0, saved: 0, no_go: 0, near: 0, hard: 0 };
   const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number }>(sql`
     select o.id::float8 id, o.name, o.card->>'title' title,
       (select string_agg(distinct a.name, '；') from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
@@ -34,7 +38,7 @@ export async function runFit(ctx: RunCtx) {
       (select avg((a.primary_genre_id = ${DEV_TOOLS})::int)::float8 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
         where e.opportunity_id = o.id) dev
     from opportunities o
-    where o.card is not null and (o.fit is null or (o.fit->>'at')::timestamptz < o.card_at)
+    where o.card is not null and (o.fit is null or (o.fit->>'at')::timestamptz < o.card_at or not jsonb_exists(o.fit, 'team'))
     order by o.id`);
   s.candidates = todo.length;
   const owner = ctx.cfg.insights.owner;
@@ -50,14 +54,16 @@ export async function runFit(ctx: RunCtx) {
     for (const it of out.items.filter((x) => want.has(x.id))) {
       const devRule = (batch.find((o) => o.id === it.id)?.dev ?? 0) >= 0.5 ? devNoGo : null;
       const noGo = devRule ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
-      await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
+      const team = it.team && it.team.trim() && it.team.trim() !== "null" ? it.team.trim().slice(0, 40) : null;
+      await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, team, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
       s.saved++;
       if (noGo) s.no_go++;
       if (it.near) s.near++;
+      if (team) s.hard++;
     }
     log("fit", `${Math.min(i + BATCH, todo.length)}/${todo.length}（调用 ${ctx.calls}）`);
   }
-  log("fit", `判断 ${s.saved} 个机会：不做的领域 ${s.no_go}，和你的产品相关 ${s.near}`);
+  log("fit", `判断 ${s.saved} 个机会：不做的领域 ${s.no_go}，和你的产品相关 ${s.near}，小团队难做 ${s.hard}`);
   await recordStep(ctx, "fit", started, s, ctx.stopped ? "partial" : "ok");
   return s;
 }

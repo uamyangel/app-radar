@@ -1,7 +1,7 @@
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api, Country } from "../_lib/api.ts";
-import type { WatchApp, WatchFeedItem, WatchResp } from "../_lib/types.ts";
+import type { RivalPoint, WatchApp, WatchFeedItem, WatchResp } from "../_lib/types.ts";
 
 const iso = (col: ReturnType<typeof sql>) => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 const FEED_DAYS = 30;
@@ -65,7 +65,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       where r.country = ${q.country} and r.app_id = any(${ids}) and r.reviewed_at > now() - make_interval(days => ${FEED_DAYS})
     ) x order by at desc limit 300`);
   // 每周摘要里 Sonnet 写的竞品结论（三国一起写的，不按国家分）
-  const [d] = await db.execute<{ week: string; rivals: { text: string; appIds: number[] }[] | null }>(sql`
+  const [d] = await db.execute<{ week: string; rivals: RivalPoint[] | null }>(sql`
     select week_start::text week, rivals from digests where rivals is not null order by week_start desc limit 1`);
   return { apps, feed, rivals: d?.rivals?.length ? { week: d.week, points: d.rivals } : null };
 });

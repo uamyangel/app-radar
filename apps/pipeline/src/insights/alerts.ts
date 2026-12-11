@@ -40,6 +40,11 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     from w join app_versions v on v.app_id = w.app_id and v.country = w.country join apps a on a.app_id = v.app_id and a.country = v.country
     where v.first_seen >= current_date - 2
       and exists (select 1 from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen)
+      -- 更新说明和上一版一样的不算新动作
+      and v.release_notes is distinct from (select o.release_notes from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen order by o.first_seen desc limit 1)
+      -- 量太小的竞品（评分不到 50、今天哪个榜都不在）只进周报，不推送
+      and (a.rating_count >= 50 or exists (select 1 from chart_snapshots cs where cs.country = v.country
+            and cs.snapshot_date = (select max(snapshot_date) from chart_snapshots x where x.country = v.country) and v.app_id = any(cs.app_ids)))
     order by v.app_id, v.version, (v.country = 'cn') desc`);
   for (const v of vers) {
     if (notesKind(v.notes) === "model") found.push({ key: `ver:${v.appId}:${v.version}`, text: `竞品 ${v.name} ${v.version} 提到收费：${modelSnippet(v.notes, 70)}` });

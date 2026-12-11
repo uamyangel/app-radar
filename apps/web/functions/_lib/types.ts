@@ -147,11 +147,13 @@ export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCh
 export type { Priority, Relevance } from "@app-radar/shared/priority";
 
 // ───────── 机制 ─────────
-export type MechanismOpp = { id: number; name: string; verdict: string; title: string; kinds: string[]; countries: string[] };
+export type MechanismOpp = { id: number; name: string; verdict: string; title: string; kinds: string[]; countries: string[]; new12m: number | null; new12m100: number | null };
 export type Mechanism = {
   id: number; rank: number; name: string; summary: string; borrow: string; bias: string | null; opps: MechanismOpp[];
   /** 支持它的机会里，只由付费新品事件构成的占比；base 是全部值得看 / 观察机会里的同一占比 */
   paidNewShare: number; baseShare: number;
+  /** 来源机会的同类里近一年新上架几个、几个过 100 评分；base 是全部机会的同类 */
+  newcomers: number; newcomersRan: number; baseNewcomers: number; baseNewcomersRan: number;
 };
 export type MechanismsResp = { builtOn: string | null; rows: Mechanism[] };
 
@@ -194,4 +196,5 @@ export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
   rating: number | null; title: string | null; lang: string | null;
 };
-export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; rivals: { week: string; points: { text: string; appIds: number[] }[] } | null };
+import type { RivalPoint as RP } from "@app-radar/shared/digest";
+export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; rivals: { week: string; points: RP[] } | null };

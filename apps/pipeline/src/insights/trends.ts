@@ -82,15 +82,25 @@ export async function runCategoryScale(ctx: RunCtx): Promise<number> {
         select g.country, g.genre_id, array_agg(v.v7 order by s.rk)::int[] c
         from (select distinct country, genre_id from v where chart_type = 'grossing') g cross join generate_series(1, 100) s(rk)
         left join v on v.country = g.country and v.genre_id = g.genre_id and v.chart_type = 'grossing' and v.rk = s.rk
+        group by 1, 2),
+      -- 品类体量：近 7 天每天本品类畅销榜里有几个 App 也在总畅销榜前 100，取平均
+      ov as (
+        select c.country, c.genre_id, round(avg(c.n))::int n from (
+          select cs.country, cs.genre_id, cs.snapshot_date,
+            (select count(*) from unnest(cs.app_ids) a(app_id) where a.app_id = any(o.app_ids))::int n
+          from chart_snapshots cs join d on d.country = cs.country
+          join chart_snapshots o on o.country = cs.country and o.snapshot_date = cs.snapshot_date and o.genre_id = 0 and o.chart_type = 'grossing'
+          where cs.genre_id <> 0 and cs.chart_type = 'grossing' and cs.snapshot_date > d.d - 7) c
         group by 1, 2)
-      insert into category_scale (country, genre_id, snapshot_date, grossing_10, grossing_50, grossing_100, paid_10, paid_50, grossing_curve)
+      insert into category_scale (country, genre_id, snapshot_date, grossing_10, grossing_50, grossing_100, paid_10, paid_50, grossing_curve, overall_top100)
       select country, genre_id, max(d),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk <= 10),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk between 11 and 50),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'grossing' and rk between 51 and 100),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'paid' and rk <= 10),
         percentile_disc(0.5) within group (order by v7) filter (where chart_type = 'paid' and rk between 11 and 50),
-        (select c from curve where curve.country = v.country and curve.genre_id = v.genre_id)
+        (select c from curve where curve.country = v.country and curve.genre_id = v.genre_id),
+        (select n from ov where ov.country = v.country and ov.genre_id = v.genre_id)
       from v group by country, genre_id
       returning 1`);
     const k = (rows as unknown as unknown[]).length;

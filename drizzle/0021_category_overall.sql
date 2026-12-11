@@ -1,0 +1,1 @@
+ALTER TABLE "category_scale" ADD COLUMN "overall_top100" integer;

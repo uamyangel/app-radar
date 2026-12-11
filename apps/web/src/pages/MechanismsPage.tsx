@@ -35,11 +35,27 @@ export function MechanismsPage(_: { meta: MetaResp }) {
                     <section className="mt-3">
                       <h3 className="text-xs font-semibold tracking-wide text-ink-3">有多少是筛选出来的</h3>
                       {/* 先写实测；模型写的筛选偏差只在实测确实偏高时作为原因附上，免得两者打架 */}
-                      <p className={`tabular mt-0.5 text-sm leading-relaxed ${skew > 0.2 ? "text-down" : "text-ink-2"}`}>
+                      <p className={`tabular mt-0.5 text-sm leading-relaxed ${skew > 0.1 ? "text-down" : "text-ink-2"}`}>
                         来源机会里只靠付费新品事件的占 {Math.round(m.paidNewShare * 100)}%，全部卡片是 {Math.round(m.baseShare * 100)}%，
-                        {skew > 0.2 ? "明显偏高，这条要打折扣。" : skew < -0.1 ? "反而偏低，不是付费榜筛出来的。" : "差不多，看不出筛选造成的偏差。"}
+                        {skew > 0.2 ? `高 ${Math.round(skew * 100)} 个百分点，这条多半是付费榜筛出来的，要打折扣。`
+                          : skew > 0.1 ? `高 ${Math.round(skew * 100)} 个百分点；来源只有 ${m.opps.length} 个，分不清是筛选还是运气。`
+                          : skew < -0.1 ? `低 ${Math.round(-skew * 100)} 个百分点，不是付费榜筛出来的。` : "相差 10 个百分点以内，看不出筛选造成的偏差。"}
                       </p>
                       {skew > 0.2 && m.bias && <p className="mt-1 text-sm leading-relaxed text-ink-2">{m.bias}</p>}
+                    </section>
+                  )}
+                  {m.newcomers >= 10 && m.baseNewcomers > 0 && (
+                    <section className="mt-3">
+                      <h3 className="text-xs font-semibold tracking-wide text-ink-3">试了多少、跑出来多少</h3>
+                      <p className="tabular mt-0.5 text-sm leading-relaxed text-ink-2">
+                        这些来源机会的同类里，近一年新上架 {m.newcomers} 个，{m.newcomersRan} 个过 100 评分（{Math.round((m.newcomersRan / m.newcomers) * 100)}%）；
+                        全部机会的同类是 {Math.round((m.baseNewcomersRan / m.baseNewcomers) * 100)}%。
+                        {(() => {
+                          const d = m.newcomersRan / m.newcomers - m.baseNewcomersRan / m.baseNewcomers;
+                          return d >= 0.05 ? "新人在这些场景里更容易跑出来。" : d <= -0.05 ? "新人在这些场景里更难跑出来：看到的成功是少数。" : "和平均差不多：这招本身不保证跑得出来。";
+                        })()}
+                        <span className="text-ink-3"> 数的是场景里所有新 App，不只是用了这招的。</span>
+                      </p>
                     </section>
                   )}
                   <section className="mt-3">

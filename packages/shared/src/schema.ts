@@ -516,6 +516,8 @@ export const categoryScale = pgTable(
     paid50: integer("paid_50"), // 付费榜 11–50
     /** 畅销榜第 1–100 名各自的近 7 天新增评分（下标 0 是第 1 名，缺数据为 null），把机会的量换算成「相当于第几名」 */
     grossingCurve: integer("grossing_curve").array(),
+    /** 近 7 天平均：本品类畅销榜有几个 App 同时在本国总畅销榜前 100（总榜含游戏）。0 说明整个品类的头部都进不了总榜前 100，品类小 */
+    overallTop100: integer("overall_top100"),
   },
   (t) => [primaryKey({ columns: [t.country, t.genreId] })],
 );

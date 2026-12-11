@@ -36,7 +36,7 @@ export type ScoreRow = { verdict: string; events: number; held: number; better: 
 export type ControlRow = { kind: string; n: number; held: number; better: number };
 /** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
 export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; apps: DigestApp[] };
-export type RivalPoint = { text: string; appIds: number[] };
+export type RivalPoint = { text: string; appIds: number[]; headline?: string };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
 export type WatchChange = { app: DigestApp; kind: "model" | "core" | "version" | "rank" | "store"; at: string; text: string; countries: string[] };
@@ -200,10 +200,14 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   // ── 竞品：新版本、名次大幅变化
   if (watchPairs.length) {
     const vers = await db.execute<{ appId: number; country: string; name: string; iconUrl: string | null; version: string; at: string; notes: string | null }>(sql`
-      select v.app_id::float8 "appId", v.country, a.name, a.icon_url "iconUrl", v.version, v.first_seen::text at, left(v.release_notes, 600) notes
+      select v.app_id::float8 "appId", v.country, a.name, a.icon_url "iconUrl", v.version,
+        -- 日期用 Apple 的发布日（UTC），和跟踪页一致；没有就用发现那天
+        coalesce((v.version_date at time zone 'UTC')::date, v.first_seen)::text at, left(v.release_notes, 600) notes
       from app_versions v join apps a on a.app_id = v.app_id and a.country = v.country
       where ${sql.raw(`(v.app_id, v.country) in (${watchPairs.join(",")})`)} and v.first_seen > ${from}::date and v.first_seen <= ${to}::date
         and exists (select 1 from app_versions w where w.app_id = v.app_id and w.country = v.country and w.first_seen < v.first_seen)
+        -- 更新说明和上一版一字不差的，没有新信息
+        and v.release_notes is distinct from (select w.release_notes from app_versions w where w.app_id = v.app_id and w.country = v.country and w.first_seen < v.first_seen order by w.first_seen desc limit 1)
       order by v.first_seen desc`);
     // 同一个版本号在几个国家各出现一次：合成一条，名字和更新说明优先用中国区的（中文），再美国
     const pref = (c: string) => ["cn", "us", "jp"].indexOf(c);
@@ -265,7 +269,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   // 同类拥挤的不进「先看」：小团队挤不进去
-  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small && !p.hard).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
   const topApps = await appsOf(topIds);
   const titles = new Map<number, { title: string; verdict: string }>();
   for (const o of shownOpps) titles.set(o.id, o);
@@ -322,16 +326,21 @@ const MODEL_RE = /(now free|free to use|completely free|no (more )?subscription|
 const TRIVIAL_RE = /^[\s•·\-*]*((minor )?bug ?fix(es)?( and (performance |stability )?improvements)?|(performance|stability) improvements|修复(了)?(一些)?(已知)?(问题|bug|缺陷)|优化(了)?(产品)?(使用)?(体验|性能)|性能优化|不具合(の)?修正|軽微な(不具合の)?修正|パフォーマンスの改善)[\s,，。.、；;和及与&and修复优化已知问题体验性能提升改进]*$/i;
 /** 更新涉及实时构图、取景、姿势指导（追踪名单是拍照构图相机的竞品，这是你产品的核心功能） */
 const CORE_RE = /(framing|composition|viewfinder|live feedback|pose guid|posing guid|camera guid|构图|取景|姿势指导|拍照指导|構図|ポーズ.{0,6}(ガイド|提案)|撮影ガイド)/i;
-export function coreFeature(notes: string | null): boolean {
-  return CORE_RE.test(notes ?? "");
+/** 修 bug、提速、稳定性这类句子：提到构图也不算功能变化 */
+const FIX_RE = /(fix|crash|bug|stabil|faster|performance|issue|修复|闪退|崩溃|稳定|卡顿|加载|不具合|修正|安定)/i;
+/** 按句子切：换行、句号、项目符号 */
+const sentences = (notes: string | null) => (notes ?? "").split(/\n+|(?<=[。！？!?])\s*|(?<=\.)\s+|\s[•·\-–]\s|^[•·\-–]\s/m).map((x) => x.replace(/^[\s•·\-–]+/, "").trim()).filter(Boolean);
+function coreSentence(notes: string | null): string | null {
+  return sentences(notes).find((x) => CORE_RE.test(x) && !FIX_RE.test(x)) ?? null;
 }
-/** 截出更新说明里提到构图指导的那一段 */
+/** 更新说明里有一句是在改实时构图、取景、姿势指导（修 bug、提速的句子不算） */
+export function coreFeature(notes: string | null): boolean {
+  return coreSentence(notes) !== null;
+}
+/** 截出更新说明里改构图指导的那一句 */
 export function coreSnippet(notes: string | null, width = 90): string {
-  const t = (notes ?? "").replace(/\s+/g, " ").trim();
-  const m = CORE_RE.exec(t);
-  if (!m) return t.slice(0, width);
-  const start = Math.max(0, m.index - Math.floor(width / 3));
-  return `${start > 0 ? "…" : ""}${t.slice(start, start + width)}${start + width < t.length ? "…" : ""}`;
+  const x = coreSentence(notes) ?? (notes ?? "").replace(/\s+/g, " ").trim();
+  return x.length > width ? `${x.slice(0, width)}…` : x;
 }
 
 /** 更新说明里提到收费的那一段（前后各留一点），整段太长时只看开头会错过 */
@@ -346,8 +355,14 @@ export function notesKind(notes: string | null): "model" | "trivial" | "normal" 
   const t = (notes ?? "").trim();
   if (!t) return "trivial";
   if (MODEL_RE.test(t)) return "model";
-  return t.length <= 80 && TRIVIAL_RE.test(t.replace(/\s+/g, " ")) ? "trivial" : "normal";
+  if (t.length <= 80 && TRIVIAL_RE.test(t.replace(/\s+/g, " "))) return "trivial";
+  // 逐句看：每一句都是修 bug、提速、优化体验（或只是版本号标题），而且没有一句在加东西，就算只修 bug
+  const ss = sentences(t);
+  return t.length <= 300 && ss.length > 0 && ss.every((x) => (HEADER_RE.test(x) && x.length < 30) || (GENERIC_RE.test(x) && !FEATURE_RE.test(x))) ? "trivial" : "normal";
 }
+const GENERIC_RE = /(bug|fix|crash|performance|stabil|improvement|optimi[sz]|minor|tweak|polish|faster|speed|load|smooth|修复|优化|体验|性能|稳定|问题|细节|闪退|不具合|修正|改善|安定|パフォーマンス|軽微)/i;
+const FEATURE_RE = /(added|\badd\b|\badds\b|introduc|new feature|新增|新功能|上线|加入|追加|新機能)/i;
+const HEADER_RE = /^(new in|what'?s new|version|v?\d+(\.\d+)+|更新内容|本次更新|新版本)/i;
 
 /**
  * 复核成绩：每个满 7 天的事件，看今天还在不在榜、畅销榜名次比触发那天有没有更靠前；

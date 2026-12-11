@@ -39,7 +39,7 @@ export function WatchPage({ meta, country }: { meta: MetaResp; country: string }
             <section className="mt-4 rounded-lg bg-surface-2/60 p-4">
               <h2 className="text-xs text-ink-3">{res.data.rivals.week.slice(5)} 那周的结论（三国一起看）</h2>
               <ul className="mt-1.5 space-y-1.5 text-[15px] leading-relaxed">
-                {res.data.rivals.points.map((p, i) => <li key={i}>{p.text}</li>)}
+                {res.data.rivals.points.map((p, i) => <li key={i}>{p.headline && <div className="font-medium">{p.headline}</div>}{p.text}</li>)}
               </ul>
             </section>
           )}

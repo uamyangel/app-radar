@@ -148,6 +148,13 @@
       "when": 1797030379354,
       "tag": "0020_scale_curve",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797031786966,
+      "tag": "0021_category_overall",
+      "breakpoints": true
     }
   ]
 }

@@ -39,7 +39,8 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
   if (res.error) return <main className="mx-auto max-w-3xl px-4 pb-16"><div className="mt-4"><ErrorBox msg={res.error} /></div></main>;
   if (!res.data) return <main className="mx-auto max-w-3xl px-4 pb-16"><div className="mt-4 h-64 animate-pulse rounded-lg bg-surface-2" /></main>;
   const x = res.data;
-  const freshLead = x.lead && x.leadWeek && Date.parse(x.to) - Date.parse(x.leadWeek) < 7 * 86_400_000 ? x.lead : null;
+  // 导语是按 7 天写的，只在 7 天视图显示，免得和 14、30 天的排序对不上
+  const freshLead = days === 7 && x.lead && x.leadWeek && Date.parse(x.to) - Date.parse(x.leadWeek) < 7 * 86_400_000 ? x.lead : null;
   const rest = restRows(x);
 
   return (
@@ -53,7 +54,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
       {x.top.length > 0 && (
-        <Block title={`先看这 ${x.top.length} 个`} extra="有动静的机会里按钱、势头、同类空间排；同类拥挤的、最大的 App 每周新增评分不到 20 的不进">
+        <Block title={`先看这 ${x.top.length} 个`} extra="有动静的机会里按钱、势头、同类空间排；同类拥挤、量太小或看不出、小团队难做的不进">
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
           </ol>
@@ -61,19 +62,19 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       )}
 
       {(x.watch.length > 0 || x.rivals) && (
-        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论` : undefined}>
+        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论，点开看依据` : undefined}>
           {x.rivals && (
-            <ul className="mb-4 space-y-2 text-[15px] leading-relaxed">
-              {x.rivals.points.map((p, i) => <li key={i} className="flex gap-2"><span className="text-ink-3">·</span><span>{p.text}</span></li>)}
+            <ul className="mb-3 space-y-1.5 text-[15px] leading-relaxed">
+              {x.rivals.points.map((p, i) => <RivalItem key={i} p={p} />)}
             </ul>
           )}
-          <WatchList rows={x.watch} />
+          <WatchList rows={x.watch} folded={!!x.rivals} />
         </Block>
       )}
 
       <Rest rows={rest} isNew={isNew} skips={x.newSkips} noGo={x.newNoGo} days={x.days} pricing={x.pricing} />
 
-      <Block title="判得准不准">
+      <Accuracy bt={x.backtest} rows={x.scorecard}>
         <Backtest bt={x.backtest} />
         <Scorecard rows={x.scorecard} control={x.control} />
         {x.checks.length > 0 && (
@@ -87,7 +88,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
             ))}
           </ul>
         )}
-      </Block>
+      </Accuracy>
 
       {x.mechanisms.count > 0 && (
         <a href="/mechanisms" onClick={onLinkClick} className="mt-8 block rounded-lg border border-line px-4 py-3 text-sm hover:bg-surface-2">
@@ -238,9 +239,46 @@ function TopCard({ t, i }: { t: DigestTop; i: number }) {
 }
 
 /** 竞品的原始变化：提到收费的标出来放前面，其余先给 8 条 */
-function WatchList({ rows }: { rows: WatchChange[] }) {
+/** 竞品结论：一行标题，点开看依据 */
+function RivalItem({ p }: { p: { text: string; headline?: string } }) {
+  const [open, setOpen] = useState(false);
+  if (!p.headline) return <li className="flex gap-2"><span className="text-ink-3">·</span><span>{p.text}</span></li>;
+  return (
+    <li>
+      <button onClick={() => setOpen(!open)} className="flex gap-2 text-left hover:text-accent">
+        <span className="text-ink-3">{open ? "▾" : "▸"}</span><span className="font-medium">{p.headline}</span>
+      </button>
+      {open && <p className="mt-1 pl-5 text-sm leading-relaxed text-ink-2">{p.text}</p>}
+    </li>
+  );
+}
+
+/** 判得准不准：默认一行结论，点开看回测和对照表 */
+function Accuracy({ bt, rows, children }: { bt: WeekDigest["backtest"]; rows: ScoreRow[]; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const f = rows.find((r) => r.verdict === "follow");
+  const hi = bt?.rows[0], rhi = bt?.byRank[0];
+  const same = hi && rhi && hi.n && rhi.n ? Math.abs(hi.accel / hi.n - rhi.accel / rhi.n) < 0.05 : null;
+  const line = [
+    same === null ? null : same ? "先后分目前和只按畅销榜名次排差不多，只用来排顺序" : "先后分和只按名次排有差别，见回测",
+    f && f.baseBetter !== null ? `卡片判值得看的，畅销榜变好的比例 ${pct(f.better, f.events)}，对照组 ${pct(f.baseBetter, f.events)}` : null,
+  ].filter(Boolean).join("；");
+  return (
+    <section className="mt-8">
+      <h2 className="text-sm font-semibold">判得准不准</h2>
+      <p className="mt-1 text-sm text-ink-2">{line || "数据还不够"}{" "}
+        <button onClick={() => setOpen(!open)} className="text-accent hover:underline">{open ? "收起" : "看回测和对照"}</button>
+      </p>
+      {open && <div className="mt-3">{children}</div>}
+    </section>
+  );
+}
+
+function WatchList({ rows, folded }: { rows: WatchChange[]; folded: boolean }) {
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(!folded);
   if (rows.length === 0) return null;
+  if (!open) return <button onClick={() => setOpen(true)} className="text-xs text-accent hover:underline">原始变化 {rows.length} 条（新版本、名次、评分量）</button>;
   const shown = all ? rows : rows.slice(0, 8);
   return (
     <ul className="space-y-1.5 text-sm">

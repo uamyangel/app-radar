@@ -27,7 +27,7 @@ export async function digestDue(db: RunCtx["db"]): Promise<string | null> {
 const LeadOut = z.object({ lead: z.string().min(6).transform((t) => t.trim().slice(0, 120)) });
 const LEAD_SYSTEM = `你给一位连续创业者写每周摘要的第一句话。他自己做 iOS App，在找下一个能做的产品，同时在做一款拍照构图相机，「竞品」是这款相机的对手。
 输入有两部分：「先看」是程序按钱、势头、同类空间、量排出来的前几个机会（带依据）；「竞品结论」是已经写好的竞品分析。
-用一到两句话（80 字以内）说这周最该知道的一两件事：先看第一名是什么、为什么排第一；再加竞品结论里对他的产品影响最大的一条。
+用一到两句话（80 字以内）说这周要他拿主意的一两件事：先看第一名值不值得花一小时细看（是什么、为什么排第一）；竞品结论里哪一条可能让他改 x-camera 的定价、付费墙或功能。
 数字只能照抄输入里的，名次变化的时间窗口和输入一致；评分很少的名次变化不要当成大事写。不写「本周」「总的来说」这类开头，不写建议。只输出 JSON：{"lead":"..."}`;
 
 const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手。输入是他盯的竞品最近的数据（rivals）和他正在做的产品（project）。
@@ -41,9 +41,10 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条。
 有 pricing_change 或 core_feature 的版本、有 store_changes 的竞品，每个都必须写进某一条，引用那一句原话（可以翻译）。
 名次变化一律写成「7 天前 #A → 今天 #B」，不要用别的时间窗口。
-不写套话，不写「建议持续关注」「值得关注」。简体中文。只输出 JSON：{"points":[{"text":"","app_ids":[123]}]}`;
+每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。不重要的就不写，宁少勿多。
+不写套话，不写「建议持续关注」「值得关注」。简体中文。只输出 JSON：{"points":[{"headline":"","text":"","app_ids":[123]}]}`;
 const RivalsOut = z.object({
-  points: z.array(z.object({ text: z.string().min(8), app_ids: z.array(z.coerce.number()).catch([]) })).min(1),
+  points: z.array(z.object({ headline: z.string().min(4).optional(), text: z.string().min(8), app_ids: z.array(z.coerce.number()).catch([]) })).min(1),
 });
 
 /** 竞品结论的输入：追踪名单里每个 App 各国的量、名次、版本、商店页、差评和同开发者在榜的 App */
@@ -63,9 +64,10 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
       a.subtitle, (select jsonb_agg(i) from (select jsonb_array_elements(a.iap) i limit 6) z) iap,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date) rank_now,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date - 7) rank_7d_ago,
-      (select jsonb_agg(jsonb_build_object('version', v.version, 'on', v.first_seen, 'notes', v.release_notes) order by v.first_seen desc)
+      (select jsonb_agg(jsonb_build_object('version', v.version, 'on', coalesce((v.version_date at time zone 'UTC')::date, v.first_seen), 'notes', v.release_notes) order by v.first_seen desc)
          from app_versions v where v.app_id = w.app_id and v.country = w.country and v.first_seen > ${to}::date - 14
-           and exists (select 1 from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen)) versions,
+           and exists (select 1 from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen)
+           and v.release_notes is distinct from (select o.release_notes from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen order by o.first_seen desc limit 1)) versions,
       (select jsonb_agg(jsonb_build_object('on', c.seen_on, 'subtitle', c.subtitle, 'subtitle_before', p.subtitle, 'price', c.price, 'price_before', p.price, 'iap', c.iap, 'iap_before', p.iap))
          from app_store_changes c join lateral (select * from app_store_changes x where x.app_id = c.app_id and x.country = c.country and x.seen_on < c.seen_on order by x.seen_on desc limit 1) p on true
          where c.app_id = w.app_id and c.country = w.country and c.seen_on > ${to}::date - 14) store_changes,
@@ -102,7 +104,7 @@ export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
   // 竞品结论先写（本周页和邮件都用），再写导语
   const rivalsIn = await rivalsInput(ctx, d.to);
   const rv = rivalsIn.length ? await ask(ctx, RivalsOut, RIVALS_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, rivals: rivalsIn }), 10 * 60_000) : null;
-  const rivals = rv ? rv.points.map((p) => ({ text: p.text, appIds: p.app_ids })) : null;
+  const rivals = rv ? rv.points.map((p) => ({ headline: p.headline, text: p.text, appIds: p.app_ids })) : null;
   if (rivals) d.rivals = { week, points: rivals };
   const out = await ask(ctx, LeadOut, LEAD_SYSTEM, JSON.stringify({
     先看: d.top.map((t) => `${t.title}｜${t.reasons.join("；")}`),

@@ -1,12 +1,14 @@
 /**
  * 机会的先后（不调 AI）：把程序算得出来的几件事加成一个分，并写出每一项的依据，方便你不同意时知道是哪项。
- *   钱    30  各国本品类畅销榜最好名次（没上畅销榜看付费榜）
+ *   钱    30  各国本品类畅销榜最好名次（没上畅销榜看付费榜），按品类体量打折：本品类畅销榜在总畅销榜前 100 里有 5 个以上不打折，1–4 个打八折，一个都没有打六折
  *   势头  25  和 14 天前比，畅销榜（没有就付费榜）名次上去还是下来；近 7 天新增评分比上一周多一半以上再加分
  *   空间  25  小团队挤不挤得进去：同一类（模型筛过的搜索结果）过去 12 个月新上架几个、几个评分过 100；很多人试、没人跑出来的扣分，
  *             少有人做的加分；老牌多或新品扎堆的算拥挤，最多 5 分，也不进本周页的「先看」
- *   规模  10  最大的成员近 7 天新增评分约等于本品类畅销榜第几名（品类评分太少时换算不了）；最大的成员每周新增评分不到 20 的算量小，不进「先看」和通知
- *   广度   5  出现在几个国家
+ *   规模  10  最大的成员近 7 天新增评分约等于本品类畅销榜第几名；品类评分太少时不换算，换算出的名次和实际名次差 3 倍以上时只写对不上。
+ *             换算出来不到第 100 名、或品类评分太少而最大的成员每周新增评分不到 20 的，不进「先看」和通知
+ *   广度   5  几个国家在榜、而且每周新增评分至少 5 个
  *   相关   5  和你正在做的产品同一群用户
+ * 小团队难做（fit 步骤判断：网络效应、内容授权、监管、硬件、后端成本高、靠品牌或投放）：空间最多 5 分，不进「先看」和通知。
  * 不做的领域和噪声不排。卡片结论的分档（值得看 / 观察）不进分：复核成绩显示它还没有预测力。
  */
 import { sql } from "drizzle-orm";
@@ -18,7 +20,9 @@ export type Relevance = {
   leaders: { appId: number; name: string; released: string | null; ratings: number; price: number; currency: string | null }[];
   capped: boolean;
 };
-export type Scale = { genreId: number; grossing10: number | null; grossing50: number | null; grossing100: number | null; paid10: number | null; paid50: number | null; curve?: (number | null)[] | null };
+export type Scale = { genreId: number; grossing10: number | null; grossing50: number | null; grossing100: number | null; paid10: number | null; paid50: number | null; curve?: (number | null)[] | null;
+  /** 本品类畅销榜有几个 App 也在总畅销榜前 100（近 7 天平均） */
+  overallTop100?: number | null };
 export type PriorityCountry = {
   country: string; genreId: number | null;
   /** 名次是在哪个品类榜上取得的 */
@@ -29,14 +33,16 @@ export type PriorityCountry = {
   ratings7dMax?: number | null;
   relevance: Relevance | null; scale: Scale | null;
 };
-export type PriorityInput = { id: number; verdict: string | null; noGo: string | null; near: boolean; countries: PriorityCountry[] };
+export type PriorityInput = { id: number; verdict: string | null; noGo: string | null; near: boolean; hard?: string | null; countries: PriorityCountry[] };
 export type Priority = {
   score: number | null; // 不排的为 null
   excluded: "no_go" | "skip" | null;
   /** 同类拥挤：小团队难挤进去，不进「先看」 */
   crowded: boolean;
-  /** 量太小或比不出来（最大的成员不到本品类畅销榜第 100 名的量）：不进「先看」和通知 */
+  /** 量太小或看不出来：不进「先看」和通知 */
   small: boolean;
+  /** 小团队难做的原因：不进「先看」和通知 */
+  hard: string | null;
   /** 最大的成员相当于本品类畅销榜第几名的量；不到第 100 名或比不出来为 null */
   equivRank: number | null;
   parts: { money: number; momentum: number; space: number; scale: number; breadth: number; near: number };
@@ -54,17 +60,25 @@ const moneyOf = (c: PriorityCountry) =>
 
 export function priorityOf(x: PriorityInput, genreName: (id: number) => string = String): Priority {
   const parts = { money: 0, momentum: 0, space: 0, scale: 0, breadth: 0, near: 0 };
-  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, equivRank: null, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
-  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, equivRank: null, parts, reasons: [], scaleText: null, main: null };
+  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, equivRank: null, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
+  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, equivRank: null, parts, reasons: [], scaleText: null, main: null };
   const reasons: string[] = [];
   const cs = x.countries;
   // 主要国家：钱最多的那个
   const main = [...cs].sort((a, b) => moneyOf(b) - moneyOf(a) || (b.ratings7d ?? 0) - (a.ratings7d ?? 0))[0] ?? null;
 
   if (main) {
-    parts.money = moneyOf(main);
+    // 品类体量：本品类畅销榜有几个 App 也在本国总畅销榜前 100。名次在这几个以内，本身就在总榜前 100
+    const depth = main.scale?.overallTop100 ?? null;
+    const factor = depth === null ? 1 : depth >= 5 ? 1 : depth >= 1 ? 0.8 : 0.6;
+    parts.money = Math.round(moneyOf(main) * factor);
     const gname = (id: number | null) => (id !== null ? genreName(id) : "");
-    if (main.grossing !== null) reasons.push(`${CC[main.country]}${gname(main.grossingGenre ?? main.genreId)}畅销榜 #${main.grossing}`);
+    const gg = gname(main.grossingGenre ?? main.genreId);
+    if (main.grossing !== null) {
+      reasons.push(`${CC[main.country]}${gg}畅销榜 #${main.grossing}`);
+      if (depth !== null) reasons.push(depth === 0 ? `${gg}整个品类没有一个 App 进${CC[main.country]}总畅销榜前 100，品类小`
+        : main.grossing <= depth ? `在${CC[main.country]}总畅销榜前 100 里` : `${gg}品类有 ${depth} 个 App 在${CC[main.country]}总畅销榜前 100，这个名次不在其中`);
+    }
     else if (main.paid !== null) reasons.push(`${CC[main.country]}${gname(main.paidGenre ?? main.genreId)}付费榜 #${main.paid}，没上畅销榜`);
     else reasons.push("今天各国都不在榜");
   }
@@ -88,7 +102,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   const accel = cs.find((c) => (c.ratings7d ?? 0) >= 20 && c.ratings7dPrev !== null && c.ratings7dPrev > 0 && (c.ratings7d ?? 0) >= c.ratings7dPrev * 1.5);
   if (accel) { parts.momentum = Math.min(25, parts.momentum + 5); reasons.push(`${CC[accel.country]}周新增评分 ${accel.ratings7dPrev} → ${accel.ratings7d}`); }
 
-  // 空间：主要国家的同类，没有就任一有数据的国家
+  // 空间：主要国家的同类，没有就任一有数据的国家（小团队难做的，最后最多 5 分）
   const rc = [main, ...cs].find((c) => c?.relevance) ?? null;
   const r = rc?.relevance ?? null;
   let crowded = false;
@@ -110,34 +124,49 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   } else parts.space = 10;
 
   // 规模：钱看畅销榜名次（上面「钱」那项已经算了）；量看最大的成员近 7 天新增评分（合计只作参考，不拿去和单个 App 比）。
-  // 品类曲线够用时（第 10 名每周新增评分不少于 20）换算成「约等于本品类畅销榜第几名的量」；日本很多品类评分太少，曲线不可用就不换算。
-  // 量小：最大的成员每周新增评分不到 20。名次可能只靠每天几单撑着（付费榜和评分少的品类尤其如此），不进「先看」和通知
+  // 品类曲线够用时（第 10 名每周新增评分不少于 20、第 50 名不少于 5）换算成「约等于本品类畅销榜第几名的量」；
+  // 换算出的名次和实际畅销榜名次差 3 倍以上，说明这个 App 的评分和收入不成比例（单价高低、催评），只写对不上，不当规模用。
+  // 品类评分太少时不换算：最大的成员每周新增评分不到 20 就算量看不出，名次可能只靠每天几单撑着
   let scaleText: string | null = null;
   let equivRank: number | null = null;
+  let small = false;
   const one = main?.ratings7dMax ?? main?.ratings7d ?? null;
   const onGrossing = cs.some((c) => c.grossing !== null);
-  const small = (one ?? 0) < 20;
   const curve = main?.scale?.curve ? smoothCurve(main.scale.curve) : null;
-  if (main?.scale && one !== null) {
-    const g = genreName(main.scale.genreId);
-    if (curve) {
-      equivRank = equivRankOf(curve, one);
-      reasons.push(equivRank === null ? `量不到${g}畅销榜第 100 名` : `量约等于${g}畅销榜第 ${equivRank} 名`);
+  const g = main?.scale ? genreName(main.scale.genreId) : "";
+  if (curve && one !== null) {
+    equivRank = equivRankOf(curve, one);
+    const actual = main?.grossing ?? null;
+    if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：最大的成员每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
+    else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3)) {
+      parts.scale = 5;
+      reasons.push(`评分量和名次对不上：评分增速像${g}畅销榜第 ${equivRank} 名，实际第 ${actual} 名${actual > equivRank ? "（评分多、钱少：单价低或在催评）" : "（钱多、评分少：单价高）"}`);
+      equivRank = null;
+    } else {
+      parts.scale = equivRank <= 10 ? 10 : equivRank <= 30 ? 8 : equivRank <= 60 ? 6 : 4;
+      reasons.push(`量约等于${g}畅销榜第 ${equivRank} 名`);
     }
-    scaleText = `${CC[main.country]}${g}：最大的成员近 7 天新增评分 +${one.toLocaleString()}${main.ratings7d !== null && main.ratings7d !== one ? `（成员合计 +${main.ratings7d.toLocaleString()}）` : ""}` +
+  } else {
+    small = (one ?? 0) < 20;
+    parts.scale = small ? 0 : onGrossing ? 5 : 2;
+    if (small) reasons.push(`量看不出：${g ? `${g}品类评分太少，` : ""}最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个`);
+  }
+  if (main?.scale && one !== null) {
+    scaleText = `${CC[main.country]}${g}：最大的成员近 7 天新增评分 +${Math.max(0, one).toLocaleString()}${main.ratings7d !== null && main.ratings7d !== one ? `（成员合计 +${main.ratings7d.toLocaleString()}）` : ""}` +
       (curve ? `；本品类畅销榜第 10 名约 +${curve[9]!.toLocaleString()}、第 50 名约 +${curve[49]!.toLocaleString()}、第 100 名约 +${curve[99]!.toLocaleString()}`
         : "；这个品类评分太少，评分量换算不了名次，看畅销榜名次");
   }
-  parts.scale = small ? 0 : equivRank !== null ? (equivRank <= 10 ? 10 : equivRank <= 30 ? 8 : equivRank <= 60 ? 6 : 4) : onGrossing ? 5 : 2;
-  if (small) reasons.push(`量小：最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个，不到 20`);
 
-  const n = cs.filter((c) => c.grossing !== null || c.paid !== null || (c.ratings7d ?? 0) > 0).length;
+  // 广度：在榜、而且每周新增评分至少 5 个的国家才算（只挂个名的不算）
+  const n = cs.filter((c) => (c.grossing !== null || c.paid !== null) && (c.ratings7d ?? 0) >= 5).length;
   parts.breadth = n >= 3 ? 5 : n === 2 ? 3 : 1;
-  if (n >= 2) reasons.push(`${n} 国都有`);
+  if (n >= 2) reasons.push(`${n} 国都在榜`);
+  const hard = x.hard ?? null;
+  if (hard) { parts.space = Math.min(parts.space, 5); reasons.push(`小团队难做：${hard}`); }
   if (x.near) { parts.near = 5; reasons.push("和你的产品同一群用户"); }
 
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
-  return { score, excluded: null, crowded, small, equivRank, parts, reasons, scaleText, main: main?.country ?? null };
+  return { score, excluded: null, crowded, small, hard, equivRank, parts, reasons, scaleText, main: main?.country ?? null };
 }
 
 /** 名次曲线：每个名次取前后 4 名的中位数去掉单个 App 的抖动，再保证名次越靠后量不会更大；有数据的名次不到 30 个时返回 null */
@@ -151,8 +180,9 @@ export function smoothCurve(raw: (number | null)[]): number[] | null {
     const m = w.length ? w[Math.floor(w.length / 2)]! : (out[i - 1] ?? 0);
     out.push(i > 0 ? Math.min(m, out[i - 1]!) : m);
   }
-  // 第 10 名每周新增评分不到 20 的品类，评分和名次对不上，换算没有意义
-  return out[9]! >= 20 ? out : null;
+  // 第 10 名每周新增评分不到 20 的品类，评分和名次对不上，换算没有意义；
+  // 第 50 名每周不到 5 个评分的，第 10 名之后是断崖，换算出的名次没有意义
+  return out[9]! >= 20 && out[49]! >= 5 ? out : null;
 }
 
 /** 量 v 相当于第几名：第一个量不超过 v 的名次；比第 100 名还小返回 null */
@@ -168,9 +198,9 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
   if (ids.length === 0) return out;
   const arr = `{${ids.join(",")}}`;
   const rows = await db.execute<{
-    id: number; verdict: string | null; fit: { noGo: string | null; near: boolean } | null; country: string; genre: number | null;
+    id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; country: string; genre: number | null;
     gg: number | null; pg: number | null; g: number | null; p: number | null; g0: number | null; p0: number | null; had0: boolean; r7: number | null; r7m: number | null; r7p: number | null;
-    relevance: Relevance | null; curve: (number | null)[] | null;
+    relevance: Relevance | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
     with o as (select id, card->>'verdict' verdict, fit from opportunities where id = any(${arr}::bigint[])),
@@ -183,7 +213,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
       group by 1, 2, 3 order by e.opportunity_id, e.country, count(*) desc)
     select o.id::float8 id, o.verdict, o.fit, cc.country, gen.genre,
       n.grossing_genre gg, n.paid_genre pg, n.grossing_best g, n.paid_best p, b.grossing_best g0, b.paid_best p0, b.opportunity_id is not null had0,
-      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, s.grossing_curve curve,
+      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 p10, s.paid_50 p50, s.genre_id sg
     from o join cc on cc.id = o.id
     left join gen on gen.id = o.id and gen.country = cc.country
@@ -198,11 +228,11 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     left join category_scale s on s.country = cc.country and s.genre_id = coalesce(n.grossing_genre, n.paid_genre, gen.genre)`);
   const by = new Map<number, PriorityInput>();
   for (const r of rows) {
-    const x = by.get(r.id) ?? { id: r.id, verdict: r.verdict, noGo: r.fit?.noGo ?? null, near: r.fit?.near ?? false, countries: [] };
+    const x = by.get(r.id) ?? { id: r.id, verdict: r.verdict, noGo: r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
       ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, relevance: r.relevance,
-      scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.p10, paid50: r.p50, curve: r.curve } : null,
+      scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.p10, paid50: r.p50, curve: r.curve, overallTop100: r.ov } : null,
     });
     by.set(r.id, x);
   }
@@ -235,9 +265,9 @@ export async function computePriorityBacktest(db: Db, genreName: (id: number) =>
     select max(snapshot_date)::text "to", (max(snapshot_date) - ${lookback}::int)::text d, (max(snapshot_date) - ${lookback + 7}::int)::text d0 from chart_snapshots`);
   if (!t) return null;
   const rows = await db.execute<{
-    id: number; country: string; near: boolean; genre: number | null;
+    id: number; country: string; near: boolean; team: string | null; genre: number | null;
     g: number | null; gg: number | null; p: number | null; pg: number | null; g0: number | null; p0: number | null; had0: boolean;
-    gt: number | null; pt: number | null; r7: number | null; r7m: number | null; r7p: number | null; r7t: number | null; relevance: Relevance | null; curve: (number | null)[] | null;
+    gt: number | null; pt: number | null; r7: number | null; r7m: number | null; r7p: number | null; r7t: number | null; relevance: Relevance | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; sp10: number | null; sp50: number | null; sg: number | null;
   }>(sql`
     with mem as (
@@ -266,9 +296,9 @@ export async function computePriorityBacktest(db: Db, genreName: (id: number) =>
       from mem m join apps a on a.app_id = m.app_id and a.country = m.country where a.primary_genre_id is not null
       group by 1, 2, 3 order by m.id, m.country, count(*) desc),
     cc as (select distinct id, country from mem)
-    select cc.id::float8 id, cc.country, coalesce((o.fit->>'near')::boolean, false) near, gen.genre,
+    select cc.id::float8 id, cc.country, coalesce((o.fit->>'near')::boolean, false) near, o.fit->>'team' team, gen.genre,
       b.g, b.gg, b.p, b.pg, b0.g g0, b0.p p0, true had0, bt.g gt, bt.p pt,
-      r.r7, r.r7m, r0.r7 r7p, rt.r7 r7t, k.relevance, s.grossing_curve curve,
+      r.r7, r.r7m, r0.r7 r7p, rt.r7 r7t, k.relevance, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 sp10, s.paid_50 sp50, s.genre_id sg
     from cc join opportunities o on o.id = cc.id
     left join gen on gen.id = cc.id and gen.country = cc.country
@@ -282,11 +312,11 @@ export async function computePriorityBacktest(db: Db, genreName: (id: number) =>
     left join category_scale s on s.country = cc.country and s.genre_id = coalesce(b.gg, b.pg, gen.genre)`);
   const by = new Map<number, { input: PriorityInput; out: { gD: number | null; pD: number | null; gT: number | null; held: boolean; r7: number; r7t: number } }>();
   for (const r of rows) {
-    const x = by.get(r.id) ?? { input: { id: r.id, verdict: "watch", noGo: null, near: r.near, countries: [] }, out: { gD: null, pD: null, gT: null, held: false, r7: 0, r7t: 0 } };
+    const x = by.get(r.id) ?? { input: { id: r.id, verdict: "watch", noGo: null, near: r.near, hard: r.team, countries: [] }, out: { gD: null, pD: null, gT: null, held: false, r7: 0, r7t: 0 } };
     x.input.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
       ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, relevance: r.relevance,
-      scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.sp10, paid50: r.sp50, curve: r.curve } : null,
+      scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.sp10, paid50: r.sp50, curve: r.curve, overallTop100: r.ov } : null,
     });
     const o = x.out;
     if (r.g !== null) o.gD = o.gD === null ? r.g : Math.min(o.gD, r.g);
