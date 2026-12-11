@@ -117,8 +117,10 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
       parts.space = rate >= 0.25 ? 22 : rate >= 0.1 ? 15 : rate > 0 ? 8 : 3;
       reasons.push(`${at}同类近一年新上架 ${r.new12m} 个，${r.new12m100} 个过 100 评分`);
     } else {
-      parts.space = r.established <= 2 ? 20 : 12;
-      reasons.push(r.new12m === 0 && r.established === 0 ? `${at}搜不到同类` : `${at}同类少：近一年新上架 ${r.new12m} 个，老产品 ${r.established} 个`);
+      // 两个搜索词一个同类都没搜到，多半是搜索没覆盖到，不当成「少有人做」加分
+      const none = r.new12m === 0 && r.established === 0;
+      parts.space = none ? 10 : r.established <= 2 ? 20 : 12;
+      reasons.push(none ? `${at}搜不到同类，空间看不出` : `${at}同类少：近一年新上架 ${r.new12m} 个，老产品 ${r.established} 个`);
     }
     if (r.top3Share !== null && r.top3Share >= 0.85 && r.established >= 3) { parts.space = Math.max(0, parts.space - 5); reasons.push(`前 3 名占同类评分 ${Math.round(r.top3Share * 100)}%`); }
   } else parts.space = 10;

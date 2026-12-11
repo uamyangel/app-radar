@@ -92,7 +92,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
 
       {x.mechanisms.count > 0 && (
         <a href="/mechanisms" onClick={onLinkClick} className="mt-8 block rounded-lg border border-line px-4 py-3 text-sm hover:bg-surface-2">
-          机制 {x.mechanisms.count} 条：跨卡片归纳出能搬到别的场景的做法 <span className="text-ink-3">· {x.mechanisms.builtOn?.slice(5)} 整理</span> →
+          机制：跨卡片归纳出能搬到别的场景的做法 <span className="text-ink-3">· {x.mechanisms.builtOn?.slice(5)} 整理</span> →
         </a>
       )}
     </main>
@@ -258,9 +258,11 @@ function Accuracy({ bt, rows, children }: { bt: WeekDigest["backtest"]; rows: Sc
   const [open, setOpen] = useState(false);
   const f = rows.find((r) => r.verdict === "follow");
   const hi = bt?.rows[0], rhi = bt?.byRank[0];
-  const same = hi && rhi && hi.n && rhi.n ? Math.abs(hi.accel / hi.n - rhi.accel / rhi.n) < 0.05 : null;
+  // 三个指标都和只按名次排比；任何一个比它差 10 个百分点以上就照实说没跑赢
+  const d = hi && rhi && hi.n && rhi.n ? (["held", "accel", "better"] as const).map((k) => hi[k] / hi.n - rhi[k] / rhi.n) : null;
   const line = [
-    same === null ? null : same ? "先后分目前和只按畅销榜名次排差不多，只用来排顺序" : "先后分和只按名次排有差别，见回测",
+    d === null ? null : d.some((v) => v <= -0.1) ? `先后分高分一档没跑赢只按畅销榜名次排（畅销榜更靠前 ${pct(hi!.better, hi!.n)}，按名次 ${pct(rhi!.better, rhi!.n)}），只用来排顺序`
+      : d.some((v) => v >= 0.1) ? "先后分高分一档有一项比只按名次排好 10 个百分点以上，见回测" : "先后分目前和只按畅销榜名次排差不多，只用来排顺序",
     f && f.baseBetter !== null ? `卡片判值得看的，畅销榜变好的比例 ${pct(f.better, f.events)}，对照组 ${pct(f.baseBetter, f.events)}` : null,
   ].filter(Boolean).join("；");
   return (

@@ -298,7 +298,7 @@ function MarketRow({ m }: { m: OppMarket }) {
   const rel = m.relevance;
   // 新数据：模型从同品类搜索结果里挑出同类再数；老数据只按品类数，会混进无关 App
   if (rel) {
-    if (rel.new12m + rel.established === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没找到同类 App{m.country !== "us" ? "，这个国家可能还空着" : ""}</li>;
+    if (rel.new12m + rel.established === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没搜到同类（可能是搜索词没覆盖到，不代表空着）</li>;
     const winners = rel.winners.slice(0, 3).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
     const leaders = rel.leaders.slice(0, 2).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
     return (

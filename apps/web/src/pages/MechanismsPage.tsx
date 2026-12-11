@@ -51,8 +51,10 @@ export function MechanismsPage(_: { meta: MetaResp }) {
                         这些来源机会的同类里，近一年新上架 {m.newcomers} 个，{m.newcomersRan} 个过 100 评分（{Math.round((m.newcomersRan / m.newcomers) * 100)}%）；
                         全部机会的同类是 {Math.round((m.baseNewcomersRan / m.baseNewcomers) * 100)}%。
                         {(() => {
-                          const d = m.newcomersRan / m.newcomers - m.baseNewcomersRan / m.baseNewcomers;
-                          return d >= 0.05 ? "新人在这些场景里更容易跑出来。" : d <= -0.05 ? "新人在这些场景里更难跑出来：看到的成功是少数。" : "和平均差不多：这招本身不保证跑得出来。";
+                          const a = m.newcomersRan / m.newcomers, b = m.baseNewcomersRan / m.baseNewcomers;
+                          const x = b > 0 ? a / b : 1;
+                          if (m.newcomers < 200) return "新上架的同类不到 200 个，比不出来。";
+                          return x >= 1.5 ? `约是平均的 ${x.toFixed(1)} 倍：新人在这些场景里更容易跑出来。` : x <= 0.67 ? "不到平均的三分之二：看到的成功是少数。" : "和平均差不多：这招本身不保证跑得出来。";
                         })()}
                         <span className="text-ink-3"> 数的是场景里所有新 App，不只是用了这招的。</span>
                       </p>

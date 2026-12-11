@@ -31,6 +31,8 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     select p.app_id::float8 "appId", p.country, a.name, p.chart_type chart, p.genre_id genre, p.rk, p.d::text d
     from pos p join days on days.country = p.country join apps a on a.app_id = p.app_id and a.country = p.country
     where p.d = days.t and p.rk <= 10
+      -- 评分不到 50 的竞品冲榜可能只是几十单，只进周报
+      and a.rating_count >= 50
       and not exists (select 1 from pos q where q.app_id = p.app_id and q.country = p.country and q.chart_type = p.chart_type and q.genre_id = p.genre_id and q.d = days.y and q.rk <= 10)`);
   for (const r of ranks) found.push({ key: `rank:${r.appId}:${r.country}:${r.chart}:${r.d}`, text: `竞品 ${r.name} 进了${CC[r.country]}${CHART[r.chart]}第 ${r.rk}` });
 
