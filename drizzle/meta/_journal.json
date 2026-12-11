@@ -120,6 +120,20 @@
       "when": 1797002127007,
       "tag": "0016_daily_ratings_live_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797006617527,
+      "tag": "0017_fit_relevance_rivals",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797007134550,
+      "tag": "0018_insight_cache",
+      "breakpoints": true
     }
   ]
 }

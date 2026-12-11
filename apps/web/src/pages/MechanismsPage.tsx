@@ -31,16 +31,15 @@ export function MechanismsPage(_: { meta: MetaResp }) {
                     <h3 className="text-xs font-semibold tracking-wide text-ink-3">怎么搬</h3>
                     <p className="mt-0.5 text-[15px] leading-relaxed">{m.borrow}</p>
                   </section>
-                  {(m.bias || m.opps.length > 0) && (
+                  {m.opps.length > 0 && (
                     <section className="mt-3">
                       <h3 className="text-xs font-semibold tracking-wide text-ink-3">有多少是筛选出来的</h3>
-                      <p className="mt-0.5 text-sm leading-relaxed text-ink-2">
-                        {m.bias}
-                        <span className={`tabular ${skew > 0.2 ? "text-down" : "text-ink-3"}`}>
-                          {" "}实测：来源机会里只靠付费新品事件的占 {Math.round(m.paidNewShare * 100)}%，全部卡片是 {Math.round(m.baseShare * 100)}%，
-                          {skew > 0.2 ? "明显偏高，这条要打折扣。" : skew < -0.1 ? "反而偏低，不是付费榜筛出来的。" : "差不多，看不出筛选造成的偏差。"}
-                        </span>
+                      {/* 先写实测；模型写的筛选偏差只在实测确实偏高时作为原因附上，免得两者打架 */}
+                      <p className={`tabular mt-0.5 text-sm leading-relaxed ${skew > 0.2 ? "text-down" : "text-ink-2"}`}>
+                        来源机会里只靠付费新品事件的占 {Math.round(m.paidNewShare * 100)}%，全部卡片是 {Math.round(m.baseShare * 100)}%，
+                        {skew > 0.2 ? "明显偏高，这条要打折扣。" : skew < -0.1 ? "反而偏低，不是付费榜筛出来的。" : "差不多，看不出筛选造成的偏差。"}
                       </p>
+                      {skew > 0.2 && m.bias && <p className="mt-1 text-sm leading-relaxed text-ink-2">{m.bias}</p>}
                     </section>
                   )}
                   <section className="mt-3">

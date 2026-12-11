@@ -1,6 +1,6 @@
 import { watch } from "virtual:app-config";
 import { useState } from "react";
-import type { DigestApp, DigestOpp, MetaResp, ScoreRow, WeekDigest } from "../../functions/_lib/types.ts";
+import type { ControlRow, DigestApp, DigestOpp, DigestTop, MetaResp, ScoreRow, WatchChange, WeekDigest } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
@@ -53,7 +53,15 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </div>
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
-      <Block title="新机会" extra={`值得看 ${follow} · 观察 ${x.newOpps.length - follow}${x.newSkips ? ` · 另有 ${x.newSkips} 个噪声` : ""}`}>
+      {x.top.length > 0 && (
+        <Block title={`先看这 ${x.top.length} 个`} extra="这段时间新出现、有新成员或在上升的机会里，按钱、势头、同类空间排">
+          <ol className="space-y-3">
+            {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
+          </ol>
+        </Block>
+      )}
+
+      <Block title="新机会" extra={`值得看 ${follow} · 观察 ${x.newOpps.length - follow}${x.newSkips ? ` · 另有 ${x.newSkips} 个噪声` : ""}${x.newNoGo ? ` · ${x.newNoGo} 个属于你不做的领域，不列` : ""}`}>
         {x.newOpps.length === 0 ? <Empty>这段时间没有新机会</Empty> : (
           <>
             {/* 值得看：标题、理由、图标都给；观察：一行标题，多了折起来 */}
@@ -67,7 +75,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
                       {isNew(o.firstSeen) && <NewDot />}
                     </div>
                     <div className="mt-1 font-medium leading-snug">{o.title}</div>
-                    <div className="mt-1 line-clamp-2 text-sm text-ink-2">{o.reason}</div>
+                    {o.reasons.length > 0 && <div className="tabular mt-1 text-sm text-ink-2">{o.reasons.join(" · ")}</div>}
                     {o.apps.length > 0 && <div className="mt-2 flex gap-1.5">{o.apps.map((a) => <AppIcon key={a.appId} url={a.iconUrl} size={28} alt={a.name} />)}</div>}
                   </a>
                 </li>
@@ -114,17 +122,14 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
         </Block>
       )}
 
-      {x.watch.length > 0 && (
-        <Block title="竞品">
-          <ul className="space-y-1.5 text-sm">
-            {x.watch.map((c, i) => (
-              <li key={`${c.app.appId}-${c.app.country}-${c.kind}-${i}`} className="flex gap-2">
-                <a href={appHref(c.app)} onClick={onLinkClick} className="flex shrink-0 items-center gap-1.5 font-medium hover:underline"><AppIcon url={c.app.iconUrl} size={18} />{c.app.name}</a>
-                <span className="shrink-0 text-xs leading-5 text-ink-3">{c.countries.map((x) => CC[x] ?? x).join("")} · {c.at.slice(5)}</span>
-                <span className="min-w-0 truncate text-ink-2" title={c.text}>{c.text}</span>
-              </li>
-            ))}
-          </ul>
+      {(x.watch.length > 0 || x.rivals) && (
+        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论，下面是这段时间的原始变化` : undefined}>
+          {x.rivals && (
+            <ul className="mb-4 space-y-2 text-[15px] leading-relaxed">
+              {x.rivals.points.map((p, i) => <li key={i} className="flex gap-2"><span className="text-ink-3">·</span><span>{p.text}</span></li>)}
+            </ul>
+          )}
+          <WatchList rows={x.watch} />
         </Block>
       )}
 
@@ -143,7 +148,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       )}
 
       <Block title="卡片判得准不准">
-        <Scorecard rows={x.scorecard} />
+        <Scorecard rows={x.scorecard} control={x.control} />
         {x.checks.length > 0 && (
           <ul className="mt-3 space-y-1.5 text-sm">
             {x.checks.map((c) => (
@@ -189,25 +194,76 @@ function WatchOpps({ rows, isNew }: { rows: DigestOpp[]; isNew: (d: string) => b
   );
 }
 
-/** 站住率的差别够不够大，直接写成一句话；样本少于 20 个时不下结论 */
-function scoreVerdict(rows: ScoreRow[], key: "live" | "formal"): string | null {
-  const rate = (v: string) => {
-    const r = rows.find((x) => x.verdict === v);
-    const n = r ? r[key] : 0;
-    return n >= 20 ? (key === "live" ? r!.liveHeld : r!.formalHeld) / n : null;
-  };
-  const f = rate("follow"), w = rate("watch"), k = rate("skip");
-  if (f === null || w === null) return null;
-  const pp = (x: number) => Math.round(x * 100);
-  if (f - w >= 0.1 && (k === null || f - k >= 0.1)) return `值得看的站住率比观察高 ${pp(f - w)} 个百分点：卡片的分档有用，先读值得看。`;
-  return `值得看和观察的站住率差不多（${pp(f)}% / ${pp(w)}%）${k !== null && k >= f ? `，噪声反而更高（${pp(k)}%，多是大公司和刷量，本来就站得住）` : ""}：分档还没有预测出谁能站住，排先后看走势和同类数量。`;
+/** 先看的机会：为什么这周出现、分数依据、规模参照 */
+function TopCard({ t, i }: { t: DigestTop; i: number }) {
+  return (
+    <li>
+      <a href={oppHref([t.id])} onClick={onLinkClick} className="block rounded-lg border border-line px-4 py-3 hover:bg-surface-2">
+        <div className="flex items-center gap-2 text-xs text-ink-3">
+          <span className="tabular font-semibold text-ink">{i + 1}</span>
+          <Verdict v={t.verdict} />
+          <span className="tabular">{t.why}</span>
+          <span className="tabular ml-auto">{t.score} 分</span>
+        </div>
+        <div className="mt-1 font-medium leading-snug">{t.title}</div>
+        <ul className="tabular mt-1.5 flex flex-wrap gap-1.5 text-xs">
+          {t.reasons.map((r) => <li key={r} className="rounded bg-surface-2 px-1.5 py-0.5 text-ink-2">{r}</li>)}
+        </ul>
+        {t.scaleText && <div className="tabular mt-1.5 text-sm text-ink-2">{t.scaleText}</div>}
+        {t.apps.length > 0 && <div className="mt-2 flex gap-1.5">{t.apps.map((a) => <AppIcon key={`${a.appId}-${a.country}`} url={a.iconUrl} size={24} alt={a.name} />)}</div>}
+      </a>
+    </li>
+  );
 }
 
-function Scorecard({ rows }: { rows: ScoreRow[] }) {
-  const live = rows.reduce((n, r) => n + r.live, 0);
-  if (live === 0) return <Empty>事件触发满 7 天后才有数据</Empty>;
-  const formal = rows.reduce((n, r) => n + r.formal, 0);
-  const say = scoreVerdict(rows, formal >= 60 ? "formal" : "live");
+/** 竞品的原始变化：提到收费的标出来放前面，其余先给 8 条 */
+function WatchList({ rows }: { rows: WatchChange[] }) {
+  const [all, setAll] = useState(false);
+  if (rows.length === 0) return null;
+  const shown = all ? rows : rows.slice(0, 8);
+  return (
+    <ul className="space-y-1.5 text-sm">
+      {shown.map((c, i) => (
+        <li key={`${c.app.appId}-${c.app.country}-${c.kind}-${i}`} className="flex gap-2">
+          <a href={appHref(c.app)} onClick={onLinkClick} className="flex shrink-0 items-center gap-1.5 font-medium hover:underline"><AppIcon url={c.app.iconUrl} size={18} />{c.app.name}</a>
+          <span className="shrink-0 text-xs leading-5 text-ink-3">{c.countries.map((x) => CC[x] ?? x).join("")} · {c.at.slice(5)}</span>
+          <span className={`min-w-0 truncate ${c.kind === "model" ? "text-down" : "text-ink-2"}`} title={c.text}>{c.text}</span>
+        </li>
+      ))}
+      {rows.length > 8 && <li><button onClick={() => setAll(!all)} className="text-xs text-accent hover:underline">{all ? "收起" : `其余 ${rows.length - 8} 条`}</button></li>}
+    </ul>
+  );
+}
+
+/**
+ * 和对照组比：同一天、同一国家、同一名次段、同样上架时长、没被挑出来的 App，按同样的事件类型比例折算。
+ * 比对照组多不出 5 个百分点就说「没多带信息」；样本少于 20 不下结论。
+ */
+function scoreVerdict(rows: ScoreRow[]): string | null {
+  const f = rows.find((x) => x.verdict === "follow");
+  const w = rows.find((x) => x.verdict === "watch");
+  if (!f || f.events < 20 || f.baseHeld === null || f.baseBetter === null) return null;
+  const pp = (a: number, b: number) => Math.round(((a - b) / f.events) * 100);
+  const held = pp(f.held, f.baseHeld), better = pp(f.better, f.baseBetter);
+  const parts: string[] = [];
+  parts.push(held >= 5 ? `值得看的事件还在榜的比对照组多 ${held} 个百分点` : held <= -5 ? `值得看的事件还在榜的比对照组少 ${-held} 个百分点` : "值得看的事件还在榜的比例和对照组差不多");
+  parts.push(better >= 5 ? `畅销榜变好的多 ${better} 个百分点` : better <= -5 ? `畅销榜变好的反而少 ${-better} 个百分点` : "畅销榜变好的也差不多");
+  const useful = held >= 5 || better >= 5;
+  const vsWatch = w && w.events >= 20 ? Math.round((f.better / f.events - w.better / w.events) * 100) : null;
+  return `${parts.join("，")}${vsWatch !== null ? `；和观察比，变好的${vsWatch >= 5 ? `多 ${vsWatch}` : vsWatch <= -5 ? `少 ${-vsWatch}` : "差不多"}${Math.abs(vsWatch) >= 5 ? " 个百分点" : ""}` : ""}。` +
+    (useful ? "挑选和分档带了一些信息。" : "到目前为止，挑出来本身没比同名次的 App 多带信息：先后看上面的钱、势头和同类空间，卡片当作读材料的入口。");
+}
+
+function Scorecard({ rows, control }: { rows: ScoreRow[]; control: ControlRow[] }) {
+  if (rows.length === 0) return <Empty>事件触发满 7 天后才有数据</Empty>;
+  const say = scoreVerdict(rows);
+  const n = control.reduce((a, c) => a + c.n, 0);
+  const cell = (v: number, base: number | null, total: number) => (
+    <>
+      {pct(v, total)}
+      {base !== null && <span className={`ml-1 text-xs ${v - base >= total * 0.05 ? "text-up" : v - base <= -total * 0.05 ? "text-down" : "text-ink-3"}`}>对照 {pct(base, total)}</span>}
+    </>
+  );
   return (
     <>
       {say && <p className="mb-2 text-[15px] leading-relaxed">{say}</p>}
@@ -216,8 +272,8 @@ function Scorecard({ rows }: { rows: ScoreRow[] }) {
           <tr className="text-left text-xs text-ink-3">
             <th className="py-1 font-normal">第一次上卡片时判为</th>
             <th className="py-1 text-right font-normal">事件</th>
-            <th className="py-1 text-right font-normal">今天还站住</th>
-            <th className="py-1 text-right font-normal">第 30 天复核</th>
+            <th className="py-1 text-right font-normal">今天还在榜</th>
+            <th className="py-1 text-right font-normal">畅销榜比当时靠前</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line border-y border-line">
@@ -225,13 +281,17 @@ function Scorecard({ rows }: { rows: ScoreRow[] }) {
             <tr key={r.verdict}>
               <td className="py-1.5"><Verdict v={r.verdict} /></td>
               <td className="py-1.5 text-right text-ink-2">{r.events}</td>
-              <td className="py-1.5 text-right">{pct(r.liveHeld, r.live)} <span className="text-xs text-ink-3">{r.liveHeld}/{r.live}</span></td>
-              <td className="py-1.5 text-right">{r.formal ? <>{pct(r.formalHeld, r.formal)} <span className="text-xs text-ink-3">{r.formalHeld}/{r.formal}</span></> : <span className="text-ink-3">12-28 起</span>}</td>
+              <td className="py-1.5 text-right">{cell(r.held, r.baseHeld, r.events)}</td>
+              <td className="py-1.5 text-right">{cell(r.better, r.baseBetter, r.events)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="mt-1.5 text-xs text-ink-3">站住：起量的触发以来日均评分不低于触发时的一半；付费新品还在付费榜前 25 或畅销榜前 100。</p>
+      <p className="mt-1.5 text-xs leading-relaxed text-ink-3">
+        只算触发满 7 天的事件。还在榜：付费新品在品类付费榜前 25 或畅销榜前 100，起量在品类畅销榜前 100。
+        对照组 {n.toLocaleString()} 个：触发那天同一国家、同一名次段、上架时长相近、没被挑出来的 App，按每组的事件类型比例折算。
+        「先看」的分数从 12-12 起每天存档，满 14 天后在这里比高分和低分的后续。
+      </p>
     </>
   );
 }
@@ -242,7 +302,7 @@ function Verdict({ v }: { v: string }) {
 }
 
 function NewDot() {
-  return <span className="rounded-full bg-accent px-1.5 text-[10px] leading-4 text-surface">新</span>;
+  return <span title="你上次打开之后才出现" className="rounded-full bg-accent px-1.5 text-[10px] leading-4 text-surface">新</span>;
 }
 
 function Block({ title, extra, children }: { title: string; extra?: string; children: React.ReactNode }) {

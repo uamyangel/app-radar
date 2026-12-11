@@ -10,7 +10,8 @@ import { z } from "zod";
 import { metricsZh, chartZh, KIND_ZH, type EventKind, type Metrics } from "./events.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-export const OPP_CARD_VERSION = "opp-card-v1";
+// v1.1：输入加了商店副标题、内购价目和今天的最好名次（提示词没改）
+export const OPP_CARD_VERSION = "opp-card-v1.1";
 const GROUP_BATCH = 40;
 
 // ───────── group ─────────
@@ -193,19 +194,23 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
   const facts = await db.execute<Record<string, unknown> & { app_id: number; country: string }>(sql`
     select a.app_id::float8 app_id, a.country, a.name, a.developer, coalesce(dv.type, 'normal') dev_type, a.price::float8 price, a.currency,
            a.rating_avg::float8 rating, a.rating_count, a.release_date::date::text released, a.version_date::date::text updated,
-           left(regexp_replace(btrim(a.description), '[[:space:]]+', ' ', 'g'), 400) description, left(a.release_notes, 200) release_notes
+           left(regexp_replace(btrim(a.description), '[[:space:]]+', ' ', 'g'), 400) description, left(a.release_notes, 200) release_notes,
+           a.subtitle, (select jsonb_agg(i->>'name' || ' ' || (i->>'priceText')) from (select jsonb_array_elements(a.iap) i limit 6) z) iap,
+           s.best_rank rank_today, s.best_chart chart_today, s.snapshot_date::text rank_on
     from apps a left join developers dv on dv.developer_id = a.developer_id
+    left join lateral (select best_rank, best_chart, snapshot_date from app_signals y where y.app_id = a.app_id and y.country = a.country order by snapshot_date desc limit 1) s on true
     where (a.app_id, a.country) in (${sql.raw(pairs)})`);
   const members = appIds.map((id) => {
     const rows = facts.filter((f) => f.app_id === id);
     const f: Record<string, unknown> = rows[0] ?? {};
     return {
-      app_id: id, name: f.name, developer: f.developer, dev_type: f.dev_type, released: f.released, updated: f.updated,
+      app_id: id, name: f.name, subtitle: f.subtitle ?? undefined, developer: f.developer, dev_type: f.dev_type, released: f.released, updated: f.updated,
       description: f.description, release_notes: f.release_notes,
       markets: events.filter((e) => e.app_id === id).map((e) => {
         const r = rows.find((x) => x.country === e.country);
         return {
-          country: e.country, price: r?.price, currency: r?.currency, rating: r?.rating, rating_count: r?.rating_count,
+          country: e.country, price: r?.price, currency: r?.currency, in_app_purchases: r?.iap ?? undefined, rating: r?.rating, rating_count: r?.rating_count,
+          best_rank_today: r?.rank_today != null ? `${chartZh(r.chart_today)} #${r.rank_today}（${r.rank_on}）` : "今天不在榜",
           event: KIND_ZH[e.kind], detected_on: e.detected_on, metrics: metricsZh(e.latest), checks: Object.keys(e.checks ?? {}).length ? e.checks : undefined,
         };
       }),
@@ -231,7 +236,8 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
   const peers: Record<string, unknown[]> = {};
   for (const cc of countries) {
     peers[cc] = (await db.execute<Record<string, unknown>>(sql`
-      select distinct on (a.app_id) a.app_id::float8 app_id, a.name, a.developer, coalesce(dv.type, 'normal') dev_type, a.price::float8 price,
+      select distinct on (a.app_id) a.app_id::float8 app_id, a.name, a.subtitle, a.developer, coalesce(dv.type, 'normal') dev_type, a.price::float8 price,
+             (select jsonb_agg(i->>'priceText') from (select jsonb_array_elements(a.iap) i limit 3) z) iap_prices,
              a.rating_count, extract(year from a.release_date)::int released_year, s.best_rank, s.best_chart
       from app_scenes x join app_scenes m on m.scene_id = x.scene_id and m.app_id = any(${`{${appIds.join(",")}}`}::bigint[])
       join apps a on a.app_id = x.app_id and a.country = ${cc}

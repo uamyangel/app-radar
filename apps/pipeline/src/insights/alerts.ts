@@ -1,0 +1,69 @@
+/**
+ * 竞品提醒（不调 AI）：追踪名单里的 App 出现下面几件事，发一条本机通知，同一件事只发一次（alerts_sent）
+ *   冲进品类付费榜或畅销榜前 10（昨天还不在前 10）
+ *   新版本的更新说明提到收费方式或付费页
+ *   商店页的内购或买断价变了
+ * 每周摘要之外，只有这些和新的「值得看」会打扰你。
+ */
+import { modelSnippet, notesKind, storeDiff } from "@app-radar/shared/digest";
+import { sql } from "@app-radar/shared/orm";
+import { notify } from "./auto.ts";
+import { log, type RunCtx } from "./runner.ts";
+
+const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
+const CHART: Record<string, string> = { paid: "付费榜", grossing: "畅销榜" };
+type Iap = { name: string; price: number; priceText: string };
+
+export async function runAlerts(ctx: RunCtx): Promise<string[]> {
+  const pairs = ctx.cfg.watch.flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
+  if (!pairs.length) return [];
+  const found: { key: string; text: string }[] = [];
+
+  const ranks = await ctx.db.execute<{ appId: number; country: string; name: string; chart: string; genre: number; rk: number; d: string }>(sql`
+    with w(app_id, country) as (values ${sql.raw(pairs.join(","))}),
+    days as (select country, max(snapshot_date) t, (select max(snapshot_date) from chart_snapshots c2 where c2.country = c.country and c2.snapshot_date < max(c.snapshot_date)) y
+             from chart_snapshots c group by country),
+    pos as (
+      select w.app_id, w.country, cs.snapshot_date d, cs.chart_type, cs.genre_id, u.rk::int rk
+      from w join days on days.country = w.country
+      join chart_snapshots cs on cs.country = w.country and cs.snapshot_date in (days.t, days.y) and cs.genre_id <> 0 and cs.chart_type in ('paid', 'grossing')
+      cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk) where u.app_id = w.app_id)
+    select p.app_id::float8 "appId", p.country, a.name, p.chart_type chart, p.genre_id genre, p.rk, p.d::text d
+    from pos p join days on days.country = p.country join apps a on a.app_id = p.app_id and a.country = p.country
+    where p.d = days.t and p.rk <= 10
+      and not exists (select 1 from pos q where q.app_id = p.app_id and q.country = p.country and q.chart_type = p.chart_type and q.genre_id = p.genre_id and q.d = days.y and q.rk <= 10)`);
+  for (const r of ranks) found.push({ key: `rank:${r.appId}:${r.country}:${r.chart}:${r.d}`, text: `竞品 ${r.name} 进了${CC[r.country]}${CHART[r.chart]}第 ${r.rk}` });
+
+  const vers = await ctx.db.execute<{ appId: number; name: string; version: string; notes: string | null }>(sql`
+    with w(app_id, country) as (values ${sql.raw(pairs.join(","))})
+    select distinct on (v.app_id, v.version) v.app_id::float8 "appId", a.name, v.version, v.release_notes notes
+    from w join app_versions v on v.app_id = w.app_id and v.country = w.country join apps a on a.app_id = v.app_id and a.country = v.country
+    where v.first_seen >= current_date - 2
+      and exists (select 1 from app_versions o where o.app_id = v.app_id and o.country = v.country and o.first_seen < v.first_seen)
+    order by v.app_id, v.version, (v.country = 'cn') desc`);
+  for (const v of vers) if (notesKind(v.notes) === "model") found.push({ key: `ver:${v.appId}:${v.version}`, text: `竞品 ${v.name} ${v.version} 提到收费或付费页：${modelSnippet(v.notes, 70)}` });
+
+  const changes = await ctx.db.execute<{ appId: number; country: string; name: string; seenOn: string; sub: string | null; iap: Iap[] | null; price: number | null; sub0: string | null; iap0: Iap[] | null; price0: number | null; currency: string | null }>(sql`
+    with w(app_id, country) as (values ${sql.raw(pairs.join(","))})
+    select c.app_id::float8 "appId", c.country, a.name, c.seen_on::text "seenOn", c.subtitle sub, c.iap, c.price::float8 price,
+           p.subtitle sub0, p.iap iap0, p.price::float8 price0, a.currency
+    from w join app_store_changes c on c.app_id = w.app_id and c.country = w.country join apps a on a.app_id = c.app_id and a.country = c.country
+    join lateral (select * from app_store_changes x where x.app_id = c.app_id and x.country = c.country and x.seen_on < c.seen_on order by x.seen_on desc limit 1) p on true
+    where c.seen_on >= current_date - 2`);
+  for (const c of changes) {
+    // 只提醒钱的变化（内购、买断价），副标题变化放在本周页
+    const money = storeDiff({ ...c, sub: c.sub0 }).filter((t) => !t.startsWith("副标题"));
+    if (money.length) found.push({ key: `store:${c.appId}:${c.country}:${c.seenOn}`, text: `竞品 ${c.name}（${CC[c.country]}）${money.join("；").slice(0, 80)}` });
+  }
+
+  const sent: string[] = [];
+  for (const f of found) {
+    const r = await ctx.db.execute(sql`insert into alerts_sent (key, text, sent_at) values (${f.key}, ${f.text}, now()) on conflict (key) do nothing returning 1`);
+    if ((r as unknown as unknown[]).length) sent.push(f.text);
+  }
+  if (sent.length) {
+    notify(sent.length === 1 ? sent[0]! : `${sent[0]!}（另有 ${sent.length - 1} 条，见本周页）`);
+    for (const t of sent) log("alerts", t);
+  }
+  return sent;
+}

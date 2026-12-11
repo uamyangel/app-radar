@@ -1,3 +1,4 @@
+import type { Priority, Relevance } from "@app-radar/shared/priority";
 /** API 响应类型，前端以 type-only 方式引用 */
 
 export type MetaResp = {
@@ -128,17 +129,22 @@ export type MarketApp = { appId: number; name: string; released: string | null; 
 export type OppMarket = {
   country: string; checkedOn: string; terms: string[]; total: number; new12m: number; new12m100: number; new12m1000: number; paid: number;
   top: MarketApp[]; winners: MarketApp[];
+  /** 模型从搜索结果里挑出的同类 App 算出来的数（老数据没有） */
+  relevance: Relevance | null;
 };
 export type OppQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
 export type OppRow = {
   id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null;
   showcase: OppShowcase[]; incumbent: OppIncumbent | null; members: OppMember[]; quotes: OppQuote[]; feedback: Feedback | null;
   daily: OppDaily[]; markets: OppMarket[];
+  fit: { noGo: string | null; near: boolean } | null;
+  priority: Priority | null;
 };
-export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number; liked: number }; rows: OppRow[] };
+export type OppsResp = { counts: { follow: number; watch: number; skip: number; pending: number; liked: number; nogo: number }; rows: OppRow[] };
 
 // ───────── 本周 ─────────
-export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, StoreChange, WatchChange } from "@app-radar/shared/digest";
+export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, ControlRow, DigestTop, RivalPoint, StoreChange, WatchChange } from "@app-radar/shared/digest";
+export type { Priority, Relevance } from "@app-radar/shared/priority";
 
 // ───────── 机制 ─────────
 export type MechanismOpp = { id: number; name: string; verdict: string; title: string; kinds: string[]; countries: string[] };

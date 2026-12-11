@@ -7,6 +7,7 @@
  * 事件再归成机会、写卡片，见 opps.ts。
  */
 import { GENRES, opportunityEvents } from "@app-radar/shared";
+import { computeScorecard } from "@app-radar/shared/digest";
 import { sql } from "@app-radar/shared/orm";
 import { pgTextArray } from "../stages/scope.ts";
 import { log, recordStep, type RunCtx } from "./runner.ts";
@@ -175,6 +176,12 @@ export async function runChecks(ctx: RunCtx) {
     if (check.held) s.live_held++;
   }
   log("checks", `正式复核 ${s.checked} 个：站住 ${s.held}，没站住 ${s.faded}；今天的状态 ${s.live} 个，其中站住 ${s.live_held}`);
+  // 复核成绩和对照组（约 15 秒），算好存起来给本周页读
+  const sc = await computeScorecard(ctx.db);
+  await ctx.db.execute(sql`insert into insight_cache (key, value, computed_at) values ('scorecard', ${JSON.stringify(sc)}::jsonb, now())
+    on conflict (key) do update set value = excluded.value, computed_at = excluded.computed_at`);
+  const f = sc.scorecard.find((r) => r.verdict === "follow");
+  if (f) log("checks", `复核成绩：值得看 ${f.events} 个事件，还在榜 ${f.held}（对照组折算 ${f.baseHeld}），畅销榜更靠前 ${f.better}（对照组折算 ${f.baseBetter}）`);
   await recordStep(ctx, "checks", started, s, "ok");
   return s;
 }

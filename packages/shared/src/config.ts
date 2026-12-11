@@ -80,7 +80,8 @@ export const ConfigSchema = z.object({
     // 写机会卡片固定用的订阅和模型（命令行 --cards-provider / --model-cards 可覆盖）
     card_writer: z.object({ provider: z.enum(["claude", "cursor", "codex"]), model: z.string().optional() }).default({ provider: "claude", model: "sonnet" }),
     // 你自己的情况，写进机会卡片的输入
-    owner: z.object({ no_go: z.array(z.string()) }).default({ no_go: [] }),
+    // no_go：不做的领域；project：正在做的产品（和竞品名单一起用来判断机会和你的关系）
+    owner: z.object({ no_go: z.array(z.string()), project: z.string().default("") }).default({ no_go: [], project: "" }),
     // 每周摘要：邮件和通知里的网站地址（收件人在环境变量 DIGEST_EMAIL，不进仓库）
     digest: z.object({ site_url: z.string().url() }).default({ site_url: "https://app-radar-ers.pages.dev" }),
     // 定时自动运行（pnpm insights auto，由 launchd 每 30 分钟触发）

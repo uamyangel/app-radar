@@ -3,8 +3,10 @@
  *   1. 搜索词（调 AI，每个机会一次，之后不改）：每国 1–2 个用户会在商店里搜的产品形态词
  *   2. 商店搜索（不调 AI）：iTunes Search API 每个词最多返回 200 个；只留和成员同主品类的（排除游戏），
  *      数首发在过去 12 个月内的有几个、其中几个评分过 100 / 1000，记下评分最多的老产品和跑出来的新 App
+ *   3. 相关性（调 AI，每个分母一次）：同主品类的搜索结果里仍混着只沾边的 App（搜「静音相机」会出录屏工具），
+ *      把过去 12 个月的新 App 和评分过 1000 的老 App 交给模型挑出同一类产品，只在这些里面重算分母
  * 只做值得看和观察的机会；每个机会每国每 7 天最多查一次。搜索接口限流约每分钟 20 次，按 3 秒一次排队。
- * 局限：搜索结果是 Apple 按相关度挑的前 200 个，同类 App 多于 200 个时只是下限；评分数是这个国家的。
+ * 局限：搜索结果是 Apple 按相关度挑的前 200 个，某个词搜满 200 个时（capped）实际同类更多；评分数是这个国家的。
  */
 import { opportunityMarkets } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
@@ -37,9 +39,19 @@ const SearchResults = z.object({
   results: z.array(z.object({
     trackId: z.number(), trackName: z.string(), primaryGenreId: z.number().optional(), releaseDate: z.string().optional(),
     userRatingCount: z.number().optional(), price: z.number().optional(), currency: z.string().optional(), kind: z.string().optional(),
+    description: z.string().optional(), artistName: z.string().optional(),
   }).passthrough()),
 });
-type Hit = { appId: number; name: string; genre: number | null; released: string | null; ratings: number; price: number; currency: string | null };
+type Hit = { appId: number; name: string; genre: number | null; released: string | null; ratings: number; price: number; currency: string | null; desc?: string; developer?: string };
+export type Candidate = { appId: number; name: string; desc: string; developer: string; released: string | null; ratings: number; price: number; currency: string | null };
+const MAX_CANDIDATES = 150;
+
+const REL_SYSTEM = `你在判断 App Store 搜索结果里哪些 App 和一个「机会」是同一类产品。
+同一类 = 给同一群用户、用来做同一件事，用户会把它们放在一起比较、互相替代。名字或描述里只是沾边的不算：
+例如机会是「静音拍照相机」，通用相机、修图、录屏、清理工具都不算；机会是「AI 拍照记卡路里」，普通的运动记录、菜谱不算，手动记卡路里的算。
+输入：机会的标题和成员 App（作为例子），以及候选列表（id｜名称｜开发者｜描述开头）。
+只输出 JSON：{"ids":[同一类的候选 id]}，一个都没有就输出 {"ids":[]}`;
+const RelOut = z.object({ ids: z.array(z.coerce.number()) });
 
 export const searchUrl = (term: string, cc: string) =>
   `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=${cc}&entity=software&limit=200${cc === "jp" ? "&lang=ja_jp" : ""}`;
@@ -50,7 +62,43 @@ export function parseSearch(text: string): Hit[] {
     .map((r) => ({
       appId: r.trackId, name: r.trackName, genre: r.primaryGenreId ?? null, released: r.releaseDate?.slice(0, 10) ?? null,
       ratings: r.userRatingCount ?? 0, price: r.price ?? 0, currency: r.currency ?? null,
+      desc: (r.description ?? "").replace(/\s+/g, " ").slice(0, 90), developer: r.artistName ?? "",
     }));
+}
+
+/** 交给模型判断的候选：同主品类、去重后，过去 12 个月的新 App 和评分过 1000 的老 App，按评分从多到少最多 150 个 */
+export function candidatesOf(hits: Hit[], genres: Set<number>, today: string): Candidate[] {
+  const seen = new Set<number>();
+  const cutoff = cutoffOf(today);
+  return hits.filter((h) => h.genre !== GAMES && (genres.size === 0 || (h.genre !== null && genres.has(h.genre))))
+    .filter((h) => (seen.has(h.appId) ? false : (seen.add(h.appId), true)))
+    .filter((h) => (h.released !== null && h.released >= cutoff) || h.ratings >= 1000)
+    .sort((a, b) => b.ratings - a.ratings).slice(0, MAX_CANDIDATES)
+    .map((h) => ({ appId: h.appId, name: h.name, desc: h.desc ?? "", developer: h.developer ?? "", released: h.released, ratings: h.ratings, price: h.price, currency: h.currency }));
+}
+
+const cutoffOf = (today: string) => new Date(Date.parse(`${today}T00:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10);
+
+export type { Relevance } from "@app-radar/shared/priority";
+import type { Relevance } from "@app-radar/shared/priority";
+
+/** 只在模型认定的同一类里算分母 */
+export function relevanceOf(cands: Candidate[], ids: Set<number>, today: string, capped: boolean): Relevance {
+  const cutoff = cutoffOf(today);
+  const rel = cands.filter((c) => ids.has(c.appId));
+  const fresh = rel.filter((c) => c.released !== null && c.released >= cutoff);
+  const total = rel.reduce((n, c) => n + c.ratings, 0);
+  const sorted = [...rel].sort((a, b) => b.ratings - a.ratings);
+  const brief = ({ appId, name, released, ratings, price, currency }: Candidate) => ({ appId, name, released, ratings, price, currency });
+  return {
+    checked: cands.length,
+    new12m: fresh.length, new12m100: fresh.filter((c) => c.ratings >= 100).length, new12m1000: fresh.filter((c) => c.ratings >= 1000).length,
+    established: rel.filter((c) => c.ratings >= 1000 && !(c.released !== null && c.released >= cutoff)).length,
+    top3Share: total > 0 ? Math.round((sorted.slice(0, 3).reduce((n, c) => n + c.ratings, 0) / total) * 100) / 100 : null,
+    winners: fresh.filter((c) => c.ratings >= 100).sort((a, b) => b.ratings - a.ratings).slice(0, 5).map(brief),
+    leaders: sorted.slice(0, 3).map(brief),
+    capped,
+  };
 }
 
 /** 只留同主品类的（不排除就会混进大量无关 App），去重后算分母 */
@@ -58,7 +106,7 @@ export function marketOf(hits: Hit[], genres: Set<number>, today: string) {
   const seen = new Set<number>();
   const xs = hits.filter((h) => h.genre !== GAMES && (genres.size === 0 || (h.genre !== null && genres.has(h.genre))))
     .filter((h) => (seen.has(h.appId) ? false : (seen.add(h.appId), true)));
-  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10);
+  const cutoff = cutoffOf(today);
   const fresh = xs.filter((h) => h.released !== null && h.released >= cutoff);
   const brief = (h: Hit) => ({ appId: h.appId, name: h.name, released: h.released, ratings: h.ratings, price: h.price, currency: h.currency });
   return {
@@ -72,7 +120,7 @@ export function marketOf(hits: Hit[], genres: Set<number>, today: string) {
 
 export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
   const started = new Date();
-  const s = { terms_asked: 0, terms_saved: 0, markets: 0, searches: 0, failed: 0, left: 0 };
+  const s = { terms_asked: 0, terms_saved: 0, markets: 0, searches: 0, failed: 0, left: 0, labeled: 0, label_failed: 0 };
   const countries = ctx.countries;
 
   // 1. 搜索词
@@ -108,9 +156,11 @@ export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
     from opportunities o cross join unnest(${`{${countries.join(",")}}`}::text[]) cc(cc)
     join lateral (select max(detected_on) last from opportunity_events where opportunity_id = o.id) m on true
     where o.card->>'verdict' in ('follow', 'watch') and o.search_terms is not null
-      and not exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.country = cc.cc and k.checked_on > current_date - ${REFRESH_DAYS}::int)
+      and not exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.country = cc.cc and k.checked_on > current_date - ${REFRESH_DAYS}::int
+                        and k.candidates is not null)
     order by (o.card->>'verdict' = 'follow') desc, m.last desc, o.id, cc.cc`);
   const http = new HttpClient({ defaultIntervalMs: 3000, maxRetries: 3, timeoutMs: 30_000 });
+
   const [today] = await ctx.db.execute<{ d: string }>(sql`select (now() at time zone 'Asia/Shanghai')::date::text d`);
   for (const [k, x] of due.entries()) {
     const terms = x.terms[x.cc] ?? [];
@@ -118,23 +168,55 @@ export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
     if (s.searches + terms.length > opts.maxSearches) { s.left = due.length - k; break; }
     const hits: Hit[] = [];
     let ok = true;
+    let capped = false;
     for (const t of terms) {
       s.searches++;
       const r = await http.get(searchUrl(t, x.cc));
       if (!r.ok) { ok = false; s.failed++; log("market", `#${x.id} ${x.cc}「${t}」HTTP ${r.status}`); break; }
-      try { hits.push(...parseSearch(r.text)); } catch (e) { ok = false; s.failed++; log("market", `#${x.id} ${x.cc}「${t}」解析失败：${String(e).slice(0, 120)}`); break; }
+      try { const h = parseSearch(r.text); capped ||= h.length >= 200; hits.push(...h); } catch (e) { ok = false; s.failed++; log("market", `#${x.id} ${x.cc}「${t}」解析失败：${String(e).slice(0, 120)}`); break; }
     }
     if (!ok) continue;
-    const m = marketOf(hits, new Set(x.genres ?? []), today!.d);
-    await ctx.db.insert(opportunityMarkets).values({ opportunityId: x.id, country: x.cc, checkedOn: today!.d, terms, ...m })
+    const genres = new Set(x.genres ?? []);
+    const m = marketOf(hits, genres, today!.d);
+    const candidates = { capped, items: candidatesOf(hits, genres, today!.d) };
+    await ctx.db.insert(opportunityMarkets).values({ opportunityId: x.id, country: x.cc, checkedOn: today!.d, terms, ...m, candidates, relevance: null })
       .onConflictDoUpdate({
         target: [opportunityMarkets.opportunityId, opportunityMarkets.country, opportunityMarkets.checkedOn],
-        set: { terms, total: m.total, new12m: m.new12m, new12m100: m.new12m100, new12m1000: m.new12m1000, paid: m.paid, top: m.top, winners: m.winners },
+        set: { terms, total: m.total, new12m: m.new12m, new12m100: m.new12m100, new12m1000: m.new12m1000, paid: m.paid, top: m.top, winners: m.winners, candidates, relevance: null },
       });
+
     s.markets++;
     if (s.markets % 20 === 0) log("market", `分母 ${s.markets}/${due.length}（搜索 ${s.searches} 次）`);
   }
-  log("market", `搜索词新增 ${s.terms_saved} 个机会；分母 ${s.markets} 个（搜索 ${s.searches} 次，失败 ${s.failed}${s.left ? `，还剩 ${s.left} 个下次接着查` : ""}）`);
+  // 3. 相关性：有候选、还没判断的分母，几个一起并发问模型
+  const todo = await ctx.db.execute<{ id: number; cc: string; on: string; title: string; members: string | null; terms: string[]; candidates: { capped: boolean; items: Candidate[] } }>(sql`
+    select k.opportunity_id::float8 id, k.country cc, k.checked_on::text "on", o.card->>'title' title, k.terms, k.candidates,
+      (select string_agg(distinct a.name || coalesce(' — ' || a.subtitle, ''), '；') from opportunity_events e
+         join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id) members
+    from opportunity_markets k join opportunities o on o.id = k.opportunity_id
+    where k.candidates is not null and k.relevance is null
+    order by (o.card->>'verdict' = 'follow') desc, k.opportunity_id, k.country`);
+  let next = 0;
+  const label = async (k: (typeof todo)[number]) => {
+    const { capped, items } = k.candidates;
+    let ids = new Set<number>();
+    if (items.length > 0) {
+      const list = items.map((c) => `${c.appId}｜${c.name}｜${c.developer}｜${c.desc}`).join("\n");
+      const out = await ask(ctx, RelOut, REL_SYSTEM, `机会：${k.title}\n成员：${k.members ?? ""}\n搜索词：${k.terms.join("、")}\n候选：\n${list}`);
+      if (!out) { if (!ctx.stopped) s.label_failed++; return; }
+      const valid = new Set(items.map((c) => c.appId));
+      ids = new Set(out.ids.filter((id) => valid.has(id)));
+    }
+    const rel = relevanceOf(items, ids, k.on, capped);
+    await ctx.db.execute(sql`update opportunity_markets set relevance = ${JSON.stringify(rel)}::jsonb
+      where opportunity_id = ${k.id} and country = ${k.cc} and checked_on = ${k.on}::date`);
+    s.labeled++;
+    if (s.labeled % 20 === 0) log("market", `相关性 ${s.labeled}/${todo.length}（调用 ${ctx.calls}）`);
+  };
+  const worker = async () => { while (!ctx.stopped && next < todo.length) await label(todo[next++]!); };
+  await Promise.all(Array.from({ length: Math.min(Math.max(ctx.concurrency, 4), todo.length) }, worker));
+
+  log("market", `搜索词新增 ${s.terms_saved} 个机会；分母 ${s.markets} 个（搜索 ${s.searches} 次，失败 ${s.failed}${s.left ? `，还剩 ${s.left} 个下次接着查` : ""}）；相关性 ${s.labeled} 个，失败 ${s.label_failed}`);
   await recordStep(ctx, "market", started, s, ctx.stopped || s.left ? "partial" : "ok");
   return s;
 }

@@ -10,10 +10,13 @@
  */
 import { sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
+import { loadPriority } from "./priority.ts";
 
 export type DigestApp = { appId: number; country: string; name: string; iconUrl: string | null };
 export type DigestOpp = {
   id: number; name: string; verdict: string; title: string; reason: string; firstSeen: string; countries: string[]; apps: DigestApp[];
+  /** 程序算的先后分和依据（priority.ts） */
+  score: number | null; reasons: string[]; scaleText: string | null;
 };
 export type DigestJoin = { id: number; name: string; verdict: string; title: string; apps: (DigestApp & { kind: string; detectedOn: string })[] };
 export type DigestMove = {
@@ -24,18 +27,29 @@ export type DigestCheck = {
   eventId: number; oppId: number | null; oppTitle: string | null; app: DigestApp; kind: string; day: string; held: boolean;
   firstVerdict: string | null; detail: string;
 };
-export type ScoreRow = { verdict: string; events: number; live: number; liveHeld: number; formal: number; formalHeld: number };
+/**
+ * 复核成绩的一行：按事件第一次上卡片时的结论分组。held = 今天还在榜（付费新品：付费榜前 25 或畅销榜前 100；起量：畅销榜前 100），
+ * better = 今天畅销榜名次比触发那天靠前（含新进）。base* 是同期对照组按这一组的事件类型比例折算出来的期望值。
+ */
+export type ScoreRow = { verdict: string; events: number; held: number; better: number; baseHeld: number | null; baseBetter: number | null; formal: number; formalHeld: number };
+/** 对照组：触发那天同一国家、同一名次段、同样上架时长，但没触发事件的 App */
+export type ControlRow = { kind: string; n: number; held: number; better: number };
+/** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
+export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; apps: DigestApp[] };
+export type RivalPoint = { text: string; appIds: number[] };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
-export type WatchChange = { app: DigestApp; kind: "version" | "rank" | "store"; at: string; text: string; countries: string[] };
+export type WatchChange = { app: DigestApp; kind: "model" | "version" | "rank" | "store"; at: string; text: string; countries: string[] };
 export type WeekDigest = {
   from: string; to: string; days: number;
   lead: string | null; leadWeek: string | null;
-  newOpps: DigestOpp[]; newSkips: number;
+  top: DigestTop[];
+  newOpps: DigestOpp[]; newSkips: number; newNoGo: number;
   joined: DigestJoin[];
   moves: DigestMove[];
   checks: DigestCheck[];
-  scorecard: ScoreRow[];
+  scorecard: ScoreRow[]; control: ControlRow[];
+  rivals: { week: string; points: RivalPoint[] } | null;
   pricing: StoreChange[];
   watch: WatchChange[];
   mechanisms: { builtOn: string | null; count: number };
@@ -56,12 +70,16 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   const from = r?.from ?? to;
 
   // ── 新机会：最早的事件在 (from, to] 里被发现
-  const newOppRows = await db.execute<{ id: number; name: string; verdict: string; title: string; reason: string; firstSeen: string }>(sql`
+  const allNewRows = await db.execute<{ id: number; name: string; verdict: string; title: string; reason: string; firstSeen: string; noGo: string | null }>(sql`
     with f as (select opportunity_id id, min(detected_on) d from opportunity_events where opportunity_id is not null group by 1)
-    select o.id::float8 id, o.name, o.card->>'verdict' verdict, o.card->>'title' title, o.card->>'verdict_reason' reason, f.d::text "firstSeen"
+    select o.id::float8 id, o.name, o.card->>'verdict' verdict, o.card->>'title' title, o.card->>'verdict_reason' reason, f.d::text "firstSeen",
+           o.fit->>'noGo' "noGo"
     from opportunities o join f on f.id = o.id
     where o.card is not null and f.d > ${from}::date and f.d <= ${to}::date
     order by (o.card->>'verdict' = 'follow') desc, f.d desc, o.id desc`);
+  // 你不做的领域不进本周页（机制页里还会用到）
+  const newNoGo = allNewRows.filter((o) => o.noGo && o.verdict !== "skip").length;
+  const newOppRows = allNewRows.filter((o) => !o.noGo);
   const newSkips = newOppRows.filter((o) => o.verdict === "skip").length;
   const shownOpps = newOppRows.filter((o) => o.verdict !== "skip");
 
@@ -71,7 +89,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
            a.name "appName", a.icon_url "iconUrl", e.kind, e.detected_on::text "detectedOn"
     from opportunity_events e join opportunities o on o.id = e.opportunity_id
     join apps a on a.app_id = e.app_id and a.country = e.country
-    where e.detected_on > ${from}::date and e.detected_on <= ${to}::date and o.card->>'verdict' in ('follow', 'watch')
+    where e.detected_on > ${from}::date and e.detected_on <= ${to}::date and o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null
     order by e.detected_on desc`);
   const newIds = new Set(newOppRows.map((o) => o.id));
   const appsOf = async (oppIds: number[]) => oppIds.length === 0 ? [] : db.execute<DigestApp & { oppId: number }>(sql`
@@ -82,7 +100,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   const newOpps: DigestOpp[] = shownOpps.map((o) => {
     const as = oppApps.filter((a) => a.oppId === o.id).map(({ oppId: _, ...a }) => a);
     const countries = [...new Set(joinRows.filter((j) => j.oppId === o.id).map((j) => j.country).concat(as.map((a) => a.country)))];
-    return { ...o, countries, apps: as.slice(0, 4) };
+    return { ...o, countries, apps: as.slice(0, 4), score: null, reasons: [], scaleText: null };
   });
   const joinedMap = new Map<number, DigestJoin>();
   for (const j of joinRows.filter((x) => !newIds.has(x.oppId))) {
@@ -108,7 +126,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
            b.opportunity_id is not null had
     from now_ n join opportunities o on o.id = n.opportunity_id
     left join before b on b.opportunity_id = n.opportunity_id and b.country = n.country
-    where o.card->>'verdict' in ('follow', 'watch') and o.id <> all(${ids(freshIds)}::bigint[])`);
+    where o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null and o.id <> all(${ids(freshIds)}::bigint[])`);
   const moves: DigestMove[] = [];
   for (const m of moveRows) {
     // 那天还没有数据（采集从 11-20 开始、或机会的事件还没出现）就不比，免得全显示成「榜外 → #x」
@@ -154,13 +172,9 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     kind: x.kind, day: x.day, held: x.c.held === true, firstVerdict: x.firstVerdict, detail: checkDetail(x.kind, x.c),
   }));
 
-  // ── 复核成绩：按卡片第一次给的结论
-  const scorecard = await db.execute<ScoreRow>(sql`
-    select first_verdict verdict, count(*)::int events,
-           count(live)::int live, count(*) filter (where (live->>'held')::boolean)::int "liveHeld",
-           count(*) filter (where checks ? '30')::int formal, count(*) filter (where (checks->'30'->>'held')::boolean)::int "formalHeld"
-    from opportunity_events where first_verdict is not null group by 1
-    order by array_position(array['follow','watch','skip'], first_verdict)`);
+  // ── 复核成绩：按卡片第一次给的结论，和同期对照组比（computeScorecard，复核步骤每天算好存进 insight_cache）
+  const [cached] = await db.execute<{ value: { scorecard: ScoreRow[]; control: ControlRow[] } }>(sql`select value from insight_cache where key = 'scorecard'`);
+  const { scorecard, control } = cached?.value ?? { scorecard: [], control: [] };
 
   // ── 定价和定位变化：机会相关 App 和追踪名单，第一次抓到的那行不算变化
   const watchPairs = opts.watch.flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
@@ -185,7 +199,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   // ── 竞品：新版本、名次大幅变化
   if (watchPairs.length) {
     const vers = await db.execute<{ appId: number; country: string; name: string; iconUrl: string | null; version: string; at: string; notes: string | null }>(sql`
-      select v.app_id::float8 "appId", v.country, a.name, a.icon_url "iconUrl", v.version, v.first_seen::text at, left(v.release_notes, 140) notes
+      select v.app_id::float8 "appId", v.country, a.name, a.icon_url "iconUrl", v.version, v.first_seen::text at, left(v.release_notes, 600) notes
       from app_versions v join apps a on a.app_id = v.app_id and a.country = v.country
       where ${sql.raw(`(v.app_id, v.country) in (${watchPairs.join(",")})`)} and v.first_seen > ${from}::date and v.first_seen <= ${to}::date
         and exists (select 1 from app_versions w where w.app_id = v.app_id and w.country = v.country and w.first_seen < v.first_seen)
@@ -195,12 +209,16 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     const byVer = new Map<string, (typeof vers)[number][]>();
     for (const v of vers) byVer.set(`${v.appId}|${v.version}`, [...(byVer.get(`${v.appId}|${v.version}`) ?? []), v]);
     for (const g of byVer.values()) {
-      const v = [...g].sort((a, b) => pref(a.country) - pref(b.country))[0]!;
+      // 每个国家的更新说明都看：有一个提到收费方式就算改收费；全是修 bug 的不列
+      const kinds = g.map((x) => notesKind(x.notes));
+      if (kinds.every((k) => k === "trivial")) continue;
+      const model = kinds.indexOf("model");
+      const v = model >= 0 ? g[model]! : [...g].sort((a, b) => pref(a.country) - pref(b.country))[0]!;
       const at = g.map((x) => x.at).sort()[0]!;
-      watch.push({ app: { appId: v.appId, country: v.country, name: v.name, iconUrl: v.iconUrl }, kind: "version", at, countries: g.map((x) => x.country).sort((a, b) => pref(a) - pref(b)),
-        text: `新版本 ${v.version}${v.notes ? `：${v.notes.replace(/\s+/g, " ")}` : ""}` });
+      watch.push({ app: { appId: v.appId, country: v.country, name: v.name, iconUrl: v.iconUrl }, kind: model >= 0 ? "model" : "version", at, countries: g.map((x) => x.country).sort((a, b) => pref(a) - pref(b)),
+        text: model >= 0 ? `提到收费或付费页 · 新版本 ${v.version}：${modelSnippet(v.notes, 140)}` : `新版本 ${v.version}${v.notes ? `：${v.notes.replace(/\s+/g, " ")}` : ""}` });
     }
-    const ranks = await db.execute<{ appId: number; country: string; name: string; iconUrl: string | null; genre: number | null; chart: string | null; rk: number | null; rk0: number | null }>(sql`
+    const ranks = await db.execute<{ appId: number; country: string; name: string; iconUrl: string | null; genre: number | null; chart: string | null; rk: number | null; rk0: number | null; rc: number | null; rc7: number | null }>(sql`
       with w(app_id, country) as (values ${sql.raw(watchPairs.join(","))}),
       best as (
         select w.app_id, w.country, cs.snapshot_date d, cs.genre_id, cs.chart_type, u.rk::int rk,
@@ -208,7 +226,9 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
         from w join chart_snapshots cs on cs.country = w.country and cs.genre_id <> 0
           and cs.snapshot_date in (${to}::date, ${to}::date - ${days}::int)
         cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk) where u.app_id = w.app_id)
-      select w.app_id::float8 "appId", w.country, a.name, a.icon_url "iconUrl", nb.genre_id genre, nb.chart_type chart, nb.rk,
+      select w.app_id::float8 "appId", w.country, a.name, a.icon_url "iconUrl", nb.genre_id genre, nb.chart_type chart, nb.rk, a.rating_count rc,
+             a.rating_count - (select x.rating_count from app_rating_daily x where x.app_id = w.app_id and x.country = w.country
+                                 and x.snapshot_date between ${to}::date - 10 and ${to}::date - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) rc7,
              (select b.rk from best b where b.app_id = w.app_id and b.country = w.country and b.d = ${to}::date - ${days}::int
                 and b.genre_id = coalesce(nb.genre_id, b.genre_id) and b.chart_type = coalesce(nb.chart_type, b.chart_type) order by b.rk limit 1) rk0
       from w join apps a on a.app_id = w.app_id and a.country = w.country
@@ -216,18 +236,45 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     for (const x of ranks) {
       const app = { appId: x.appId, country: x.country, name: x.name, iconUrl: x.iconUrl };
       const where = x.genre !== null ? `${opts.genreName(x.genre)}${CHART[x.chart ?? ""] ?? ""}` : "品类榜";
-      if (x.rk !== null && (x.rk0 === null || x.rk0 - x.rk >= 10)) watch.push({ app, kind: "rank", at: to, countries: [x.country], text: `${where} ${x.rk0 === null ? "榜外" : `#${x.rk0}`} → #${x.rk}` });
-      else if (x.rk0 !== null && (x.rk === null || x.rk - x.rk0 >= 20)) watch.push({ app, kind: "rank", at: to, countries: [x.country], text: `${where} #${x.rk0} → ${x.rk === null ? "榜外" : `#${x.rk}`}` });
+      // 名次旁边写评分量：评分很少时，名次靠前也可能只是几单
+      const vol = x.rc !== null ? `（评分 ${x.rc.toLocaleString()}${x.rc7 !== null ? `，近 7 天 +${x.rc7}` : ""}）` : "";
+      if (x.rk !== null && (x.rk0 === null || x.rk0 - x.rk >= 10)) watch.push({ app, kind: "rank", at: to, countries: [x.country], text: `${where} ${x.rk0 === null ? "榜外" : `#${x.rk0}`} → #${x.rk}${vol}` });
+      else if (x.rk0 !== null && (x.rk === null || x.rk - x.rk0 >= 20)) watch.push({ app, kind: "rank", at: to, countries: [x.country], text: `${where} #${x.rk0} → ${x.rk === null ? "榜外" : `#${x.rk}`}${vol}` });
     }
   }
-  watch.sort((a, b) => b.at.localeCompare(a.at));
+  // 改收费方式的在最前，其余按时间
+  watch.sort((a, b) => (a.kind === "model" ? 0 : 1) - (b.kind === "model" ? 0 : 1) || b.at.localeCompare(a.at));
 
   const [mech] = await db.execute<{ builtOn: string | null; count: number }>(sql`select max(built_on)::text "builtOn", count(*)::int count from mechanisms`);
-  const [lead] = await db.execute<{ lead: string; week: string }>(sql`select lead, week_start::text week from digests order by week_start desc limit 1`);
+  const [lead] = await db.execute<{ lead: string; week: string; rivals: RivalPoint[] | null }>(sql`select lead, week_start::text week, rivals from digests order by week_start desc limit 1`);
+
+  // ── 先看这 3 个：这段时间新出现、有新成员或在上升的机会，按 priority 排
+  const why = new Map<number, string>();
+  for (const o of shownOpps) why.set(o.id, `${o.firstSeen.slice(5)} 新出现`);
+  for (const j of joinedMap.values()) if (!why.has(j.id)) why.set(j.id, `新成员 ${j.apps.map((a) => a.name).slice(0, 2).join("、")}`);
+  for (const m of moves) if (m.direction === "up" && !why.has(m.id)) why.set(m.id, m.text);
+  const prio = await loadPriority(db, [...why.keys()], opts.genreName);
+  for (const o of newOpps) {
+    const p = prio.get(o.id);
+    if (p) Object.assign(o, { score: p.score, reasons: p.reasons, scaleText: p.scaleText });
+  }
+  newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  const topApps = await appsOf(topIds);
+  const titles = new Map<number, { title: string; verdict: string }>();
+  for (const o of shownOpps) titles.set(o.id, o);
+  for (const j of joinedMap.values()) titles.set(j.id, j);
+  for (const m of moves) titles.set(m.id, m);
+  const top: DigestTop[] = topIds.map((id) => {
+    const p = prio.get(id)!;
+    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!,
+      apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
+  });
 
   return {
     from, to, days, lead: lead?.lead ?? null, leadWeek: lead?.week ?? null,
-    newOpps, newSkips, joined, moves: moves.slice(0, 20), checks, scorecard, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
+    top, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
+    rivals: lead?.rivals?.length ? { week: lead.week, points: lead.rivals } : null,
     mechanisms: { builtOn: mech?.builtOn ?? null, count: mech?.count ?? 0 },
   };
 }
@@ -262,4 +309,86 @@ function checkDetail(kind: string, c: Record<string, unknown>): string {
   }
   if (c.dropped) return "查不到评分数据";
   return c.per_day_since !== null && c.per_day_since !== undefined ? `触发以来日均 +${c.per_day_since} 条评分` : "没有评分数据";
+}
+
+/** 更新说明：提到收费方式（转免费、订阅、买断、改价）的是 model；只有修 bug、优化体验的是 trivial */
+const MODEL_RE = /(now free|free to use|completely free|no (more )?subscription|subscription|lifetime|one[- ]time (purchase|payment)|pricing|price|paywall|免费使用|改为免费|订阅|买断|终身|永久版|价格|降价|涨价|無料|サブスク|買い切り|価格|値下げ|値上げ|料金)/i;
+const TRIVIAL_RE = /^[\s•·\-*]*((minor )?bug ?fix(es)?( and (performance |stability )?improvements)?|(performance|stability) improvements|修复(了)?(一些)?(已知)?(问题|bug|缺陷)|优化(了)?(产品)?(使用)?(体验|性能)|性能优化|不具合(の)?修正|軽微な(不具合の)?修正|パフォーマンスの改善)[\s,，。.、；;和及与&and修复优化已知问题体验性能提升改进]*$/i;
+/** 更新说明里提到收费的那一段（前后各留一点），整段太长时只看开头会错过 */
+export function modelSnippet(notes: string | null, width = 90): string {
+  const t = (notes ?? "").replace(/\s+/g, " ").trim();
+  const m = MODEL_RE.exec(t);
+  if (!m) return t.slice(0, width);
+  const start = Math.max(0, m.index - Math.floor(width / 3));
+  return `${start > 0 ? "…" : ""}${t.slice(start, start + width)}${start + width < t.length ? "…" : ""}`;
+}
+export function notesKind(notes: string | null): "model" | "trivial" | "normal" {
+  const t = (notes ?? "").trim();
+  if (!t) return "trivial";
+  if (MODEL_RE.test(t)) return "model";
+  return t.length <= 80 && TRIVIAL_RE.test(t.replace(/\s+/g, " ")) ? "trivial" : "normal";
+}
+
+/**
+ * 复核成绩：每个满 7 天的事件，看今天还在不在榜、畅销榜名次比触发那天有没有更靠前；
+ * 对照组取触发那天同一国家里，同样名次段（付费新品：品类付费榜前 10 或畅销榜前 50；起量：品类畅销榜前 100）、
+ * 同样上架时长（付费新品 7–120 天；起量 14–730 天、评分 ≥300）但从没触发过事件的 App，用同一把尺子量。
+ * 事件站住率不比对照组高，说明「被选出来」本身没有多带信息；值得看不比观察高，说明卡片的分档没有多带信息。
+ */
+export async function computeScorecard(db: Db): Promise<{ scorecard: ScoreRow[]; control: ControlRow[] }> {
+  const rows = await db.execute<{ grp: string; kind: string; n: number; held: number; better: number; formal: number; formalHeld: number }>(sql`
+    with t as (select max(snapshot_date) t from chart_snapshots),
+    ev as (select e.app_id, e.country, e.kind, e.detected_on d, e.first_verdict v, e.checks
+           from opportunity_events e, t where e.first_verdict is not null and e.detected_on <= t.t - 7),
+    dates as (select distinct country, d from ev union select distinct country, (select t from t) from ev),
+    pos as (
+      select cs.country, cs.snapshot_date d, u.app_id,
+             min(u.rk) filter (where cs.chart_type = 'grossing')::int g, min(u.rk) filter (where cs.chart_type = 'paid')::int p
+      from chart_snapshots cs join dates on dates.country = cs.country and dates.d = cs.snapshot_date
+      cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
+      where cs.genre_id <> 0 and cs.chart_type in ('grossing', 'paid')
+      group by 1, 2, 3),
+    evx as (
+      select ev.v grp, ev.kind, th.g g0, nw.g g1, nw.p p1, ev.checks from ev
+      left join pos th on th.country = ev.country and th.d = ev.d and th.app_id = ev.app_id
+      left join pos nw on nw.country = ev.country and nw.d = (select t from t) and nw.app_id = ev.app_id),
+    ctl as (
+      select distinct k.kind, th.country, th.d, th.app_id, th.g g0, nw.g g1, nw.p p1
+      from (select distinct kind, country, d from ev) k
+      join pos th on th.country = k.country and th.d = k.d
+      join apps a on a.app_id = th.app_id and a.country = th.country
+      left join pos nw on nw.country = th.country and nw.d = (select t from t) and nw.app_id = th.app_id
+      where not exists (select 1 from opportunity_events x where x.app_id = th.app_id and x.country = th.country)
+        and ((k.kind = 'paid_new' and (th.p <= 10 or th.g <= 50) and a.release_date::date between k.d - 120 and k.d - 7)
+          or (k.kind = 'rising' and th.g <= 100 and a.release_date::date between k.d - 730 and k.d - 14 and a.rating_count >= 300))),
+    all_ as (
+      select grp, kind, g0, g1, p1, checks from evx
+      union all select 'control', kind, g0, g1, p1, null from ctl)
+    select grp, kind, count(*)::int n,
+      count(*) filter (where case when kind = 'paid_new' then coalesce(p1 <= 25, false) or coalesce(g1 <= 100, false) else coalesce(g1 <= 100, false) end)::int held,
+      count(*) filter (where g1 is not null and (g0 is null or g1 < g0))::int better,
+      count(*) filter (where checks ? '30')::int formal, count(*) filter (where (checks->'30'->>'held')::boolean)::int "formalHeld"
+    from all_ group by 1, 2`);
+  const control: ControlRow[] = rows.filter((r) => r.grp === "control").map((r) => ({ kind: r.kind, n: r.n, held: r.held, better: r.better }));
+  const rate = (kind: string, k: "held" | "better") => {
+    const c = control.find((x) => x.kind === kind);
+    return c && c.n > 0 ? c[k] / c.n : null;
+  };
+  const scorecard: ScoreRow[] = ["follow", "watch", "skip"].map((v) => {
+    const rs = rows.filter((r) => r.grp === v);
+    const n = rs.reduce((a, r) => a + r.n, 0);
+    // 对照组的期望值：按这一组里两类事件的比例加权
+    const expect = (k: "held" | "better") => {
+      if (n === 0) return null;
+      let e = 0;
+      for (const r of rs) { const c = rate(r.kind, k); if (c === null) return null; e += (r.n / n) * c; }
+      return Math.round(e * n * 10) / 10;
+    };
+    return {
+      verdict: v, events: n, held: rs.reduce((a, r) => a + r.held, 0), better: rs.reduce((a, r) => a + r.better, 0),
+      baseHeld: expect("held"), baseBetter: expect("better"),
+      formal: rs.reduce((a, r) => a + r.formal, 0), formalHeld: rs.reduce((a, r) => a + r.formalHeld, 0),
+    };
+  }).filter((r) => r.events > 0);
+  return { scorecard, control };
 }

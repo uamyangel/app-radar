@@ -400,6 +400,8 @@ export const opportunities = pgTable("opportunities", {
   createdAt: ts("created_at").notNull(),
   // 市场分母用的商店搜索词，按国家：{ us: [...], jp: [...], cn: [...] }（market 步骤由模型给出，之后不改）
   searchTerms: jsonb("search_terms").$type<Record<string, string[]>>(),
+  // 和你的关系（fit 步骤，模型判断）：noGo 落在哪个不做的领域（没有为 null），near 是否和你正在做的项目（竞品名单）同一群用户
+  fit: jsonb("fit").$type<{ noGo: string | null; near: boolean; at: string }>(),
 });
 
 /**
@@ -443,6 +445,10 @@ export const opportunityMarkets = pgTable(
     // 评分最多的几个（老大们）和过去 12 个月跑出来的新 App：[{ appId, name, released, ratings, price, currency }]
     top: jsonb("top").notNull(),
     winners: jsonb("winners").notNull(),
+    // { capped: 有词搜满 200 个，items: 搜索结果里过去 12 个月的新 App 和评分过 1000 的老 App（同主品类，最多 150 个） }
+    candidates: jsonb("candidates"),
+    // 模型判断其中哪些是同一类产品之后重算的分母（见 market.ts 的 relevanceOf）；为 null 表示还没判断
+    relevance: jsonb("relevance"),
   },
   (t) => [primaryKey({ columns: [t.opportunityId, t.country, t.checkedOn] })],
 );
@@ -475,7 +481,39 @@ export const digests = pgTable("digests", {
   createdAt: ts("created_at").notNull(),
   emailedAt: ts("emailed_at"),
   notifiedAt: ts("notified_at"),
+  // 竞品结论（Sonnet）：[{ text, appIds }]
+  rivals: jsonb("rivals"),
 });
+
+/** 算得慢、每天只变一次的结果（复核成绩的对照组要扫约 15 秒），由流水线算好存在这里，网页直接读 */
+export const insightCache = pgTable("insight_cache", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  computedAt: ts("computed_at").notNull(),
+});
+
+/** 本机通知去重：同一件事只推一次（竞品冲进前 10、改收费方式） */
+export const alertsSent = pgTable("alerts_sent", {
+  key: text("key").primaryKey(),
+  text: text("text").notNull(),
+  sentAt: ts("sent_at").notNull(),
+});
+
+/** 品类规模参照：每国每品类，畅销榜和付费榜各名次段的 App 近 7 天新增评分中位数（只留最新一天） */
+export const categoryScale = pgTable(
+  "category_scale",
+  {
+    country: text("country").notNull(),
+    genreId: integer("genre_id").notNull(),
+    snapshotDate: date("snapshot_date").notNull(),
+    grossing10: integer("grossing_10"), // 畅销榜前 10
+    grossing50: integer("grossing_50"), // 畅销榜 11–50
+    grossing100: integer("grossing_100"), // 畅销榜 51–100
+    paid10: integer("paid_10"), // 付费榜前 10
+    paid50: integer("paid_50"), // 付费榜 11–50
+  },
+  (t) => [primaryKey({ columns: [t.country, t.genreId] })],
+);
 
 /** 商店页字段的变化历史（副标题、内购、价格）：第一次抓到和每次变化各记一行。这些历史以后补不回来 */
 export const appStoreChanges = pgTable(

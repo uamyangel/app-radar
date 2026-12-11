@@ -9,7 +9,8 @@
     "./orm": "./src/orm.ts",
     "./topics": "./src/topics.ts",
     "./needs": "./src/needs.ts",
-    "./digest": "./src/digest.ts"
+    "./digest": "./src/digest.ts",
+    "./priority": "./src/priority.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

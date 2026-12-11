@@ -1,11 +1,13 @@
+import { GENRES } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
+import { loadPriority } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
 import type { OppCard, OppDaily, OppIncumbent, OppMarket, OppMember, OppQuote, OppRow, OppShowcase, OppsResp, StoreInfo } from "../_lib/types.ts";
 
 const Q = z.object({
-  // follow 值得看 / watch 观察 / skip 噪声：卡片的结论；pending：还没写卡片；liked：你标了有用的
-  view: z.enum(["follow", "watch", "skip", "pending", "liked"]).default("follow"),
+  // follow 值得看 / watch 观察 / skip 噪声：卡片的结论；pending：还没写卡片；liked：你标了有用的；nogo：你不做的领域
+  view: z.enum(["follow", "watch", "skip", "pending", "liked", "nogo"]).default("follow"),
   // 只看这几个机会（本周页、机制页链过来）
   ids: z.string().regex(/^\d+(,\d+){0,99}$/).optional().transform((s) => s?.split(",").map(Number)),
 });
@@ -17,16 +19,20 @@ const ids = (xs: (number | string)[]) => `{${xs.join(",")}}`;
 /** 机会（docs/opportunity-method.md）：事件按「同一群用户、同一种产品形态」归成机会，跨国家，一个机会一张卡片 */
 export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
   const [counts] = await db.execute<OppsResp["counts"]>(sql`
-    select count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch,
+    select count(*) filter (where card->>'verdict' = 'follow' and fit->>'noGo' is null)::int follow,
+           count(*) filter (where card->>'verdict' = 'watch' and fit->>'noGo' is null)::int watch,
            count(*) filter (where card->>'verdict' = 'skip')::int skip, count(*) filter (where card is null)::int pending,
-           (select count(*) from opportunity_feedback where verdict = 'up')::int liked
+           (select count(*) from opportunity_feedback where verdict = 'up')::int liked,
+           count(*) filter (where card->>'verdict' in ('follow', 'watch') and fit->>'noGo' is not null)::int nogo
     from opportunities o where exists (select 1 from opportunity_events e where e.opportunity_id = o.id)`);
   const viewCond = q.ids ? sql`o.id = any(${ids(q.ids)}::bigint[])`
     : q.view === "pending" ? sql`o.card is null`
     : q.view === "liked" ? sql`f.verdict = 'up'`
-    : sql`o.card->>'verdict' = ${q.view}`;
-  const opps = await db.execute<{ id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null; feedback: OppRow["feedback"] }>(sql`
-    select o.id::float8 id, o.name, m.last::text "lastDetected", o.card, to_char(o.card_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') "cardAt",
+    : q.view === "nogo" ? sql`o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is not null`
+    : q.view === "skip" ? sql`o.card->>'verdict' = 'skip'`
+    : sql`o.card->>'verdict' = ${q.view} and o.fit->>'noGo' is null`;
+  const opps = await db.execute<{ id: number; name: string; lastDetected: string; card: OppCard | null; cardAt: string | null; feedback: OppRow["feedback"]; fit: OppRow["fit"] }>(sql`
+    select o.id::float8 id, o.name, m.last::text "lastDetected", o.card, to_char(o.card_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') "cardAt", o.fit,
            case when f.opportunity_id is null then null else json_build_object('verdict', f.verdict, 'note', f.note,
              'updatedAt', to_char(f.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) end feedback
     from opportunities o
@@ -34,7 +40,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     left join opportunity_feedback f on f.opportunity_id = o.id
     where ${viewCond}
     order by m.last desc, m.n desc, o.id limit 200`);
-  const empty = { follow: 0, watch: 0, skip: 0, pending: 0, liked: 0 };
+  const empty = { follow: 0, watch: 0, skip: 0, pending: 0, liked: 0, nogo: 0 };
   if (opps.length === 0) return { counts: counts ?? empty, rows: [] };
   const oppIds = opps.map((o) => o.id);
 
@@ -70,7 +76,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     order by snapshot_date`);
   const markets = await db.execute<OppMarket & { oppId: number }>(sql`
     select distinct on (opportunity_id, country) opportunity_id::float8 "oppId", country, checked_on::text "checkedOn", terms, total,
-           new_12m "new12m", new_12m_100 "new12m100", new_12m_1000 "new12m1000", paid, top, winners
+           new_12m "new12m", new_12m_100 "new12m100", new_12m_1000 "new12m1000", paid, top, winners, relevance
     from opportunity_markets where opportunity_id = any(${ids(oppIds)}::bigint[]) order by opportunity_id, country, checked_on desc`);
 
   // 老大：优先用机会成员所在国家的数据
@@ -87,6 +93,9 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country
     where r.review_id = any(${ids(quoteIds)}::text[])`);
   const quoteOf = new Map(quotes.map((x) => [x.id, x]));
+
+  // 先后：程序算的分和依据（不做的领域、噪声不排）
+  const prio = await loadPriority(db, oppIds, (id) => GENRES[id]?.zh ?? String(id));
 
   const rows: OppRow[] = opps.map((o) => {
     const ms = members.filter((m) => m.oppId === o.id).map(({ oppId: _, ...m }) => m);
@@ -106,12 +115,15 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     const inc = incAll.find((r) => countries.includes(r.country)) ?? incAll[0] ?? null;
     const incumbent = inc ? { ...inc, store: storeOf(inc.appId, inc.country) } : null;
     return {
-      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card, cardAt: o.cardAt, feedback: o.feedback,
+      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card, cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,
+      priority: prio.get(o.id) ?? null,
       showcase, incumbent, members: ms,
       daily: daily.filter((d) => d.oppId === o.id).map(({ oppId: _, ...d }) => d),
       markets: markets.filter((m) => m.oppId === o.id).map(({ oppId: _, ...m }) => m),
       quotes: (o.card?.quote_ids ?? []).map((id) => quoteOf.get(id)).filter((x): x is OppQuote => !!x),
     };
   });
+  // 值得看、观察按先后排；其他视图保持最近冒头的在前
+  if (q.view === "follow" || q.view === "watch" || q.ids) rows.sort((a, b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
   return { counts: counts ?? empty, rows };
 }, { cache: false }); // 带你的标注，标完要立刻看到

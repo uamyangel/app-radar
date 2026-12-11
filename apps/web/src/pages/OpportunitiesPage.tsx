@@ -8,9 +8,9 @@ import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtPrice } from "../lib/format.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
 
-type View = OppVerdict | "pending";
-const VIEWS: View[] = ["follow", "watch", "skip", "pending"];
-const VIEW_TEXT: Record<View, string> = { follow: "值得看", watch: "观察", skip: "噪声", pending: "待分析" };
+type View = OppVerdict | "pending" | "nogo";
+const VIEWS: View[] = ["follow", "watch", "skip", "nogo", "pending"];
+const VIEW_TEXT: Record<View, string> = { follow: "值得看", watch: "观察", skip: "噪声", nogo: "不做的领域", pending: "待分析" };
 const CC: Record<string, string> = { us: "美", jp: "日", cn: "中" };
 const CHART: Record<string, string> = { free: "免费", paid: "付费", grossing: "畅销" };
 const KIND_TEXT: Record<string, string> = { rising: "起量且赚钱", paid_new: "付费新品" };
@@ -40,7 +40,7 @@ export function OpportunitiesPage({ search }: { meta: MetaResp; search: string }
       <div className="mt-4 flex flex-wrap items-center gap-1">
         {only ? (
           <a href="/opps" onClick={onLinkClick} className="h-8 rounded-md px-1 text-sm leading-8 text-ink-2 hover:text-ink">← 全部机会</a>
-        ) : VIEWS.map((x) => (x === "pending" && !res.data?.counts.pending ? null : (
+        ) : VIEWS.map((x) => ((x === "pending" || x === "nogo") && !res.data?.counts[x] ? null : (
           <button key={x} className={tab(view === x)} onClick={() => navigate(`/opps?${qs({ view: x === "follow" ? null : x })}`, { replace: true })}>
             {VIEW_TEXT[x]} <span className="tabular text-xs opacity-70">{res.data?.counts[x] ?? ""}</span>
           </button>
@@ -67,8 +67,17 @@ export function OppCardView({ r }: { r: OppRow }) {
 
   return (
     <article className="rounded-xl border border-line bg-surface p-5">
-      <div className="text-xs text-ink-3">{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}</div>
+      <div className="flex flex-wrap gap-x-1 text-xs text-ink-3">
+        <span>{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}{r.cardAt && ` · 卡片写于 ${r.cardAt.slice(5, 10)}`}</span>
+        {r.priority?.score != null && <span className="tabular ml-auto">{r.priority.score} 分</span>}
+      </div>
       <h2 className="mt-1 text-lg font-semibold leading-snug">{c?.title ?? r.name}</h2>
+      {/* 程序算的依据在前（钱、势头、同类空间），卡片的判断在后 */}
+      {r.priority && r.priority.reasons.length > 0 && (
+        <ul className="tabular mt-1.5 flex flex-wrap gap-1.5 text-xs">
+          {r.priority.reasons.map((x) => <li key={x} className="rounded bg-surface-2 px-1.5 py-0.5 text-ink-2">{x}</li>)}
+        </ul>
+      )}
       {c && <p className="mt-1.5 text-sm leading-relaxed text-ink-2">{c.verdict_reason}</p>}
 
       {(r.showcase.length > 0 || r.incumbent) && (
@@ -210,7 +219,7 @@ function DataBlock({ r }: { r: OppRow }) {
     ...(r.incumbent?.store ? [{ name: r.incumbent.name, store: r.incumbent.store, inc: true }] : [])]
     .filter((a) => a.store && (a.store.subtitle || a.store.iap.length));
   const countries = [...new Set(r.daily.map((d) => d.country))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  if (!apps.length && !countries.length && !r.markets.length) return null;
+  if (!apps.length && !countries.length && !r.markets.length && !r.priority?.scaleText) return null;
   return (
     <div className="mt-4 space-y-3 rounded-lg bg-surface-2/60 p-3 text-sm">
       {apps.length > 0 && (
@@ -229,10 +238,11 @@ function DataBlock({ r }: { r: OppRow }) {
       {countries.length > 0 && (
         <Part k="近 30 天">
           <ul className="space-y-1.5">{countries.map((cc) => <TrendRow key={cc} cc={cc} rows={r.daily.filter((d) => d.country === cc)} />)}</ul>
+          {r.priority?.scaleText && <div className="tabular mt-1.5 text-xs text-ink-2">{r.priority.scaleText}</div>}
         </Part>
       )}
       {r.markets.length > 0 && (
-        <Part k="同类有多少（商店搜索，过去 12 个月）">
+        <Part k="同类有多少（商店搜索）">
           <ul className="space-y-1.5">
             {[...r.markets].sort((a, b) => ORDER.indexOf(a.country) - ORDER.indexOf(b.country)).map((m) => <MarketRow key={m.country} m={m} />)}
           </ul>
@@ -284,11 +294,28 @@ function TrendRow({ cc, rows }: { cc: string; rows: OppDaily[] }) {
 
 function MarketRow({ m }: { m: OppMarket }) {
   const terms = m.terms.map((t) => `「${t}」`).join("");
+  const rel = m.relevance;
+  // 新数据：模型从同品类搜索结果里挑出同类再数；老数据只按品类数，会混进无关 App
+  if (rel) {
+    if (rel.new12m + rel.established === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没找到同类 App{m.country !== "us" ? "，这个国家可能还空着" : ""}</li>;
+    const winners = rel.winners.slice(0, 3).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
+    const leaders = rel.leaders.slice(0, 2).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
+    return (
+      <li className="leading-relaxed">
+        <span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：过去 12 个月新上架同类 <b className="font-semibold">{rel.new12m}</b> 个，
+        评分过 100 的 <b className="font-semibold">{rel.new12m100}</b> 个{rel.new12m > 0 && <>（{Math.round((rel.new12m100 / rel.new12m) * 100)}%）</>}；
+        老牌（评分过 1000）{rel.established} 个{rel.top3Share !== null && rel.established >= 3 ? `，前 3 名占同类评分的 ${Math.round(rel.top3Share * 100)}%` : ""}
+        {winners && <span className="text-ink-2">；新品里跑出来的：{winners}</span>}
+        {!winners && leaders && <span className="text-ink-2">；评分最多：{leaders}</span>}
+        {rel.capped && <span className="text-ink-3">（搜索结果到了 200 条上限，实际更多）</span>}
+      </li>
+    );
+  }
   if (m.total === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没有同品类的 App{m.country !== "us" ? "，这个国家可能还空着" : ""}</li>;
   const winners = m.winners.slice(0, 3).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");
   return (
     <li className="leading-relaxed">
-      <span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：同类 {m.total} 个{m.total >= 190 ? "以上" : ""}，新上架 <b className="font-semibold">{m.new12m}</b> 个，
+      <span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：同品类 {m.total} 个，新上架 <b className="font-semibold">{m.new12m}</b> 个，
       评分过 100 的 <b className="font-semibold">{m.new12m100}</b> 个、过 1000 的 {m.new12m1000} 个
       {winners && <span className="text-ink-2">；跑出来的：{winners}</span>}
     </li>

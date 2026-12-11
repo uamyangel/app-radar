@@ -21,6 +21,8 @@ import { runChecks, runEvents } from "./events.ts";
 import { runGroup, runOppCards } from "./opps.ts";
 import { runTrends } from "./trends.ts";
 import { runMarket } from "./market.ts";
+import { runAlerts } from "./alerts.ts";
+import { runFit } from "./fit.ts";
 import { runMechanisms } from "./mechanisms.ts";
 import { runDigest } from "./digest.ts";
 import { runExtract } from "./extract.ts";
@@ -31,8 +33,8 @@ import { runScenes } from "./scenes.ts";
 // 默认跑机会事件（docs/opportunity-method.md）。extract 需要时显式指定
 // 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片；
 // 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
-const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards", "trends", "market", "mechanisms", "digest"] as const;
-const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards", "trends", "market", "mechanisms", "digest"];
+const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
+const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -77,6 +79,8 @@ async function main() {
     if (cmd === "status") return await status(db, cfg.insights.pipeline.window_days);
     if (cmd !== "run" && !auto) throw new Error(`未知命令 ${cmd}（可选：status、run、auto）`);
     if (auto) {
+      // 竞品提醒只查库、不调 AI，每次都跑
+      await runAlerts({ cfg, db, provider: "cursor", countries: cfg.countries, genres: null, maxCalls: 0, concurrency: 1, calls: 0, costUsd: 0, stopped: null } as RunCtx);
       const w = await pendingWork(db, cfg);
       if (!w.any) { log("auto", "没有待办，这次不跑"); return; }
       log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待归并的事件 ${w.ungrouped}，待写卡片的机会 ${w.cards}，待复核 ${w.checks}，待查市场分母 ${w.markets}${w.mechanisms ? "，机制要重建" : ""}${w.digest ? "，要生成本周摘要" : ""}`);
@@ -127,6 +131,7 @@ async function main() {
         const r = await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
         newFollow.push(...r.newFollow);
       }
+      if (steps.includes("fit") && !ctx.stopped) { ctx.provider = provider; use(modelFor("scenes")); await runFit(ctx); }
       // 每日序列不调 AI，额度停下也照跑
       if (steps.includes("trends")) await runTrends(ctx);
       if (steps.includes("market") && !ctx.stopped) {
@@ -145,6 +150,8 @@ async function main() {
         use(cardModel);
         await runDigest(ctx, { force: values["force-digest"], siteUrl: cfg.insights.digest.site_url });
       }
+      // 自动运行时在开头已经跑过；手动指定才在这里跑
+      if (steps.includes("alerts") && !auto) await runAlerts(ctx);
     });
     if (auto) {
       recordOutcome(true, "");
