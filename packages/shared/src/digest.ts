@@ -92,22 +92,27 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   }
   const joined = [...joinedMap.values()].sort((a, b) => (a.verdict === "follow" ? 0 : 1) - (b.verdict === "follow" ? 0 : 1));
 
-  // ── 走势：值得看 / 观察的机会，今天和 7 天前（缺数据往前找 3 天）比
+  // ── 走势：值得看 / 观察的机会，今天和 N 天前（缺数据往前找 3 天）比；最近 7 天才冒出来的在「新机会」里看过了，不重复
+  const week = new Date(Date.parse(to) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const freshIds = newOppRows.filter((o) => o.firstSeen > week).map((o) => o.id);
   const moveRows = await db.execute<{
     id: number; name: string; verdict: string; title: string; country: string; apps: number;
-    g: number | null; g0: number | null; p: number | null; p0: number | null; on: number; on0: number | null; r7: number | null; r70: number | null;
+    g: number | null; g0: number | null; p: number | null; p0: number | null; on: number; on0: number | null; r7: number | null; r70: number | null; had: boolean;
   }>(sql`
     with now_ as (select * from opportunity_daily where snapshot_date = ${to}::date),
     before as (select distinct on (opportunity_id, country) * from opportunity_daily
                where snapshot_date between ${to}::date - ${days + 3}::int and ${to}::date - ${days}::int
                order by opportunity_id, country, snapshot_date desc)
     select o.id::float8 id, o.name, o.card->>'verdict' verdict, o.card->>'title' title, n.country, n.apps,
-           n.grossing_best g, b.grossing_best g0, n.paid_best p, b.paid_best p0, n.on_chart "on", b.on_chart on0, n.ratings_7d r7, b.ratings_7d r70
+           n.grossing_best g, b.grossing_best g0, n.paid_best p, b.paid_best p0, n.on_chart "on", b.on_chart on0, n.ratings_7d r7, b.ratings_7d r70,
+           b.opportunity_id is not null had
     from now_ n join opportunities o on o.id = n.opportunity_id
     left join before b on b.opportunity_id = n.opportunity_id and b.country = n.country
-    where o.card->>'verdict' in ('follow', 'watch') and o.id <> all(${ids([...newIds])}::bigint[])`);
+    where o.card->>'verdict' in ('follow', 'watch') and o.id <> all(${ids(freshIds)}::bigint[])`);
   const moves: DigestMove[] = [];
   for (const m of moveRows) {
+    // 那天还没有数据（采集从 11-20 开始、或机会的事件还没出现）就不比，免得全显示成「榜外 → #x」
+    if (!m.had) continue;
     const parts: string[] = [];
     let score = 0;
     let dir: "up" | "down" = "up";
@@ -127,9 +132,9 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     }
     // 评分增速翻倍（至少 50 条/周）或腰斩
     if (m.r7 !== null && m.r70 !== null && m.r7 >= 50 && m.r7 >= m.r70 * 2) {
-      parts.push(`${cc}周新增评分 ${m.r70} → ${m.r7}`); score += Math.min(80, m.r7 / Math.max(m.r70, 1) * 10);
+      parts.push(`${cc}区近 7 天新增评分 ${m.r70} → ${m.r7}`); score += Math.min(80, m.r7 / Math.max(m.r70, 1) * 10);
     } else if (m.r7 !== null && m.r70 !== null && m.r70 >= 100 && m.r7 <= m.r70 / 2 && parts.length === 0) {
-      parts.push(`${cc}周新增评分 ${m.r70} → ${m.r7}`); score += 20; dir = "down";
+      parts.push(`${cc}区近 7 天新增评分 ${m.r70} → ${m.r7}`); score += 20; dir = "down";
     }
     if (parts.length) moves.push({ id: m.id, name: m.name, verdict: m.verdict, title: m.title, country: m.country, direction: dir, text: parts.join("，"), score });
   }

@@ -26,9 +26,10 @@ export async function digestDue(db: RunCtx["db"]): Promise<string | null> {
 }
 
 const LeadOut = z.object({ lead: z.string().min(6).transform((t) => t.trim().slice(0, 120)) });
-const LEAD_SYSTEM = `你给一位连续创业者写每周摘要的第一句话。输入是这一周应用市场数据里的变化（新机会、已有机会的新成员和走势、复核结果、复核成绩、竞品动态、定价变化）。
-用一句话（60 字以内）说出这周最值得他知道的一件事，要具体到市场或 App；如果复核成绩说明卡片的结论有用或没用，优先说这个。
-不写「本周」「总的来说」这类开头，不写建议。只输出 JSON：{"lead":"..."}`;
+const LEAD_SYSTEM = `你给一位连续创业者写每周摘要的第一句话。他自己做 iOS App，在找下一个能做的产品，同时在做一款拍照构图相机，「竞品」是这款相机的对手。
+输入是这一周应用市场数据里的变化：新机会（已按值得看在前排好）、已有机会的新成员、走势（和 7 天前比的名次和评分增速）、竞品动态、定价变化。
+用一到两句话（80 字以内）说出这周最值得他知道的一两件事。从这几类里挑信号最强的：新出现的「值得看」机会、走势里变化最大的机会、竞品冲榜或改价。
+要具体到 App、国家、名次或价格，不要概括成「多个机会在涨」。复核成绩页面上单独有，不写。不写「本周」「总的来说」这类开头，不写建议。只输出 JSON：{"lead":"..."}`;
 
 export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: string }) {
   const started = new Date();
@@ -72,12 +73,10 @@ async function weekOf(ctx: RunCtx) {
 /** 给模型看的：去掉图标和 id，只留文字 */
 function compact(d: WeekDigest) {
   return {
-    新机会: d.newOpps.map((o) => `[${VERDICT[o.verdict]}] ${o.title}`),
+    新机会: d.newOpps.map((o) => `[${VERDICT[o.verdict]}] ${o.title}：${o.reason}`),
     新成员: d.joined.map((j) => `${j.title}：${j.apps.map((a) => `${a.name}（${CC[a.country]}）`).join("、")}`),
     走势: d.moves.slice(0, 10).map((m) => `${m.title}：${m.text}`),
-    复核: d.checks.map((c) => `${c.app.name}（${CC[c.app.country]}，卡片当时判${VERDICT[c.firstVerdict ?? ""] ?? "未知"}）第 ${c.day} 天：${c.held ? "站住" : "没站住"}，${c.detail}`),
-    复核成绩: d.scorecard.map((s) => `${VERDICT[s.verdict]}：今天状态 ${s.liveHeld}/${s.live} 站住；正式复核 ${s.formalHeld}/${s.formal}`),
-    竞品: d.watch.slice(0, 10).map((w) => `${w.app.name}（${CC[w.app.country]}）${w.text}`),
+    竞品: d.watch.slice(0, 15).map((w) => `${w.app.name}（${w.countries.map((c) => CC[c] ?? c).join("")}）${w.text.slice(0, 80)}`),
     定价: d.pricing.slice(0, 10).map((p) => `${p.app.name}（${CC[p.app.country]}）${p.texts.join("；")}`),
   };
 }
