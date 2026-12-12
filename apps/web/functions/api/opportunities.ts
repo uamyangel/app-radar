@@ -1,6 +1,6 @@
 import { GENRES } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
-import { loadPriority } from "@app-radar/shared/priority";
+import { loadPriority, oppSingleSql } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
 import type { OppCard, OppDaily, OppIncumbent, OppMarket, OppMember, OppQuote, OppRow, OppShowcase, OppsResp, StoreInfo } from "../_lib/types.ts";
@@ -16,9 +16,8 @@ const TREND_DAYS = 30;
 
 /** postgres 数组字面量；元素都是数字或数字形式的评论 id */
 const ids = (xs: (number | string)[]) => `{${xs.join(",")}}`;
-/** 个例：只有一个开发者、一个国家有事件（和 priority.ts 的 single 同一条规则） */
-const SINGLE = sql`((select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id) < 2
-  and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
+/** 个例：和 priority.ts 的 single 同一条规则 */
+const SINGLE = oppSingleSql;
 
 /** 机会（docs/opportunity-method.md）：事件按「同一群用户、同一种产品形态」归成机会，跨国家，一个机会一张卡片 */
 export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {

@@ -235,6 +235,21 @@ export function equivRankOf(curve: number[], v: number): number | null {
   return i === -1 ? null : i + 1;
 }
 
+/**
+ * 一个机会背后有几个独立开发者：成员 App 的开发者，加上同类搜索里近一年新上架、已过 100 评分的同一种产品（模型筛过的）。
+ * 搜索出来的 App 多半不在库里、查不到开发者；不是成员、开发者也不和成员相同的，每个算一个。
+ * 卡片标题常说「三个个人开发者同时在榜」，其余几个只是没触发事件，不该算个例。
+ * 用在先后分、个例判断和机会页的栏目上（同一条规则），外层表别名必须是 o。
+ */
+export const oppDevsSql = sql`((select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id)
+  + (select count(distinct (w->>'appId')) from opportunity_markets m cross join jsonb_array_elements(case when jsonb_typeof(m.relevance->'winners') = 'array' then m.relevance->'winners' else '[]'::jsonb end) w
+     where m.opportunity_id = o.id
+       and (w->>'appId')::bigint not in (select e.app_id from opportunity_events e where e.opportunity_id = o.id)
+       and not exists (select 1 from apps a2 where a2.app_id = (w->>'appId')::bigint and a2.developer_id in (
+         select a.developer_id from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id))))::int`;
+/** 个例：独立开发者不到 2 个、只有一个国家有事件 */
+export const oppSingleSql = sql`(${oppDevsSql} < 2 and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
+
 /** 一次取一批机会的输入：今天和 14 天前的每日序列、最新的同类分母、品类规模参照、和你的关系 */
 export async function loadPriority(db: Db, ids: number[], genreName?: (id: number) => string): Promise<Map<number, Priority>> {
   const out = new Map<number, Priority>();
@@ -247,14 +262,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
     with o as (select o.id, o.card->>'verdict' verdict, o.fit,
-        -- 开发者数：成员的开发者，加上同类搜索里近一年新上架、已过 100 评分的同一种产品（模型筛过的）的开发者。
-        -- 卡片标题常说「三个个人开发者同时在榜」，其余两个只是没触发事件，不该算个例
-        (select count(distinct d) from (
-           select a.developer_id d from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id
-           union
-           select a.developer_id from opportunity_markets m cross join jsonb_array_elements(m.relevance->'winners') w
-             join apps a on a.app_id = (w->>'appId')::bigint
-           where m.opportunity_id = o.id and jsonb_typeof(m.relevance->'winners') = 'array') x where d is not null)::int devs,
+        ${oppDevsSql} devs,
         (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id)::int ecc
       from opportunities o where o.id = any(${arr}::bigint[])),
     t as (select max(snapshot_date) d from opportunity_daily),
