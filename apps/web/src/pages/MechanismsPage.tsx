@@ -40,7 +40,7 @@ export function MechanismsPage(_: { meta: MetaResp }) {
               const ids = m.opps.map((o) => o.id).join(",");
               return (
                 <li key={m.id} className="rounded-xl border border-line p-5">
-                  <h2 className="text-lg font-semibold leading-snug"><span className="tabular mr-2 text-ink-3">{m.rank}</span>{m.name}</h2>
+                  <h2 className="text-lg font-semibold leading-snug">{m.name}</h2>
                   <p className="mt-2 text-[15px] leading-relaxed">{m.summary}</p>
                   {m.borrow && (
                     <section className="mt-3">

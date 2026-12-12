@@ -70,7 +70,7 @@ export function OppCardView({ r }: { r: OppRow }) {
   return (
     <article className="rounded-xl border border-line bg-surface p-5">
       <div className="flex flex-wrap gap-x-1 text-xs text-ink-3">
-        <span>{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}{r.cardAt && ` · 卡片写于 ${r.cardAt.slice(5, 10)}`}{c && c.verdict !== "skip" && ` · 卡片判${VIEW_TEXT[c.verdict]}`}</span>
+        <span>{r.name} · {appCount} 个 App · {countries} · 最近 {r.lastDetected}{r.cardAt && ` · 卡片写于 ${r.cardAt.slice(5, 10)}`}</span>
         {r.priority?.score != null && <span className="tabular ml-auto">{r.priority.score} 分</span>}
       </div>
       <h2 className="mt-1 text-lg font-semibold leading-snug">{c?.title ?? r.name}</h2>

@@ -19,20 +19,39 @@ const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_00
 
 /**
  * 正文里输入中没有的数字。数字按输入里的写法逐个比（app_id 这类长数字是一个整体，不会被拆开碰巧对上）；
- * 个位整数（几个 App、几国、前 3 名）不查；「17.2 万」按万换算后和输入里的数差 5% 以内算对上。
+ * 个位整数（几个 App、几国、前 3 名）不查；「17.2 万」按万换算后和输入里的数差 5% 以内算对上；百分比只和输入里的百分比比。
+ * byCountry 给了时，只提到一个国家的分句里，数字还要出现在这个国家的那部分输入里（防止把美国的数写到中国头上）。评论原话（「」里）不查国家。
  */
-export function unknownNumbers(texts: string[], input: string): string[] {
-  const norm = (s: string) => s.replace(/,/g, "");
-  const tokens = new Set((input.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(norm));
+const COUNTRY_RE: [string, RegExp][] = [["us", /美国|美区/], ["jp", /日本|日区/], ["cn", /中国|中区/]];
+const NUM_RE = /(\d[\d,]*(?:\.\d+)?)\s*(万|%)?/g;
+export function unknownNumbers(texts: string[], input: string, byCountry?: Record<string, string>): string[] {
+  // 「¥48.00」和「48 元」是同一个数：去掉千分位和小数末尾的 0
+  const norm = (s: string) => s.replace(/,/g, "").replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
+  const tokensOf = (s: string) => new Set((s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(norm));
+  const pctOf = (s: string) => new Set([...s.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => m[1]!));
+  const tokens = tokensOf(input), pcts = pctOf(input);
   const values = [...tokens].map(Number);
+  const cTokens = byCountry ? Object.fromEntries(Object.entries(byCountry).map(([cc, s]) => [cc, { n: tokensOf(s), p: pctOf(s) }])) : null;
   const out = new Set<string>();
-  for (const t of texts) for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(万)?/g)) {
-    const raw = norm(m[1]!);
-    const v = Number(raw);
-    if (Number.isInteger(v) && v < 10 && !m[2]) continue;
-    if (m[2] ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : tokens.has(raw)) continue;
-    out.add(m[0].trim());
-  }
+  // 句子里提到一个国家后，后面的分句没换国家就还说的是它（「中国近一年新上架 19 个，前 3 名占 98%」）
+  for (const t of texts) for (const sentence of t.split(/[。；;！？\n]/)) { let cur: string | null = null; for (const clause of sentence.split(/，|, (?=\D)/)) {
+    const plain = clause.replace(/「[^」]*」|“[^”]*”|"[^"]*"/g, "");
+    const ccs = COUNTRY_RE.filter(([, re]) => re.test(plain)).map(([cc]) => cc);
+    if (ccs.length === 1) cur = ccs[0]!; else if (ccs.length > 1) cur = null;
+    const local = cTokens && cur ? cTokens[cur] : null;
+    for (const m of clause.matchAll(NUM_RE)) {
+      const raw = norm(m[1]!);
+      const v = Number(raw);
+      if (Number.isInteger(v) && v < 10 && !m[2]) continue;
+      if (/^\s*天/.test(clause.slice(m.index! + m[0].length)) && [7, 14, 30, 90].includes(v)) continue;
+      const known = m[2] === "万" ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : m[2] === "%" ? pcts.has(raw) : tokens.has(raw);
+      if (!known) { out.add(m[0].trim()); continue; }
+      // 国家对不上：只查不在评论原话里的数
+      // 「前 10」「前 100」是名次门槛，不是哪个国家的数据
+      const threshold = /前\s*$/.test(clause.slice(0, m.index!));
+      if (local && !threshold && m[2] !== "万" && plain.includes(m[1]!) && !(m[2] === "%" ? local.p.has(raw) : local.n.has(raw))) out.add(`${m[0].trim()}（不是${cur === "us" ? "美国" : cur === "jp" ? "日本" : "中国"}的数）`);
+    }
+  } }
   return [...out];
 }
 
@@ -307,7 +326,16 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
     today: today?.d,
   };
   const peerIds = new Set(Object.values(peers).flat().map((p) => (p as { app_id: number }).app_id));
-  return { input, hadMarket: mk.length > 0, memberIds: new Set(appIds), peerIds, quoteIds: new Set([...reviews.map((r) => r.id), ...switching.map((r) => r.id)]), eventIds: events.map((e) => e.id).sort((a, b) => a - b) };
+  // 每个国家的那部分输入：成员在这个国家的市场、这个国家的同类 App、程序算的这个国家的同类数和依据
+  const CCZ: Record<string, string> = { us: "美", jp: "日", cn: "中" };
+  const byCountry = Object.fromEntries(["us", "jp", "cn"].map((cc) => [cc, JSON.stringify([
+    members.map((m) => m.markets.filter((k) => k.country === cc)), peers[cc] ?? [],
+    typeof program.同类有多少 === "object" ? program.同类有多少[cc] ?? null : null,
+    // 依据里没写国家的（量约等于第几名、几国在榜）说的是主要国家
+    program.依据.filter((r) => r.startsWith(CCZ[cc]!) || (prio?.main === cc && !Object.values(CCZ).some((z) => r.startsWith(z)))),
+    prio?.main === cc ? program.规模参照 ?? null : null,
+  ])]));
+  return { input, byCountry, hadMarket: mk.length > 0, memberIds: new Set(appIds), peerIds, quoteIds: new Set([...reviews.map((r) => r.id), ...switching.map((r) => r.id)]), eventIds: events.map((e) => e.id).sort((a, b) => a - b) };
 }
 
 /** 给没有卡片、提示词版本变了或成员变了的机会写卡片 */
@@ -327,19 +355,19 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
   s.candidates = todo.length;
   let next = 0;
   const write = async (opp: OppRow & { prev: string | null }) => {
-    const { input, hadMarket, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
+    const { input, byCountry, hadMarket, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
     const user = JSON.stringify(input);
     // 一张卡片要综合几个 App 和三国的数据：Claude Sonnet 约 30 秒，grok-4.7-high 实测 7–10 分钟、有时更久
     let out = await ask(ctx, OppCardSchema, CARD_SYSTEM, user, 20 * 60_000);
     if (!out) { if (!ctx.stopped) s.failed++; return; }
     // 正文里有输入中找不到的数字：指出来重写一次，取找不到的少的那版
     const textsOf = (c: OppCard) => [c.title, c.verdict_reason, c.money, ...c.why_now, c.complaints, c.incumbent_note, c.risks, c.next];
-    let missing = unknownNumbers(textsOf(out), user);
+    let missing = unknownNumbers(textsOf(out), user, byCountry);
     if (missing.length > 0) {
       s.numRewrites++;
       const again = await ask(ctx, OppCardSchema, CARD_SYSTEM,
-        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到：${missing.join("、")}。改成输入里的原数，找不到原数的删掉那句或改成不带数字的说法；其余内容不变，输出完整 JSON。`, 20 * 60_000);
-      const left = again ? unknownNumbers(textsOf(again), user) : missing;
+        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到，或者写到了别的国家头上：${missing.join("、")}。改成输入里那个国家的原数，找不到的删掉那句或改成不带数字的说法；其余内容不变，输出完整 JSON。`, 20 * 60_000);
+      const left = again ? unknownNumbers(textsOf(again), user, byCountry) : missing;
       if (again && left.length < missing.length) { out = again; missing = left; }
     }
     if (missing.length > 0) { s.numLeft++; log("oppcards", `${opp.name}：正文里仍有输入中找不到的数字 ${missing.join("、")}`); }

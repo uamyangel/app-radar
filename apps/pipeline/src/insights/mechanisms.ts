@@ -38,7 +38,7 @@ const SYSTEM = `你是老板的幕僚。老板是连续创业者兼产品经理�
 - 5–10 条，按对老板的价值排：支持的机会越多、越容易搬、越不靠大公司资源越靠前
 - name：12 字以内，写做法本身
 - summary：2–3 句。做法是什么；在这些机会里怎么体现（点名 App 或场景）；为什么现在有效
-- borrow：1–2 句。搬到老板正在做的产品（owner.project）或输入里另一个值得看的场景，写成两周内能验证的一件事：具体改什么，看哪个数（例：「在 x-camera 加一个两人互拍时把取景实时同步给对方的模式，两周后看分享率」）。写不出这么具体的就留空字符串，不要写「做一个……的 App」这种泛泛的方向
+- borrow：1–2 句。搬到老板正在做的产品（owner.project）或输入里另一个值得看的场景，写成两周内能验证的一件事：具体做什么，看什么结果。owner.project 还没上线、没有用户数据，所以写上线前就能做的验证（例：「做一个两人互拍时把取景同步给对方的原型，找 5 对朋友试拍，看几对愿意第二次用」），不写分享率、留存这类上线后才有的数；owner.watch_notes 里竞品已经做了的，点名是哪家做了、x-camera 要怎么不一样。写不出这么具体的就留空字符串，不要写「做一个……的 App」这种泛泛的方向
 - bias：1 句。这条规律有多少可能是我们的筛选方式造成的。筛选方式：付费新品 = 上架 4 个月内、稳定占住本品类付费榜前 10 或畅销榜前 50，天然偏向买断和个人开发者；起量 = 在本品类畅销榜上、评分增速领先，天然偏向订阅和会主动求评分的 App。确实和筛选无关就写「和筛选方式无关」
 - opportunity_ids：支持这条机制的机会编号（数字），只用输入里的编号
 - 只依据输入，不编造；简体中文；不写「建议」「我们」「切口」
@@ -69,8 +69,13 @@ export async function runMechanisms(ctx: RunCtx, opts: { force?: boolean } = {})
     -- 来源只用你做得了的：不做的领域、小团队难做的（网络效应、版权、硬件）不进，免得归纳出搬不过来的做法
     from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.merged_into is null
       and o.fit->>'noGo' is null and o.fit->>'team' is null order by o.id`);
+  // 竞品已经在做什么：商店副标题和最近一次更新说明（每个竞品取一个国家，美国优先）
+  const watchIds = ctx.cfg.watch.map((w) => w.id);
+  const watchNotes = watchIds.length ? await ctx.db.execute<{ name: string; subtitle: string | null; notes: string | null }>(sql`
+    select distinct on (app_id) name, subtitle, left(release_notes, 240) notes from apps
+    where app_id = any(${`{${watchIds.join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc, (country = 'cn') desc`) : [];
   const input = {
-    owner: { project: ctx.cfg.insights.owner.project },
+    owner: { project: ctx.cfg.insights.owner.project, watch_notes: watchNotes },
     cards: cards.map((c) => ({
       id: c.id, name: c.name, verdict: c.card.verdict === "follow" ? "值得看" : "观察", title: c.card.title, reason: c.card.verdict_reason,
       money: c.card.money, why_now: c.card.why_now, events: (c.kinds ?? []).map((k) => KIND_ZH[k]), countries: c.countries,

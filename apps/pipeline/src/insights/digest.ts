@@ -38,7 +38,7 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 - 先写发生了什么，具体到 App、国家、名次、价格或评分数；名次变化要结合评分量判断，评分很少时名次靠前可能只是几单，要点明
 - 再写可能的原因，只写输入里有证据的：新版本加了什么、改了收费或付费页、同一开发者导流、节日、差评集中；没有证据就写「原因看不出」
 - 最后写对他的产品意味着什么，具体到功能、定价、付费墙或获客
-其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条，并写明是近 30 天的差评（输入里差评的时间窗口）。
+其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条，分母用 complaints_total（近 30 天 1–3 星的全部条数），写成「近 30 天 1–3 星 N 条里 M 条」；complaints 只列了最近 20 条，N 超过 20 时写「最近 20 条里 M 条」。
 有 pricing_change 或 core_feature 的版本、有 store_changes 的竞品，每个都必须写进某一条，引用那一句原话（可以翻译）。
 名次变化一律写成「7 天前 #A → 今天 #B」，不要用别的时间窗口。
 每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。
@@ -50,7 +50,7 @@ const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小
 每个机会写四项，全部只依据输入：
 - entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
 - action：只给输入里的第一个机会写（他每周只有 20 分钟），其余写空字符串。10 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍
-- give_up：放弃条件，1 句，用这个工具之后会看到的市场事实写，带日期：复核日（reviews_due）那天的名次、同类近一年新上架里过 100 评分的个数、评分增速。例：「12-28 复核时 Midoo 跌出中国教育畅销榜前 15，或者中国同类新上架过 100 评分的还是只有 3 个，就不做」。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
+- give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。日期和 App 必须对应：用 reviews_due 里那个 App 自己的复核日；国家和 entry 里先做的国家一致。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分掉到 K 以下，就不做；都没发生就进入下一步验证」，N、K 在今天的数上留出正常回落的余地（事件多在名次正涨时触发，之后普遍回落）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
 - conflict：只在卡片正文对同一个国家、同一件事下了和程序依据（reasons）相反的结论时写 1 句（例：依据没标某国拥挤，正文却说该国拥挤、挤满；依据说品类小，正文说市场大；同一个名次或评分数两边不一样）。正文讲的是另一个国家、另一批成员（比如付费新品和畅销榜上的成员分开说），或者在依据之外多提了一个风险，都不算对不上。只引用卡片正文和 reasons 里出现过的数字；拿不准就写空字符串
 不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
@@ -61,7 +61,7 @@ const TopOut = z.object({
 async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: string[] }[]) {
   if (!top.length) return [];
   const ids = `{${top.map((t) => t.id).join(",")}}`;
-  const rows = await ctx.db.execute<{ id: number; card: Record<string, unknown>; markets: unknown; apps: unknown; quotes: unknown; reviews_due: string[] | null }>(sql`
+  const rows = await ctx.db.execute<{ id: number; card: Record<string, unknown>; markets: unknown; apps: unknown; quotes: unknown; reviews_due: unknown[] | null }>(sql`
     select o.id::float8 id, o.card,
       (select jsonb_agg(jsonb_build_object('country', m.country, 'new12m', m.relevance->'new12m', 'new12m100', m.relevance->'new12m100', 'established', m.relevance->'established',
           'top3Share', m.relevance->'top3Share', 'winners', m.relevance->'winners', 'leaders', m.relevance->'leaders'))
@@ -72,7 +72,9 @@ async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: 
       (select jsonb_agg(jsonb_build_object('app', a.name, 'stars', r.rating, 'text', left(coalesce(r.content_zh, r.content), 200)))
          from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country
          where r.review_id in (select jsonb_array_elements_text(o.card->'quote_ids'))) quotes,
-      (select jsonb_agg(distinct to_char(e.detected_on + 30, 'MM-DD')) from opportunity_events e where e.opportunity_id = o.id and e.detected_on + 30 >= current_date) reviews_due
+      (select jsonb_agg(jsonb_build_object('app', a.name, 'country', e.country, 'date', to_char(e.detected_on + 30, 'MM-DD')) order by e.detected_on)
+         from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+         where e.opportunity_id = o.id and e.detected_on + 30 >= current_date) reviews_due
     from opportunities o where o.id = any(${ids}::bigint[])`);
   return top.map((t) => {
     const r = rows.find((x) => x.id === t.id);
@@ -112,7 +114,8 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
          where c.app_id = w.app_id and c.country = w.country and c.seen_on > ${to}::date - 14) store_changes,
       (select jsonb_agg(jsonb_build_object('stars', r.rating, 'on', r.reviewed_at::date, 'text', left(coalesce(r.gist, r.content_zh, r.content), 120)) order by r.reviewed_at desc)
          from (select * from reviews r where r.app_id = w.app_id and r.country = w.country and r.rating <= 3 and r.reviewed_at > ${to}::date - 30
-               order by r.reviewed_at desc limit 8) r) complaints
+               order by r.reviewed_at desc limit 20) r) complaints,
+      (select count(*)::int from reviews r where r.app_id = w.app_id and r.country = w.country and r.rating <= 3 and r.reviewed_at > ${to}::date - 30) complaints_total
     from w join apps a on a.app_id = w.app_id and a.country = w.country`);
   // 同一开发者其他今天在榜的 App（自有流量的线索）
   const devs = [...new Set(rows.map((r) => r.developer_id).filter((x): x is number => x !== null))];

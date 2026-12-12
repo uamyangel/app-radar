@@ -123,9 +123,11 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   let crowded = false;
   // 拥挤：老牌多或新品扎堆，而且新人很少跑出来（不到 8%）或前 3 名占了同类评分的八成以上。
   // 新品多但一成左右跑出来的，说明新人挤得进去，不算拥挤
+  const topOf = (x: Relevance) => Math.max(0, ...(x.leaders ?? []).map((l) => l.ratings), ...(x.winners ?? []).map((w) => w.ratings));
+  // 同类里评分最多的不到 1000：没有谁真做起来，前 3 名占比高只是因为大家都小，不算挤（另写「没人跑出来」）
   const isCrowded = (x: Relevance) => {
     const ro = x.new12m >= 10 ? x.new12m100 / x.new12m : 0;
-    return (x.established >= 15 || x.new12m >= 40) && (ro < 0.08 || (x.top3Share ?? 0) >= 0.8);
+    return topOf(x) >= 1000 && (x.established >= 15 || x.new12m >= 40) && (ro < 0.08 || (x.top3Share ?? 0) >= 0.8);
   };
   // 只按钱所在的国家判拥挤（那是起量的地方，小团队可以只打那个市场）；别国的情况只作参考写出来
   if (r && isCrowded(r)) {
@@ -151,7 +153,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     if (!c.relevance || c.country === rc?.country) continue;
     const x = c.relevance;
     if (isCrowded(x)) reasons.push(`${CC[c.country]}同类挤（只作参考）：新上架 ${x.new12m} 个、${x.new12m100} 个过 100 评分${(x.top3Share ?? 0) >= 0.8 ? `，前 3 名占 ${Math.round(x.top3Share! * 100)}%` : ""}`);
-    else if (x.new12m >= 20 && x.new12m100 === 0 && x.established <= 2) reasons.push(`${CC[c.country]}新上架 ${x.new12m} 个没有一个过 100 评分、老牌也少：那里多半没需求`);
+    else if (x.new12m >= 20 && x.new12m100 === 0 && topOf(x) < 1000) reasons.push(`${CC[c.country]}新上架 ${x.new12m} 个没有一个过 100 评分，同类里评分最多的也不到 1000：没人做起来，多半没需求`);
   }
 
   // 规模：钱看畅销榜名次（上面「钱」那项已经算了）；量看最大的成员近 7 天新增评分（合计只作参考，不拿去和单个 App 比）。
