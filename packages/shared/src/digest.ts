@@ -345,11 +345,13 @@ type Iap = { name: string; price: number; priceText: string };
  * 写了落在不做的领域、或点名了竞品的分句不动。
  */
 export function stripBoilerplate(text: string): string {
-  const neg = /(你不做|不做的领域|你(正在|在)?盯的[^，。；]{0,6}竞品|不盯这个赛道)/;
-  const empty = /(不沾|不涉及|无关|没碰|没有涉及|都不|不在|不落在|没有交集|也没有|不碰|不盯)/;
+  const neg = /(你不做|不做的领域|你(正在|在)?盯的[^，。；]{0,6}竞品|不盯这个赛道|(领域|方向)你?没有?排除)/;
+  const empty = /(不沾|不涉及|无关|没碰|没有涉及|都不|不在|不落在|没有交集|也没有|不碰|不盯|不是|不同|没有它|没有?排除|不和)/;
+  // 「不靠大公司资源」每张小团队能做的卡都成立，不改变判断
+  const always = /不靠大公司(的)?(资源|导流|流量)/;
   return text.split(/(?<=[。；])/).map((sentence) => {
     const parts = sentence.split(/(?<=，)/);
-    const kept = parts.filter((c) => !(neg.test(c) && empty.test(c) && !/但可以借|可借|可以借/.test(c)));
+    const kept = parts.filter((c) => !((neg.test(c) && empty.test(c) && !/但可以借|可借|可以借/.test(c)) || always.test(c)));
     if (kept.length === parts.length) return sentence;
     const s = kept.join("").replace(/[，、]$/, "");
     return s && !/[。；]$/.test(s) ? `${s}。` : s;

@@ -60,13 +60,19 @@ export function unknownNumbers(texts: string[], input: string, byCountry?: Recor
       const v = Number(raw);
       if (Number.isInteger(v) && v < 10 && !m[2]) continue;
       if (/^\s*天/.test(clause.slice(m.index! + m[0].length)) && [7, 14, 30, 90].includes(v)) continue;
-      const approx = !m[2] && v >= 100 && (/约\s*$/.test(clause.slice(0, m.index!)) || /^\s*多/.test(clause.slice(m.index! + m[0].length)));
-      const known = m[2] === "万" ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : m[2] === "%" ? pcts.has(raw) : tokens.has(raw) || (approx && values.some((x) => x >= v * 0.95 && x <= v * 1.1));
+      // 约数：「约 3000」差 10% 以内，「7000 多」在 7000 到 8000 之间，「不到 3500」比它小 20% 以内（按末尾的 0 定「多」的范围）
+      const before = clause.slice(0, m.index!), after = clause.slice(m.index! + m[0].length);
+      const scale = m[2] === "万" ? 10_000 : 1;
+      const step = m[2] === "万" ? 1 : 10 ** ((raw.match(/0+$/)?.[0].length ?? 0));
+      const fits = (x: number) => { const y = x / scale; return /约\s*$/.test(before) ? Math.abs(y - v) <= v * 0.1 : /^\s*多/.test(after) ? y >= v && y < v + step : /不到\s*$/.test(before) ? y < v && y >= v * 0.8 : false; };
+      const approx = m[2] !== "%" && (v >= 100 || m[2] === "万") && (/(约|不到)\s*$/.test(before) || /^\s*多/.test(after));
+      const near = (vals: number[]) => approx && vals.some(fits);
+      const known = m[2] === "%" ? pcts.has(raw) : tokens.has(raw) || near(values) || (m[2] === "万" && values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05));
       if (!known) { out.add(m[0].trim()); continue; }
       // 国家对不上：只查不在评论原话里的数
       // 「前 10」「前 100」是名次门槛，不是哪个国家的数据
       const threshold = /前\s*$/.test(clause.slice(0, m.index!));
-      if (local && !threshold && m[2] !== "万" && plain.includes(m[1]!) && !(m[2] === "%" ? local.p.has(raw) : local.n.has(raw))) out.add(`${m[0].trim()}（不是${cur === "us" ? "美国" : cur === "jp" ? "日本" : "中国"}的数）`);
+      if (local && !threshold && m[2] !== "万" && plain.includes(m[1]!) && !(m[2] === "%" ? local.p.has(raw) : local.n.has(raw) || near([...local.n].map(Number)))) out.add(`${m[0].trim()}（不是${cur === "us" ? "美国" : cur === "jp" ? "日本" : "中国"}的数）`);
     }
   } }
   return [...out];
@@ -383,6 +389,7 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
     // 依据里没写国家的（量约等于第几名、几国在榜）说的是主要国家
     program.依据.filter((r) => r.startsWith(CCZ[cc]!) || (prio?.main === cc && !Object.values(CCZ).some((z) => r.startsWith(z)))),
     prio?.main === cc ? program.规模参照 ?? null : null,
+    pricing[cc] ?? null,
   ])]));
   return { input, byCountry, hadMarket: mk.length > 0, memberIds: new Set(appIds), peerIds, quoteIds: new Set([...reviews.map((r) => r.id), ...switching.map((r) => r.id)]), eventIds: events.map((e) => e.id).sort((a, b) => a - b) };
 }
