@@ -29,13 +29,26 @@ const SYSTEM = `你在帮一位做 iOS App 的创业者给应用市场的「机�
   只是调 AI 接口做识别、拍照分析、写一段文字，或者要做内容运营的不算难
 只输出 JSON：{"items":[{"id":1,"no_go":null,"near":false,"team":null}]}`;
 
-const FIT_VERSION = 2;
+// v3：不做的领域加程序规则（卡片判断里自己写了「你不做……」、成员名里有宗教词），模型判漏时以它为准
+const FIT_VERSION = 3;
+
+/** 卡片判断里写明落在不做的领域（「你不做宗教这个领域」「落在你不做的『面向开发者的工具』」「你不做这个领域」），排除否定说法 */
+export function noGoFromCard(reason: string | null, members: string | null, noGo: string[]): string | null {
+  const religion = noGo.find((x) => x.includes("宗教")) ?? null;
+  const dev = noGo.find((x) => x.includes("开发者")) ?? null;
+  if (religion && /bible|圣经|聖書|读经|祷告|灵修|church|prayer/i.test(members ?? "")) return religion;
+  const r = (reason ?? "").replace(/(不落在|不在|无关|不沾|不涉及|没碰|都不)[^。；]*?你不做[^。；]*|你不做的[^。；]*?(不沾|不涉及|无关|没碰|没有涉及|都不)/g, "");
+  if (!/你不做(这个领域|宗教|面向开发者)|落在你不做的/.test(r)) return null;
+  if (religion && /宗教|读经|圣经|灵修/.test(r)) return religion;
+  if (dev && /开发者/.test(r)) return dev;
+  return null;
+}
 
 export async function runFit(ctx: RunCtx) {
   const started = new Date();
   const s = { candidates: 0, saved: 0, no_go: 0, near: 0, hard: 0 };
-  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number; money: string | null }>(sql`
-    select o.id::float8 id, o.name, o.card->>'title' title, left(o.card->>'money', 160) money,
+  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number; money: string | null; reason: string | null }>(sql`
+    select o.id::float8 id, o.name, o.card->>'title' title, left(o.card->>'money', 160) money, o.card->>'verdict_reason' reason,
       (select string_agg(distinct a.name, '；') from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
         where e.opportunity_id = o.id) members,
       -- 成员里主品类是开发者工具（6026）的比例
@@ -57,8 +70,9 @@ export async function runFit(ctx: RunCtx) {
     if (!out) continue;
     const want = new Set(batch.map((o) => o.id));
     for (const it of out.items.filter((x) => want.has(x.id))) {
-      const devRule = (batch.find((o) => o.id === it.id)?.dev ?? 0) >= 0.5 ? devNoGo : null;
-      const noGo = devRule ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
+      const row = batch.find((o) => o.id === it.id);
+      const devRule = (row?.dev ?? 0) >= 0.5 ? devNoGo : null;
+      const noGo = devRule ?? noGoFromCard(row?.reason ?? null, row?.members ?? null, owner.no_go) ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
       const team = it.team && it.team.trim() && it.team.trim() !== "null" ? it.team.trim().slice(0, 40) : null;
       await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, team, v: FIT_VERSION, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
       s.saved++;

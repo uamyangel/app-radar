@@ -1,5 +1,6 @@
 import { GENRES } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
+import { stripBoilerplate } from "@app-radar/shared/digest";
 import { loadPriority, marketCoverSql, oppSingleSql } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
@@ -134,7 +135,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     const inc = big(incAll.filter((r) => countries.includes(r.country))) ?? big(incAll) ?? null;
     const incumbent = inc ? { ...inc, store: storeOf(inc.appId, inc.country) } : null;
     return {
-      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card, cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,
+      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card && { ...o.card, verdict_reason: stripBoilerplate(o.card.verdict_reason) }, cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,
       priority: prio.get(o.id) ?? null,
       showcase, incumbent, members: ms,
       daily: daily.filter((d) => d.oppId === o.id).map(({ oppId: _, ...d }) => d),

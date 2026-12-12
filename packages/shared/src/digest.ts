@@ -324,6 +324,22 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
 type Iap = { name: string; price: number; priceText: string };
 
 /** 两次商店页之间改了什么：副标题、买断价、内购（新增、去掉、改价） */
+/**
+ * 卡片判断里「不在你不做的领域」「也没有你在盯的竞品」这类没有信息的分句：提示词让模型不写，模型还是常写，显示前去掉。
+ * 写了落在不做的领域、或点名了竞品的分句不动。
+ */
+export function stripBoilerplate(text: string): string {
+  const neg = /(你不做|不做的领域|你(正在)?盯的竞品|你在盯的竞品)/;
+  const empty = /(不沾|不涉及|无关|没碰|没有涉及|都不|不在|不落在|没有交集|也没有|不碰)/;
+  return text.split(/(?<=[。；])/).map((sentence) => {
+    const parts = sentence.split(/(?<=，)/);
+    const kept = parts.filter((c) => !(neg.test(c) && empty.test(c) && !/但可以借|可借|可以借/.test(c)));
+    if (kept.length === parts.length) return sentence;
+    const s = kept.join("").replace(/[，、]$/, "");
+    return s && !/[。；]$/.test(s) ? `${s}。` : s;
+  }).join("").replace(/；。/g, "。").trim();
+}
+
 export function storeDiff(c: { sub: string | null; sub0: string | null; iap: Iap[] | null; iap0: Iap[] | null; price: number | null; price0: number | null; currency: string | null }): string[] {
   const out: string[] = [];
   if ((c.sub ?? "") !== (c.sub0 ?? "")) out.push(`副标题「${c.sub0 ?? "无"}」→「${c.sub ?? "无"}」`);

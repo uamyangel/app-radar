@@ -427,6 +427,10 @@ export const opportunityDaily = pgTable(
     ratings: integer("ratings"), // 成员评分数合计
     ratings7d: integer("ratings_7d"), // 成员近 7 天新增评分数合计（两头都有数据的成员才算）
     ratings7dMax: integer("ratings_7d_max"), // 其中最大的一个成员（和单个 App 的参照比时用它，不用合计）
+    // 给出名次的那个成员（有畅销榜名次的取畅销榜最好的，否则付费榜最好的）：量按它算，不拿别的成员的量撑
+    leadApp: id64("lead_app"),
+    leadRatings: integer("lead_ratings"),
+    leadRatings7d: integer("lead_ratings_7d"),
   },
   (t) => [primaryKey({ columns: [t.opportunityId, t.country, t.snapshotDate] })],
 );

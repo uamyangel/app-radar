@@ -268,14 +268,19 @@ function NearRow({ n }: { n: DigestNear }) {
 
 /** 竞品的原始变化：提到收费的标出来放前面，其余先给 8 条 */
 /** 竞品结论：一行标题，点开看依据 */
+/** 竞品结论里「这周可以：……」那一句：不用点开就看得到 */
+const doThisWeek = (text: string) => /这周可以[：:]\s*([^\n]+?)(?:$|\n)/.exec(text)?.[1]?.trim() ?? null;
+
 function RivalItem({ p }: { p: { text: string; headline?: string } }) {
   const [open, setOpen] = useState(false);
   if (!p.headline) return <li className="flex gap-2"><span className="text-ink-3">·</span><span>{p.text}</span></li>;
+  const act = doThisWeek(p.text);
   return (
     <li>
       <button onClick={() => setOpen(!open)} className="flex gap-2 text-left hover:text-accent">
         <span className="text-ink-3">{open ? "▾" : "▸"}</span><span className="font-medium">{p.headline}</span>
       </button>
+      {act && !open && <p className="mt-1 pl-5 text-sm leading-relaxed"><span className="text-ink-3">这周可以 </span>{act}</p>}
       {open && <p className="mt-1 pl-5 text-sm leading-relaxed text-ink-2">{p.text}</p>}
     </li>
   );

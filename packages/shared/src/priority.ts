@@ -32,6 +32,8 @@ export type PriorityCountry = {
   ratings7d: number | null; ratings7dPrev: number | null;
   /** 最大的一个成员的近 7 天新增评分（和单个 App 的参照比时用它） */
   ratings7dMax?: number | null;
+  /** 给出名次的那个成员：名字、评分数、近 7 天新增评分。量按它算，不拿别的成员撑 */
+  leadName?: string | null; leadRatings?: number | null; leadRatings7d?: number | null;
   relevance: Relevance | null; scale: Scale | null;
   /** 搜索词搜不到这个国家的任何成员 App 时是那几个词：同类数不可靠，不拿来判拥挤和空间 */
   searchMiss?: string[] | null;
@@ -166,14 +168,22 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   let scaleText: string | null = null;
   let equivRank: number | null = null;
   let small = false;
-  const one = main?.ratings7dMax ?? main?.ratings7d ?? null;
+  // 量按给出名次的那个成员算（AltoPaint 付费榜第 2、评分 6 个，不能拿同一张卡里画世界Pro 的每周 +246 当它的量）
+  const lead = main?.leadName ? main : null;
+  const one = lead?.leadRatings7d ?? main?.ratings7dMax ?? main?.ratings7d ?? null;
+  const who = lead?.leadName ? `给出名次的 ${lead.leadName}` : "最大的成员";
+  // 和竞品结论同一个规矩：评分不到 50 的 App 拿到的名次，可能只是每天几单，量不可知
+  const fewRatings = lead?.leadRatings != null && lead.leadRatings < 50;
   const onGrossing = cs.some((c) => c.grossing !== null);
   const curve = main?.scale?.curve ? smoothCurve(main.scale.curve) : null;
   const g = main?.scale ? genreName(main.scale.genreId) : "";
-  if (curve && one !== null) {
+  if (fewRatings) {
+    small = true; parts.scale = 0;
+    reasons.push(`量不可知：${who}只有 ${lead!.leadRatings} 个评分，名次可能只是每天几单`);
+  } else if (curve && one !== null) {
     equivRank = equivRankOf(curve, one);
     const actual = main?.grossing ?? null;
-    if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：最大的成员每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
+    if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：${who}每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
     // 差 3 倍以上、而且差 10 名以上才算对不上（榜首附近 1 和 4 只是抖动）
     else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3) && Math.abs(actual - equivRank) >= 10) {
       parts.scale = 5;
@@ -186,18 +196,18 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   } else {
     small = (one ?? 0) < 20;
     parts.scale = small ? 0 : onGrossing ? 5 : 2;
-    if (small) reasons.push(`量看不出：${g ? `${g}品类评分太少，` : ""}最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个`);
+    if (small) reasons.push(`量看不出：${g ? `${g}品类评分太少，` : ""}${who}每周新增评分 ${Math.max(0, one ?? 0)} 个`);
     // 量够、但品类评分太少换算不了名次：写出原因和品类体量，让规模那一行不空着
     else if (main?.scale) {
       const depth = main.scale.overallTop100 ?? null;
-      reasons.push(`规模只能看名次：${g}品类评分太少，换算不了；最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个${depth !== null && depth > 0 ? `，${g}品类有 ${depth} 个 App 在${CC[main.country]}总畅销榜前 100` : ""}`);
+      reasons.push(`规模只能看名次：${g}品类评分太少，换算不了；${who}每周新增评分 ${Math.max(0, one ?? 0)} 个${depth !== null && depth > 0 ? `，${g}品类有 ${depth} 个 App 在${CC[main.country]}总畅销榜前 100` : ""}`);
     }
   }
   // 规模参照只在能换算时给：换算不了的，依据里已经有名次或「量看不出」，不再写一句没有信息的话
-  if (main?.scale && one !== null && curve) {
+  if (main?.scale && one !== null && curve && !fewRatings) {
     // 曲线后段是平的（第 50 名和第 100 名一样）时只写到第一个平的点
     const pts = [10, 50, 100].filter((r, i, a) => i === 0 || curve[r - 1]! < curve[a[i - 1]! - 1]!);
-    scaleText = `${CC[main.country]}${g}：最大的成员近 7 天新增评分 +${Math.max(0, one).toLocaleString()}${main.ratings7d !== null && main.ratings7d !== one ? `（成员合计 +${main.ratings7d.toLocaleString()}）` : ""}` +
+    scaleText = `${CC[main.country]}${g}：${who}近 7 天新增评分 +${Math.max(0, one).toLocaleString()}${main.ratings7d !== null && main.ratings7d !== one ? `（成员合计 +${main.ratings7d.toLocaleString()}）` : ""}` +
       `；本品类畅销榜${pts.map((r) => `第 ${r} 名约 +${curve[r - 1]!.toLocaleString()}`).join("、")}`;
   }
 
@@ -295,6 +305,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
   const rows = await db.execute<{
     id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; devs: number; ecc: number; country: string; genre: number | null;
     gg: number | null; pg: number | null; g: number | null; p: number | null; g0: number | null; p0: number | null; had0: boolean; r7: number | null; r7m: number | null; r7p: number | null;
+    lr: number | null; lr7: number | null; ln: string | null;
     relevance: Relevance | null; terms: string[] | null; eligible: number | null; found: number | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
@@ -311,7 +322,9 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
       group by 1, 2, 3 order by e.opportunity_id, e.country, count(*) desc)
     select o.id::float8 id, o.verdict, o.fit, o.devs, o.ecc, cc.country, gen.genre,
       n.grossing_genre gg, n.paid_genre pg, n.grossing_best g, n.paid_best p, b.grossing_best g0, b.paid_best p0, b.opportunity_id is not null had0,
-      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, k.terms, k.eligible, k.found, s.grossing_curve curve, s.overall_top100 ov,
+      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, n.lead_ratings lr, n.lead_ratings_7d lr7,
+      (select la.name from apps la where la.app_id = n.lead_app and la.country = cc.country) ln,
+      k.relevance, k.terms, k.eligible, k.found, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 p10, s.paid_50 p50, s.genre_id sg
     from o join cc on cc.id = o.id
     left join gen on gen.id = o.id and gen.country = cc.country
@@ -329,7 +342,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     const x = by.get(r.id) ?? { id: r.id, verdict: opts.forCard ? null : r.verdict, noGo: opts.forCard ? null : r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
-      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p,
+      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, leadName: r.ln, leadRatings: r.lr, leadRatings7d: r.lr7,
       // 搜不到自己的 App：这个国家的同类数当没有
       relevance: r.eligible && r.found === 0 ? null : r.relevance, searchMiss: r.eligible && r.found === 0 ? r.terms : null,
       scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.p10, paid50: r.p50, curve: r.curve, overallTop100: r.ov } : null,

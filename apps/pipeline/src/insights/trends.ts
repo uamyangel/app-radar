@@ -27,21 +27,27 @@ export async function runTrends(ctx: RunCtx) {
                (array_agg(genre_id || ':' || chart_type order by rk))[1] best_chart,
                min(rk) filter (where chart_type = 'paid') paid_best, min(rk) filter (where chart_type = 'grossing') grossing_best,
                (array_agg(genre_id order by rk) filter (where chart_type = 'paid'))[1] paid_genre,
-               (array_agg(genre_id order by rk) filter (where chart_type = 'grossing'))[1] grossing_genre
+               (array_agg(genre_id order by rk) filter (where chart_type = 'grossing'))[1] grossing_genre,
+               -- 给出名次的成员：有畅销榜名次的取畅销榜最好的，否则付费榜最好的，否则任一榜最好的
+               coalesce((array_agg(app_id order by rk) filter (where chart_type = 'grossing'))[1],
+                        (array_agg(app_id order by rk) filter (where chart_type = 'paid'))[1], (array_agg(app_id order by rk))[1]) lead_app
         from ranks group by 1, 2, 3),
-      rt as (
-        select m.opp, m.country, dy.d, count(*)::int apps, sum(r.rating_count)::int ratings,
-               sum(r.rating_count - p.rating_count) filter (where p.rating_count is not null and r.rating_count is not null)::int ratings_7d,
-               max(r.rating_count - p.rating_count) filter (where p.rating_count is not null and r.rating_count is not null)::int ratings_7d_max
+      ar as (
+        select m.opp, m.country, dy.d, m.app_id, r.rating_count rc,
+               case when p.rating_count is not null and r.rating_count is not null then r.rating_count - p.rating_count end r7
         from mem m join days dy on dy.country = m.country
         left join lateral (select rating_count from app_rating_daily x where x.app_id = m.app_id and x.country = m.country
                              and x.snapshot_date <= dy.d and x.rating_count is not null order by x.snapshot_date desc limit 1) r on true
         left join lateral (select rating_count from app_rating_daily x where x.app_id = m.app_id and x.country = m.country
-                             and x.snapshot_date between dy.d - 10 and dy.d - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) p on true
-        group by 1, 2, 3)
-      insert into opportunity_daily (opportunity_id, country, snapshot_date, apps, on_chart, best_rank, best_chart, paid_best, grossing_best, paid_genre, grossing_genre, ratings, ratings_7d, ratings_7d_max)
-      select rt.opp, rt.country, rt.d, rt.apps, coalesce(rk.on_chart, 0), rk.best_rank, rk.best_chart, rk.paid_best, rk.grossing_best, rk.paid_genre, rk.grossing_genre, rt.ratings, rt.ratings_7d, rt.ratings_7d_max
+                             and x.snapshot_date between dy.d - 10 and dy.d - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) p on true),
+      rt as (
+        select opp, country, d, count(*)::int apps, sum(rc)::int ratings, sum(r7)::int ratings_7d, max(r7)::int ratings_7d_max
+        from ar group by 1, 2, 3)
+      insert into opportunity_daily (opportunity_id, country, snapshot_date, apps, on_chart, best_rank, best_chart, paid_best, grossing_best, paid_genre, grossing_genre, ratings, ratings_7d, ratings_7d_max, lead_app, lead_ratings, lead_ratings_7d)
+      select rt.opp, rt.country, rt.d, rt.apps, coalesce(rk.on_chart, 0), rk.best_rank, rk.best_chart, rk.paid_best, rk.grossing_best, rk.paid_genre, rk.grossing_genre, rt.ratings, rt.ratings_7d, rt.ratings_7d_max,
+             rk.lead_app, la.rc, la.r7
       from rt left join rk using (opp, country, d)
+      left join ar la on la.opp = rt.opp and la.country = rt.country and la.d = rt.d and la.app_id = rk.lead_app
       returning 1`);
     return (rows as unknown as unknown[]).length;
   });

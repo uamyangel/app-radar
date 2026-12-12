@@ -169,6 +169,13 @@
       "when": 1797036354401,
       "tag": "0023_digest_top_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797063019760,
+      "tag": "0024_opportunity_daily_lead",
+      "breakpoints": true
     }
   ]
 }
