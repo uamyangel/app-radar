@@ -63,9 +63,9 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
         )}
       </Block>
 
-      <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户、量看得出的，不管其他门槛">
+      <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户、今天在榜的，不管其他门槛，量小的标出来">
         {x.near.length ? <ul className="space-y-2">{x.near.map((n) => <NearRow key={n.id} n={n} />)}</ul>
-          : <p className="text-sm text-ink-2">这段时间没有量看得出的。</p>}
+          : <p className="text-sm text-ink-2">这段时间没有在榜的。</p>}
       </Block>
 
       {(x.watch.length > 0 || x.rivals) && (
