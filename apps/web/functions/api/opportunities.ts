@@ -104,7 +104,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
   // 代表 App 今天在各国的最好品类名次（和依据里「今天」同一天；事件里记的是触发前的名次，会和正文对不上）
   const today = showIds.length === 0 ? [] : await db.execute<{ appId: number; country: string; chart: string; rank: number }>(sql`
     with d as (select country, max(snapshot_date) d from chart_snapshots group by country)
-    select distinct on (u.app_id, cs.country) u.app_id::float8 "appId", cs.country, cs.chart_type chart, u.rk::int rank
+    select distinct on (u.app_id, cs.country) u.app_id::float8 "appId", cs.country, cs.genre_id || ':' || cs.chart_type chart, u.rk::int rank
     from chart_snapshots cs join d on d.country = cs.country and cs.snapshot_date = d.d
     cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
     where cs.genre_id <> 0 and u.app_id = any(${ids(showIds)}::bigint[])
