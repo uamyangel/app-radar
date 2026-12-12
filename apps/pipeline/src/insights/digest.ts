@@ -41,7 +41,8 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条。
 有 pricing_change 或 core_feature 的版本、有 store_changes 的竞品，每个都必须写进某一条，引用那一句原话（可以翻译）。
 名次变化一律写成「7 天前 #A → 今天 #B」，不要用别的时间窗口。
-每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。不重要的就不写，宁少勿多。
+每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。
+headline 的口气不能比正文强：评分不到 50 的 App，名次变化只能写「名次上升、量不可知」；正文写了原因看不出的，headline 不写因果；不用「被验证」「可行」「靠……起量」这类正文撑不住的词。不重要的就不写，宁少勿多。
 不写套话，不写「建议持续关注」「值得关注」。简体中文。只输出 JSON：{"points":[{"headline":"","text":"","app_ids":[123]}]}`;
 const RivalsOut = z.object({
   points: z.array(z.object({ headline: z.string().min(4).optional(), text: z.string().min(8), app_ids: z.array(z.coerce.number()).catch([]) })).min(1),
@@ -120,7 +121,8 @@ export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
   for (const p of rivals ?? []) log("digest", `竞品：${p.text}`);
   log("digest", `${week}：${lead}`);
 
-  notify(`本周：${lead}${d.top[0] ? `　先看：${d.top[0].title.slice(0, 40)}` : ""}`);
+  // 通知只放导语（已经包含先看第一名和要拿主意的事），不再拼截断的标题
+  notify(`本周：${lead}`);
   await ctx.db.execute(sql`update digests set notified_at = now() where week_start = ${week}::date`);
   const to = process.env.DIGEST_EMAIL?.trim();
   let emailed = false;
@@ -163,12 +165,9 @@ export function mailBody(d: WeekDigest, lead: string, site: string): string {
     for (const p of d.rivals.points) L.push(`- ${p.text}`);
     L.push("");
   }
+  // 没过「先看」门槛的不进邮件，只给个数和入口
   const others = d.newOpps.filter((o) => !d.top.some((t) => t.id === o.id));
-  if (others.length) {
-    L.push(`其他新机会 ${others.length} 个（按先后分）`);
-    for (const o of others.slice(0, 5)) L.push(`- ${o.score ?? "–"} 分 · ${o.title}`);
-    L.push("");
-  }
+  if (others.length) L.push(`另有 ${others.length} 个新机会没过「先看」的门槛（个例、量小、拥挤或小团队难做）：${site}/opps`, "");
   const f = d.scorecard.find((x) => x.verdict === "follow");
   if (f && f.baseHeld !== null) {
     L.push(`卡片判得准不准：值得看的 ${f.events} 个事件，今天还在榜 ${f.held} 个（同期对照组折算 ${f.baseHeld}），畅销榜更靠前 ${f.better} 个（对照 ${f.baseBetter}）`);

@@ -81,8 +81,9 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     const gg = gname(main.grossingGenre ?? main.genreId);
     if (main.grossing !== null) {
       reasons.push(`${CC[main.country]}${gg}畅销榜 #${main.grossing}`);
-      if (depth !== null) reasons.push(depth === 0 ? `${gg}整个品类没有一个 App 进${CC[main.country]}总畅销榜前 100，品类小`
-        : main.grossing <= depth ? `在${CC[main.country]}总畅销榜前 100 里` : `${gg}品类有 ${depth} 个 App 在${CC[main.country]}总畅销榜前 100，这个名次不在其中`);
+      // 只在有信息时写：品类整体小，或者这个名次本身就在总榜前 100
+      if (depth === 0) reasons.push(`${gg}整个品类没有一个 App 进${CC[main.country]}总畅销榜前 100，品类小`);
+      else if (depth !== null && main.grossing <= depth) reasons.push(`在${CC[main.country]}总畅销榜前 100 里`);
     }
     else if (main.paid !== null) reasons.push(`${CC[main.country]}${gname(main.paidGenre ?? main.genreId)}付费榜 #${main.paid}，没上畅销榜`);
     else reasons.push("今天各国都不在榜");
@@ -111,7 +112,10 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   const rc = [main, ...cs].find((c) => c?.relevance) ?? null;
   const r = rc?.relevance ?? null;
   let crowded = false;
-  if (r && (r.established >= 15 || r.new12m >= 40)) {
+  // 拥挤：老牌多或新品扎堆，而且新人很少跑出来（不到 8%）或前 3 名占了同类评分的八成以上。
+  // 新品多但一成左右跑出来的，说明新人挤得进去，不算拥挤
+  const runout = r && r.new12m >= 10 ? r.new12m100 / r.new12m : 0;
+  if (r && (r.established >= 15 || r.new12m >= 40) && (runout < 0.08 || (r.top3Share ?? 0) >= 0.8)) {
     crowded = true;
     parts.space = r.new12m > 0 && r.new12m100 / r.new12m >= 0.25 ? 5 : 2;
     reasons.push(`${CC[rc!.country]}同类拥挤：老牌 ${r.established} 个，近一年新上架 ${r.new12m} 个、${r.new12m100} 个过 100 评分`);
@@ -147,7 +151,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：最大的成员每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
     else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3)) {
       parts.scale = 5;
-      reasons.push(`评分量和名次对不上：评分增速像${g}畅销榜第 ${equivRank} 名，实际第 ${actual} 名${actual > equivRank ? "（评分多、钱少：单价低或在催评）" : "（钱多、评分少：单价高）"}`);
+      reasons.push(`规模看不出：评分增速像第 ${equivRank} 名，实际第 ${actual} 名`);
       equivRank = null;
     } else {
       parts.scale = equivRank <= 10 ? 10 : equivRank <= 30 ? 8 : equivRank <= 60 ? 6 : 4;
