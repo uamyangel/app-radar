@@ -4,15 +4,37 @@
  *   oppcards  写卡片（调 AI）：标题写市场在发生什么，正文回答钱、为什么是现在、用户还在骂什么、老大为什么没挡住、风险、接下来看
  * 2026-12-06 起取代按单个事件写的卡片：同一类机会写成几张卡片，标题只说某个 App 排第几，看不出市场在发生什么。
  */
-import { opportunities } from "@app-radar/shared";
+import { GENRES, opportunities } from "@app-radar/shared";
+import { loadPriority } from "@app-radar/shared/priority";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { metricsZh, chartZh, KIND_ZH, type EventKind, type Metrics } from "./events.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
 // v1.1：输入加了商店副标题、内购价目和今天的最好名次（提示词没改）
-export const OPP_CARD_VERSION = "opp-card-v1.1";
+// v1.2：输入加了程序算的事实（同类数、拥挤、规模、品类大小、复核日期）；正文的数字只能用输入里的原数，拥挤和规模以程序为准
+export const OPP_CARD_VERSION = "opp-card-v1.2";
 const GROUP_BATCH = 40;
+const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * 正文里输入中没有的数字。数字按输入里的写法逐个比（app_id 这类长数字是一个整体，不会被拆开碰巧对上）；
+ * 个位整数（几个 App、几国、前 3 名）不查；「17.2 万」按万换算后和输入里的数差 5% 以内算对上。
+ */
+export function unknownNumbers(texts: string[], input: string): string[] {
+  const norm = (s: string) => s.replace(/,/g, "");
+  const tokens = new Set((input.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(norm));
+  const values = [...tokens].map(Number);
+  const out = new Set<string>();
+  for (const t of texts) for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(万)?/g)) {
+    const raw = norm(m[1]!);
+    const v = Number(raw);
+    if (Number.isInteger(v) && v < 10 && !m[2]) continue;
+    if (m[2] ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : tokens.has(raw)) continue;
+    out.add(m[0].trim());
+  }
+  return [...out];
+}
 
 // ───────── group ─────────
 
@@ -142,7 +164,7 @@ const CARD_SYSTEM = `你是老板的幕僚，给他写一页机会卡片。老�
 - 起量且赚钱：上架两年内，在本品类畅销榜上，近 7 天日均评分增速在这个国家排在前列。
 - 付费新品：上架四个月内、评分还少，但近 7 天稳定占住本品类付费榜或畅销榜前列；多是个人或小团队做的，评分少是常态。中国区小品类的付费榜前列可能每天只要几单。
 
-输入：机会名称（opportunity）、成员 App（members：每个 App 在各国的价格、评分和事件，事件里有近 7 天榜单名次、评分增速、复核结果）、评论（reviews）、同场景的其他 App（peers，按国家，含老产品）、同场景里提到换用或竞品的评论（switching）、老板的情况（owner：不做的领域、正在盯的竞品）、今天（today）。
+输入：机会名称（opportunity）、成员 App（members：每个 App 在各国的价格、评分、今天的最好名次 best_rank_today 和事件；事件里的 metrics_at_trigger 是触发时的榜单名次和评分增速，review_on 是第 30、90 天的复核日期）、程序算的事实（program：依据、同类拥挤、量太小或看不出、规模参照、同类有多少）、评论（reviews）、同场景的其他 App（peers，按国家，含老产品）、同场景里提到换用或竞品的评论（switching）、老板的情况（owner：不做的领域、正在盯的竞品）、今天（today）。
 评分数大致随下载量增长，但各 App 比例差很多；畅销榜名次代表在赚钱，付费榜代表有人买断，免费榜代表下载多。不要换算成下载量或收入金额；能用名次给出上下限就用（例：「美国没有一个进摄影畅销榜前 100」「日本卖 2000 日元进了畅销榜第 70」）。
 
 先分档 verdict（只看信号本身）：
@@ -176,6 +198,8 @@ const CARD_SYSTEM = `你是老板的幕僚，给他写一页机会卡片。老�
 - 只有一个成员 App 时照样写，标题写清这一个 App 说明了什么。
 - skip 只写 verdict、title、verdict_reason（说清它靠什么拿到名次、为什么是噪声），其余字段留空字符串、空数组或 null。
 - 只依据输入，不编造；app_id 和 quote_ids 只能用输入里出现过的。正文不出现 id、字段名和内部代号。全卡正文不超过 450 字。
+- 数字只用输入里的原数：名次、评分数、价格、个数、百分比都照抄，不自己算比例、倍数和合计，不换算单位。写名次默认用今天的（best_rank_today）；用触发时的名次，写明「触发时」。复核日期用 review_on。
+- 拥挤、量的大小、品类大小以 program 为准，页面上它和卡片挨着显示。program 没判拥挤，正文就不写「拥挤」「挤满」「同质化严重」「后来者被淹没」这类话；你从 peers 或评论里看到相反的迹象，写进 risks，并带上程序的数（例：「程序按美国同类算不拥挤：近一年新上架 57 个、6 个过 100 评分；但前 4 名的功能几乎一样」）。program 写了「品类小」「规模看不出」的，money 里要提到。同类有多少是「还没算」时，不判断拥挤。
 
 写法示例（另一个机会的卡片，只示范写法，内容必须来自你的输入）：
 {"verdict":"follow","title":"胶片相机正在变成个人开发者的买断生意：今年上架的 8 个挤进了美、日、中三国摄影付费榜前 50","verdict_reason":"三国同时出现，做的人都是个人或小团队，0.99–12.99 美元的买断价有人付。和你正在盯的 YoungPhoto、WayShot 同一赛道。","showcase":[1,2,3],"incumbent":4,"money":"美国和日本卖的是一次买断，评论把「一次付费、以后更新都有」当成好评的理由。单个产品还小：美国没有一个进摄影畅销榜前 100，日本的 Chromagraph 卖 2000 日元，进了畅销榜第 70。中国走免费加会员，Gloam 进过摄影畅销榜第 15，扣费投诉也集中在这一类。","why_now":["订阅疲劳：老牌的 8mm 相机改成年费以后，一星评论要求恢复买断；ROLLIE'S 的五星写「像早年的 iPhone 摄影 App，一次付费，功能全有」。","不用先打开 App：有人把 2AM CAM 设成相机控制键和操作按钮的默认相机，按一下就拍。","背景：iOS 18 起，第三方相机可以挂到相机控制键和锁屏上。"],"complaints":"取景框和成片对不上（Chromagraph：「取景时看到的和出来的完全不一样」），光线一暗就糊（Gloam：「只适合大晴天拍」），不能拍视频、不能用前摄（2AM CAM：「求出前置版」）。","incumbent_note":"Dazz 2018 年上架，靠免费和海量滤镜拿下大众。付费榜上的新人卖的不是滤镜数量，是一种具体的味道加一次买断，正好是 Dazz 的模式给不了的。","risks":"门槛在色彩科学，Gloam 自称是做了多年胶片调色的团队；同质化很快，今年已经 8 个；付费榜前几名的绝对销量可能很小。","next":"12-31 第 30 天复核：ROLLIE'S 和 Chromagraph 还在不在付费榜前 10。","quote_ids":["…"]}`;
@@ -211,7 +235,8 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
         return {
           country: e.country, price: r?.price, currency: r?.currency, in_app_purchases: r?.iap ?? undefined, rating: r?.rating, rating_count: r?.rating_count,
           best_rank_today: r?.rank_today != null ? `${chartZh(r.chart_today)} #${r.rank_today}（${r.rank_on}）` : "今天不在榜",
-          event: KIND_ZH[e.kind], detected_on: e.detected_on, metrics: metricsZh(e.latest), checks: Object.keys(e.checks ?? {}).length ? e.checks : undefined,
+          event: KIND_ZH[e.kind], detected_on: e.detected_on, review_on: [addDays(e.detected_on, 30), addDays(e.detected_on, 90)],
+          metrics_at_trigger: metricsZh(e.latest), checks: Object.keys(e.checks ?? {}).length ? e.checks : undefined,
         };
       }),
     };
@@ -260,41 +285,70 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
     select distinct on (app_id) name from apps where app_id = any(${`{${watchIds.join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc`)).map((r) => r.name) : [];
   const [today] = await db.execute<{ d: string }>(sql`select current_date::text d`);
 
+  // 程序算的事实：页面上的依据和「同类有多少」用的同一份数据，卡片正文的拥挤、规模判断以它为准
+  const prio = (await loadPriority(db, [opp.id], (g) => GENRES[g]?.zh ?? String(g), { forCard: true })).get(opp.id);
+  const mk = await db.execute<{ country: string; r: { new12m: number; new12m100: number; new12m1000: number; established: number; top3Share: number | null; capped: boolean } }>(sql`
+    select distinct on (country) country, relevance r from opportunity_markets
+    where opportunity_id = ${opp.id} and relevance is not null order by country, checked_on desc`);
+  const program = {
+    依据: prio?.reasons ?? [],
+    同类拥挤: prio?.crowded ?? false, 量太小或看不出: prio?.small ?? false, 规模参照: prio?.scaleText ?? undefined, 独立开发者数: prio?.devs,
+    同类有多少: mk.length === 0 ? "还没算" : Object.fromEntries(mk.map((m) => [m.country, {
+      近一年新上架: m.r.new12m, 其中过100评分: m.r.new12m100, 过100评分占比: m.r.new12m ? `${Math.round((m.r.new12m100 / m.r.new12m) * 100)}%` : undefined,
+      其中过1000评分: m.r.new12m1000, 老牌: m.r.established, 前3名占同类评分: m.r.top3Share !== null ? `${Math.round(m.r.top3Share * 100)}%` : undefined,
+      搜索结果满200个实际更多: m.r.capped || undefined,
+    }])),
+  };
+
   const input = {
     opportunity: { name: opp.name, description: opp.description },
-    members, reviews, peers, switching,
+    members, program, reviews, peers, switching,
     owner: { 不做的领域: ctx.cfg.insights.owner.no_go, 正在盯的竞品: watchNames },
     today: today?.d,
   };
   const peerIds = new Set(Object.values(peers).flat().map((p) => (p as { app_id: number }).app_id));
-  return { input, memberIds: new Set(appIds), peerIds, quoteIds: new Set([...reviews.map((r) => r.id), ...switching.map((r) => r.id)]), eventIds: events.map((e) => e.id).sort((a, b) => a - b) };
+  return { input, hadMarket: mk.length > 0, memberIds: new Set(appIds), peerIds, quoteIds: new Set([...reviews.map((r) => r.id), ...switching.map((r) => r.id)]), eventIds: events.map((e) => e.id).sort((a, b) => a - b) };
 }
 
 /** 给没有卡片、提示词版本变了或成员变了的机会写卡片 */
 export async function runOppCards(ctx: RunCtx, only?: number[]) {
   const started = new Date();
-  const s = { candidates: 0, written: 0, failed: 0, follow: 0, watch: 0, skip: 0 };
+  const s = { candidates: 0, written: 0, failed: 0, follow: 0, watch: 0, skip: 0, numRewrites: 0, numLeft: 0 };
   const newFollow: string[] = []; // 这次新变成「值得看」的卡片标题（日志用）
   const fresh: { id: number; title: string }[] = []; // 这次第一次写卡片、或从噪声翻成机会的（通知按先后分筛）
   const todo = await ctx.db.execute<OppRow & { prev: string | null }>(sql`
     select o.id::float8 id, o.name, o.description, o.card->>'verdict' prev from opportunities o
     join lateral (select array_agg(id order by id) ids, max(detected_on) last from opportunity_events where opportunity_id = o.id) m on m.ids is not null
-    where (o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids)
+    where (o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids
+      -- 写卡片时同类数还没算（市场一步在卡片之后跑），算出来以后重写一次，让正文和程序的拥挤判断用同一份数
+      or (o.card->>'facts' = 'false' and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null)))
       ${only ? sql`and o.id = any(${`{${only.join(",")}}`}::bigint[])` : sql``}
     order by m.last desc, o.id`);
   s.candidates = todo.length;
   let next = 0;
   const write = async (opp: OppRow & { prev: string | null }) => {
-    const { input, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
+    const { input, hadMarket, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
+    const user = JSON.stringify(input);
     // 一张卡片要综合几个 App 和三国的数据：Claude Sonnet 约 30 秒，grok-4.7-high 实测 7–10 分钟、有时更久
-    const out = await ask(ctx, OppCardSchema, CARD_SYSTEM, JSON.stringify(input), 20 * 60_000);
+    let out = await ask(ctx, OppCardSchema, CARD_SYSTEM, user, 20 * 60_000);
     if (!out) { if (!ctx.stopped) s.failed++; return; }
+    // 正文里有输入中找不到的数字：指出来重写一次，取找不到的少的那版
+    const textsOf = (c: OppCard) => [c.title, c.verdict_reason, c.money, ...c.why_now, c.complaints, c.incumbent_note, c.risks, c.next];
+    let missing = unknownNumbers(textsOf(out), user);
+    if (missing.length > 0) {
+      s.numRewrites++;
+      const again = await ask(ctx, OppCardSchema, CARD_SYSTEM,
+        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到：${missing.join("、")}。改成输入里的原数，找不到原数的删掉那句或改成不带数字的说法；其余内容不变，输出完整 JSON。`, 20 * 60_000);
+      const left = again ? unknownNumbers(textsOf(again), user) : missing;
+      if (again && left.length < missing.length) { out = again; missing = left; }
+    }
+    if (missing.length > 0) { s.numLeft++; log("oppcards", `${opp.name}：正文里仍有输入中找不到的数字 ${missing.join("、")}`); }
     out.showcase = out.showcase.filter((id) => memberIds.has(id)).slice(0, 4);
     if (out.showcase.length === 0) out.showcase = [...memberIds].slice(0, 3);
     if (out.incumbent !== null && !peerIds.has(out.incumbent)) out.incumbent = null;
     out.quote_ids = out.quote_ids.filter((id) => quoteIds.has(id)).slice(0, 5);
     await ctx.db.execute(sql`
-      update opportunities set card = ${JSON.stringify(out)}::jsonb, card_version = ${OPP_CARD_VERSION}, card_events = ${`{${eventIds.join(",")}}`}::bigint[],
+      update opportunities set card = ${JSON.stringify({ ...out, facts: hadMarket })}::jsonb, card_version = ${OPP_CARD_VERSION}, card_events = ${`{${eventIds.join(",")}}`}::bigint[],
         card_provider = ${ctx.provider}, card_model = ${ctx.model ?? "(默认)"}, card_at = now()
       where id = ${opp.id}`);
     // 事件第一次上卡片时的结论，之后不改（复核成绩拿它检验卡片的判断）

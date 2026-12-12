@@ -55,7 +55,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </div>
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
-      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、不是噪声、至少两个独立开发者的机会里，按今天的畅销榜名次排；起量国家同类拥挤、量看不出、小团队难做的不进。过线的不到 3 个，用只差「一个开发者」的补位并标出来">
+      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、不是噪声、至少两个独立开发者的机会里，按钱、势头、同类空间排；起量国家同类拥挤、量看不出、小团队难做的不进。过线的不到 3 个，用只差「一个开发者」的补位并标出来">
         {x.top.length === 0 ? <p className="text-sm text-ink-2">这段时间没有过线的机会。</p> : (
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
@@ -289,8 +289,8 @@ function Accuracy({ bt, rows, children }: { bt: WeekDigest["backtest"]; rows: Sc
   // 三个指标都和只按名次排比；任何一个比它差 10 个百分点以上就照实说没跑赢
   const d = hi && rhi && hi.n && rhi.n ? (["held", "accel", "better"] as const).map((k) => hi[k] / hi.n - rhi[k] / rhi.n) : null;
   const line = [
-    d === null ? null : d.some((v) => v <= -0.1) ? `先后分高分一档没跑赢只按畅销榜名次排（畅销榜更靠前 ${pct(hi!.better, hi!.n)}，按名次 ${pct(rhi!.better, rhi!.n)}），所以先看改按名次排`
-      : d.some((v) => v >= 0.1) ? "先后分高分一档有一项比只按名次排好 10 个百分点以上，见回测" : "先后分目前和只按畅销榜名次排差不多，先看按名次排",
+    d === null ? null : d.some((v) => v <= -0.1) ? `先后分高分一档没跑赢只按畅销榜名次排（畅销榜更靠前 ${pct(hi!.better, hi!.n)}，按名次 ${pct(rhi!.better, rhi!.n)}），12-28 复核再看要不要换排法`
+      : d.some((v) => v >= 0.1) ? "先后分高分一档有一项比只按名次排好 10 个百分点以上，见回测" : "先后分目前和只按畅销榜名次排差不多",
     f && f.baseBetter !== null ? `卡片判值得看的，畅销榜变好的比例 ${pct(f.better, f.events)}，对照组 ${pct(f.baseBetter, f.events)}` : null,
     // 唯一有区分度的是噪声判断：判成噪声的掉榜明显比对照多，它是主要的过滤器
     (() => { const s = rows.find((r) => r.verdict === "skip"); return s && s.baseHeld !== null && s.events >= 10 && s.held / s.events <= s.baseHeld / s.events - 0.15

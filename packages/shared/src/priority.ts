@@ -271,7 +271,8 @@ export const oppDevsSql = sql`((select count(distinct a.developer_id) from oppor
 export const oppSingleSql = sql`(${oppDevsSql} < 2 and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
 
 /** 一次取一批机会的输入：今天和 14 天前的每日序列、最新的同类分母、品类规模参照、和你的关系 */
-export async function loadPriority(db: Db, ids: number[], genreName?: (id: number) => string): Promise<Map<number, Priority>> {
+/** forCard：写卡片时用，不看卡片分档和不做的领域，照样算出拥挤、规模这些依据 */
+export async function loadPriority(db: Db, ids: number[], genreName?: (id: number) => string, opts: { forCard?: boolean } = {}): Promise<Map<number, Priority>> {
   const out = new Map<number, Priority>();
   if (ids.length === 0) return out;
   const arr = `{${ids.join(",")}}`;
@@ -309,7 +310,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     left join category_scale s on s.country = cc.country and s.genre_id = coalesce(n.grossing_genre, n.paid_genre, gen.genre)`);
   const by = new Map<number, PriorityInput>();
   for (const r of rows) {
-    const x = by.get(r.id) ?? { id: r.id, verdict: r.verdict, noGo: r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
+    const x = by.get(r.id) ?? { id: r.id, verdict: opts.forCard ? null : r.verdict, noGo: opts.forCard ? null : r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
       ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, relevance: r.relevance,
