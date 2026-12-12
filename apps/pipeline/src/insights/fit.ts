@@ -24,38 +24,43 @@ const SYSTEM = `你在帮一位做 iOS App 的创业者给应用市场的「机�
 - near：它是否和他正在做的产品服务同一群用户、解决同一类需求（会互相抢用户或者可以直接借鉴做法）。只是同属「摄影」大类不算，要具体到拍照这件事本身
 - team：一到三个人、没有融资的小团队做这类产品难不难。不难填 null；难就写一句原因（20 字以内）。只有这几种算难：
   要网络效应或双边供给（交友、社区、撮合，人少就没法用）；要内容或版权授权（音乐、影视、明星、品牌 IP）；受监管或要资质（医疗诊断、金融牌照、彩票）；
-  要做硬件；后端成本高（大容量云存储、大量视频生成、实时多人）；靠母公司品牌、大额投放或线下渠道才起得来。只是要调 AI 接口、要做内容运营的不算难
+  要做硬件；后端成本高（大容量云存储、大量视频生成、实时多人、按分钟计费的实时语音对话）；靠母公司品牌、大额投放或线下渠道才起得来；
+  依赖小团队拿不到的外部数据（超市实时价格、票价、房源这类要签数据合作的）；钱主要在中国区、核心功能是生成式 AI 对话或生成的（上线要做大模型和算法备案）。
+  只是调 AI 接口做识别、拍照分析、写一段文字，或者要做内容运营的不算难
 只输出 JSON：{"items":[{"id":1,"no_go":null,"near":false,"team":null}]}`;
+
+const FIT_VERSION = 2;
 
 export async function runFit(ctx: RunCtx) {
   const started = new Date();
   const s = { candidates: 0, saved: 0, no_go: 0, near: 0, hard: 0 };
-  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number }>(sql`
-    select o.id::float8 id, o.name, o.card->>'title' title,
+  const todo = await ctx.db.execute<{ id: number; name: string; title: string; members: string | null; dev: number; money: string | null }>(sql`
+    select o.id::float8 id, o.name, o.card->>'title' title, left(o.card->>'money', 160) money,
       (select string_agg(distinct a.name, '；') from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
         where e.opportunity_id = o.id) members,
       -- 成员里主品类是开发者工具（6026）的比例
       (select avg((a.primary_genre_id = ${DEV_TOOLS})::int)::float8 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
         where e.opportunity_id = o.id) dev
     from opportunities o
-    where o.card is not null and (o.fit is null or (o.fit->>'at')::timestamptz < o.card_at or not jsonb_exists(o.fit, 'team'))
+    -- v2：小团队难做加了实时语音成本、外部数据、中国区生成式 AI 备案，旧的全部重判
+    where o.card is not null and (o.fit is null or (o.fit->>'at')::timestamptz < o.card_at or coalesce((o.fit->>'v')::int, 1) < ${FIT_VERSION})
     order by o.id`);
   s.candidates = todo.length;
   const owner = ctx.cfg.insights.owner;
-  const watchNames = ctx.cfg.watch.length ? (await ctx.db.execute<{ name: string }>(sql`
-    select distinct on (app_id) name from apps where app_id = any(${`{${ctx.cfg.watch.map((w) => w.id).join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc`)).map((r) => r.name) : [];
+  const watchNames = ctx.cfg.watch.filter((w) => w.rival).length ? (await ctx.db.execute<{ name: string }>(sql`
+    select distinct on (app_id) name from apps where app_id = any(${`{${ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id).join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc`)).map((r) => r.name) : [];
   const system = `${SYSTEM}\n\n他不做的领域：\n${owner.no_go.map((x) => `- ${x}`).join("\n")}\n\n他正在做的产品：${owner.project || "（未填）"}\n它的竞品：${watchNames.join("、")}`;
   const devNoGo = owner.no_go.find((x) => x.includes("开发者")) ?? null;
   for (let i = 0; i < todo.length && !ctx.stopped; i += BATCH) {
     const batch = todo.slice(i, i + BATCH);
-    const out = await ask(ctx, Out, system, batch.map((o) => `#${o.id} ${o.name}｜${o.title}｜${o.members ?? ""}`).join("\n"));
+    const out = await ask(ctx, Out, system, batch.map((o) => `#${o.id} ${o.name}｜${o.title}｜钱：${o.money ?? ""}｜${o.members ?? ""}`).join("\n"));
     if (!out) continue;
     const want = new Set(batch.map((o) => o.id));
     for (const it of out.items.filter((x) => want.has(x.id))) {
       const devRule = (batch.find((o) => o.id === it.id)?.dev ?? 0) >= 0.5 ? devNoGo : null;
       const noGo = devRule ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
       const team = it.team && it.team.trim() && it.team.trim() !== "null" ? it.team.trim().slice(0, 40) : null;
-      await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, team, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
+      await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, team, v: FIT_VERSION, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);
       s.saved++;
       if (noGo) s.no_go++;
       if (it.near) s.near++;

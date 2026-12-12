@@ -31,7 +31,7 @@ const LAST_VISIT_DATE: string | null = (() => {
 export function WeekPage({ search }: { meta: MetaResp; search: string }) {
   const d = Number(new URLSearchParams(search).get("days"));
   const days = (RANGES as readonly number[]).includes(d) ? d : 7;
-  const w = watch.map((x) => `${x.id}:${x.countries.join(".")}`).join(",");
+  const w = watch.filter((x) => x.rival).map((x) => `${x.id}:${x.countries.join(".")}`).join(",");
   const res = useApi<WeekDigest>(`/api/week?${qs({ days: days === 7 ? null : days, watch: w || null })}`);
   const last = LAST_VISIT_DATE;
   useScrollRestore(!!res.data);

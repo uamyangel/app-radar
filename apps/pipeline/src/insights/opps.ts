@@ -5,7 +5,7 @@
  * 2026-12-06 起取代按单个事件写的卡片：同一类机会写成几张卡片，标题只说某个 App 排第几，看不出市场在发生什么。
  */
 import { GENRES, opportunities } from "@app-radar/shared";
-import { loadPriority } from "@app-radar/shared/priority";
+import { loadPriority, marketCoverSql } from "@app-radar/shared/priority";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { metricsZh, chartZh, KIND_ZH, type EventKind, type Metrics } from "./events.ts";
@@ -299,20 +299,20 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
       and st.country = any(${`{${countries.join(",")}}`}::text[]) and (st.churn or st.competitor is not null)
     order by st.reviewed_at desc limit 12`);
 
-  const watchIds = ctx.cfg.watch.map((w) => w.id);
+  const watchIds = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
   const watchNames = watchIds.length ? (await db.execute<{ name: string }>(sql`
     select distinct on (app_id) name from apps where app_id = any(${`{${watchIds.join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc`)).map((r) => r.name) : [];
   const [today] = await db.execute<{ d: string }>(sql`select current_date::text d`);
 
   // 程序算的事实：页面上的依据和「同类有多少」用的同一份数据，卡片正文的拥挤、规模判断以它为准
   const prio = (await loadPriority(db, [opp.id], (g) => GENRES[g]?.zh ?? String(g), { forCard: true })).get(opp.id);
-  const mk = await db.execute<{ country: string; r: { new12m: number; new12m100: number; new12m1000: number; established: number; top3Share: number | null; capped: boolean } }>(sql`
-    select distinct on (country) country, relevance r from opportunity_markets
+  const mk = await db.execute<{ country: string; eligible: number; found: number; r: { new12m: number; new12m100: number; new12m1000: number; established: number; top3Share: number | null; capped: boolean } }>(sql`
+    select distinct on (country) country, relevance r, ${marketCoverSql("m")} from opportunity_markets m
     where opportunity_id = ${opp.id} and relevance is not null order by country, checked_on desc`);
   const program = {
     依据: prio?.reasons ?? [],
     同类拥挤: prio?.crowded ?? false, 量太小或看不出: prio?.small ?? false, 规模参照: prio?.scaleText ?? undefined, 独立开发者数: prio?.devs,
-    同类有多少: mk.length === 0 ? "还没算" : Object.fromEntries(mk.map((m) => [m.country, {
+    同类有多少: mk.length === 0 ? "还没算" : Object.fromEntries(mk.map((m) => [m.country, m.eligible > 0 && m.found === 0 ? "搜索词搜不到这个机会自己的 App，这个国家的同类数不可靠，不要用" : {
       近一年新上架: m.r.new12m, 其中过100评分: m.r.new12m100, 过100评分占比: m.r.new12m ? `${Math.round((m.r.new12m100 / m.r.new12m) * 100)}%` : undefined,
       其中过1000评分: m.r.new12m1000, 老牌: m.r.established, 前3名占同类评分: m.r.top3Share !== null ? `${Math.round(m.r.top3Share * 100)}%` : undefined,
       搜索结果满200个实际更多: m.r.capped || undefined,
@@ -344,17 +344,20 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
   const s = { candidates: 0, written: 0, failed: 0, follow: 0, watch: 0, skip: 0, numRewrites: 0, numLeft: 0 };
   const newFollow: string[] = []; // 这次新变成「值得看」的卡片标题（日志用）
   const fresh: { id: number; title: string }[] = []; // 这次第一次写卡片、或从噪声翻成机会的（通知按先后分筛）
-  const todo = await ctx.db.execute<OppRow & { prev: string | null }>(sql`
-    select o.id::float8 id, o.name, o.description, o.card->>'verdict' prev from opportunities o
+  const todo = await ctx.db.execute<OppRow & { prev: string | null; terms: unknown }>(sql`
+    select o.id::float8 id, o.name, o.description, o.card->>'verdict' prev, o.search_terms terms from opportunities o
     join lateral (select array_agg(id order by id) ids, max(detected_on) last from opportunity_events where opportunity_id = o.id) m on m.ids is not null
     where (o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids
       -- 写卡片时同类数还没算（市场一步在卡片之后跑），算出来以后重写一次，让正文和程序的拥挤判断用同一份数
-      or (o.card->>'facts' = 'false' and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null)))
+      or (o.card->>'facts' = 'false' and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null))
+      -- 搜索词因为搜不到成员重写过：按新词的同类数重写一次卡片
+      or (o.search_terms ? 'retried' and (o.card->'terms') is distinct from o.search_terms
+          and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null and k.terms = array(select jsonb_array_elements_text(o.search_terms->k.country)))))
       ${only ? sql`and o.id = any(${`{${only.join(",")}}`}::bigint[])` : sql``}
     order by m.last desc, o.id`);
   s.candidates = todo.length;
   let next = 0;
-  const write = async (opp: OppRow & { prev: string | null }) => {
+  const write = async (opp: OppRow & { prev: string | null; terms: unknown }) => {
     const { input, byCountry, hadMarket, memberIds, peerIds, quoteIds, eventIds } = await oppCardInput(ctx, opp);
     const user = JSON.stringify(input);
     // 一张卡片要综合几个 App 和三国的数据：Claude Sonnet 约 30 秒，grok-4.7-high 实测 7–10 分钟、有时更久
@@ -376,7 +379,7 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
     if (out.incumbent !== null && !peerIds.has(out.incumbent)) out.incumbent = null;
     out.quote_ids = out.quote_ids.filter((id) => quoteIds.has(id)).slice(0, 5);
     await ctx.db.execute(sql`
-      update opportunities set card = ${JSON.stringify({ ...out, facts: hadMarket })}::jsonb, card_version = ${OPP_CARD_VERSION}, card_events = ${`{${eventIds.join(",")}}`}::bigint[],
+      update opportunities set card = ${JSON.stringify({ ...out, facts: hadMarket, ...(opp.terms ? { terms: opp.terms } : {}) })}::jsonb, card_version = ${OPP_CARD_VERSION}, card_events = ${`{${eventIds.join(",")}}`}::bigint[],
         card_provider = ${ctx.provider}, card_model = ${ctx.model ?? "(默认)"}, card_at = now()
       where id = ${opp.id}`);
     // 事件第一次上卡片时的结论，之后不改（复核成绩拿它检验卡片的判断）

@@ -70,7 +70,7 @@ export async function runMechanisms(ctx: RunCtx, opts: { force?: boolean } = {})
     from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.merged_into is null
       and o.fit->>'noGo' is null and o.fit->>'team' is null order by o.id`);
   // 竞品已经在做什么：商店副标题和最近一次更新说明（每个竞品取一个国家，美国优先）
-  const watchIds = ctx.cfg.watch.map((w) => w.id);
+  const watchIds = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
   const watchNotes = watchIds.length ? await ctx.db.execute<{ name: string; subtitle: string | null; notes: string | null }>(sql`
     select distinct on (app_id) name, subtitle, left(release_notes, 240) notes from apps
     where app_id = any(${`{${watchIds.join(",")}}`}::bigint[]) order by app_id, (country = 'us') desc, (country = 'cn') desc`) : [];

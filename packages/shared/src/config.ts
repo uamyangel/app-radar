@@ -29,6 +29,8 @@ export const ConfigSchema = z.object({
       id: z.number().int().positive(),
       countries: z.array(z.enum(COUNTRY_CODES as [Country, ...Country[]])).min(1),
       full_history: z.boolean().default(false),
+      // false：只跟踪数据，不算 x-camera 的竞品（不进竞品结论、赛道合计、竞品推送）
+      rival: z.boolean().default(true),
     }))
     .default([])
     .refine((ws) => new Set(ws.map((w) => w.id)).size === ws.length, "watch 里有重复的 App ID"),

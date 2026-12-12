@@ -1,6 +1,6 @@
 import { GENRES } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
-import { loadPriority, oppSingleSql } from "@app-radar/shared/priority";
+import { loadPriority, marketCoverSql, oppSingleSql } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
 import type { OppCard, OppDaily, OppIncumbent, OppMarket, OppMember, OppQuote, OppRow, OppShowcase, OppsResp, StoreInfo } from "../_lib/types.ts";
@@ -83,8 +83,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     order by snapshot_date`);
   const markets = await db.execute<OppMarket & { oppId: number }>(sql`
     select distinct on (opportunity_id, country) opportunity_id::float8 "oppId", country, checked_on::text "checkedOn", terms, total,
-           new_12m "new12m", new_12m_100 "new12m100", new_12m_1000 "new12m1000", paid, top, winners, relevance
-    from opportunity_markets where opportunity_id = any(${ids(oppIds)}::bigint[]) order by opportunity_id, country, checked_on desc`);
+           new_12m "new12m", new_12m_100 "new12m100", new_12m_1000 "new12m1000", paid, top, winners, relevance, ${marketCoverSql("m")}
+    from opportunity_markets m where opportunity_id = any(${ids(oppIds)}::bigint[]) order by opportunity_id, country, checked_on desc`);
 
   // 老大：优先用机会成员所在国家的数据
   const incIds = [...new Set(opps.map((o) => o.card?.incumbent).filter((x): x is number => typeof x === "number"))];

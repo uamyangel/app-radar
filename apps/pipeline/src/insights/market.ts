@@ -9,6 +9,7 @@
  * 局限：搜索结果是 Apple 按相关度挑的前 200 个，某个词搜满 200 个时（capped）实际同类更多；评分数是这个国家的。
  */
 import { opportunityMarkets } from "@app-radar/shared";
+import { marketCoverSql } from "@app-radar/shared/priority";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { HttpClient } from "../http.ts";
@@ -129,6 +130,19 @@ export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
       (select string_agg(distinct a.name || coalesce(' — ' || a.subtitle, ''), '；') from opportunity_events e
          join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id) members
     from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.search_terms is null order by o.id`);
+  // 上次的词在某个国家一个成员都搜不到（搜到的是别的产品）：重写一次，告诉模型哪些词不行
+  const missed = await ctx.db.execute<{ id: number; name: string; description: string | null; title: string; members: string; bad: string }>(sql`
+    select o.id::float8 id, o.name, o.description, o.card->>'title' title,
+      (select string_agg(distinct a.name || coalesce(' — ' || a.subtitle, ''), '；') from opportunity_events e
+         join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id) members,
+      string_agg(k.country || '「' || array_to_string(k.terms, '」「') || '」', '，') bad
+    from opportunities o
+    join lateral (select distinct on (m.country) m.country, m.terms, ${marketCoverSql("m")} from opportunity_markets m
+                  where m.opportunity_id = o.id and m.relevance is not null order by m.country, m.checked_on desc) k on k.eligible > 0 and k.found = 0
+    where o.card->>'verdict' in ('follow', 'watch') and o.search_terms is not null and not (o.search_terms ? 'retried')
+    group by o.id order by o.id`);
+  for (const m of missed) need.push({ ...m, description: `${m.description ?? ""}（上次的搜索词 ${m.bad} 搜不到这些成员 App，换成成员自己会被搜到的产品形态词）` });
+  const retried = new Set(missed.map((m) => m.id));
   for (let i = 0; i < need.length && !ctx.stopped; i += TERMS_BATCH) {
     const batch = need.slice(i, i + TERMS_BATCH);
     const user = batch.map((o) => `#${o.id} ${o.name}：${o.description ?? ""}｜${o.title}｜${o.members ?? ""}`).join("\n");
@@ -138,7 +152,7 @@ export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
     const want = new Set(batch.map((o) => o.id));
     for (const it of out.items.filter((x) => want.has(x.id))) {
       const clean = (xs: string[]) => [...new Set(xs.map((t) => t.trim()).filter((t) => t.length >= 2 && t.length <= 40))].slice(0, 2);
-      const terms = { us: clean(it.us), jp: clean(it.jp), cn: clean(it.cn) };
+      const terms = { us: clean(it.us), jp: clean(it.jp), cn: clean(it.cn), ...(retried.has(it.id) ? { retried: true } : {}) };
       if (!terms.us.length && !terms.jp.length && !terms.cn.length) continue;
       await ctx.db.execute(sql`update opportunities set search_terms = ${JSON.stringify(terms)}::jsonb where id = ${it.id}`);
       s.terms_saved++;
@@ -157,7 +171,7 @@ export async function runMarket(ctx: RunCtx, opts: { maxSearches: number }) {
     join lateral (select max(detected_on) last from opportunity_events where opportunity_id = o.id) m on true
     where o.card->>'verdict' in ('follow', 'watch') and o.search_terms is not null
       and not exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.country = cc.cc and k.checked_on > current_date - ${REFRESH_DAYS}::int
-                        and k.candidates is not null)
+                        and k.candidates is not null and k.terms = array(select jsonb_array_elements_text(o.search_terms->cc.cc)))
     order by (o.card->>'verdict' = 'follow') desc, m.last desc, o.id, cc.cc`);
   const http = new HttpClient({ defaultIntervalMs: 3000, maxRetries: 3, timeoutMs: 30_000 });
 

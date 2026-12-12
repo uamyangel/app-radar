@@ -34,13 +34,15 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 每个竞品有：各国的评分数和近 7 天新增评分、今天和 7 天前的最好品类名次（rank_now、rank_7d_ago）、价格、副标题和内购、近 14 天的新版本和更新说明、近 14 天商店页的变化（store_changes）、近 30 天的 1–3 星评论（gist 是一句话概括）、同一开发者其他在榜的 App。
 版本上的 pricing_change 表示更新说明提到了收费（转免费、订阅、买断、改价、付费页），pricing_sentence 是那一句；core_feature 表示更新涉及实时构图、取景或姿势指导，也就是他的产品的核心功能。
 
-写 2–5 条结论，每条一到两句，只写有证据、会影响他的；近 7 天新增评分最多的那个竞品必须单独写一条（它上了什么、量怎么变）：
+第一条写整条赛道，只用 track 里的数：每个国家竞品合计近 7 天新增评分多少、评分最多的是谁、今天有没有谁在畅销榜上；三国都没有在畅销榜上的，直说「这条赛道今天没有一个竞品在畅销榜上，还没有谁证明能靠它赚钱」。headline 写成「构图和姿势这条赛道 → ……」。
+再写 2–5 条结论，每条一到两句，只写有证据、会影响他的；近 7 天新增评分最多的那个竞品必须单独写一条（它上了什么、量怎么变）：
 - 先写发生了什么，具体到 App、国家、名次、价格或评分数；名次变化要结合评分量判断，评分很少时名次靠前可能只是几单，要点明
 - 再写可能的原因，只写输入里有证据的：新版本加了什么、改了收费或付费页、同一开发者导流、节日、差评集中；没有证据就写「原因看不出」
 - 最后写对他的产品意味着什么，具体到功能、定价、付费墙或获客
 其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条，分母用 complaints_total（近 30 天 1–3 星的全部条数），写成「近 30 天 1–3 星 N 条里 M 条」；complaints 只列了最近 20 条，N 超过 20 时写「最近 20 条里 M 条」。
 有 pricing_change 或 core_feature 的版本、有 store_changes 的竞品，每个都必须写进某一条，引用那一句原话（可以翻译）。
 名次变化一律写成「7 天前 #A → 今天 #B」，不要用别的时间窗口。
+他的产品还没上线。最可能改变他决定的那一条，结尾加一句「这周可以：……」：10 分钟内、只能他亲手做的一件事（装哪个竞品、走到哪一步、看什么），只写这一条。
 每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。
 headline 的口气不能比正文强：评分不到 50 的 App，名次变化只能写「名次上升、量不可知」；正文写了原因看不出的，headline 不写因果；不用「被验证」「可行」「靠……起量」这类正文撑不住的词。不重要的就不写，宁少勿多。
 差评只是一侧的证据：只凭差评不要给出改付费墙、改定价这类改法（在榜赚钱的 App 也常是先付费），写成「差评集中在……，对收入的影响看不出」，并说出下一步看什么能分清。
@@ -50,7 +52,7 @@ const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小
 每个机会写四项，全部只依据输入：
 - entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
 - action：只给输入里的第一个机会写（他每周只有 20 分钟），其余写空字符串。10 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍
-- give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。日期和 App 必须对应：用 reviews_due 里那个 App 自己的复核日；国家和 entry 里先做的国家一致。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分掉到 K 以下，就不做；都没发生就进入下一步验证」，N、K 在今天的数上留出正常回落的余地（事件多在名次正涨时触发，之后普遍回落）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
+- give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。复核用卡片 next 里写的同一个 App 和日期（页面上卡片和这里只能有一份复核计划）；next 里没有的，用 reviews_due 里那个 App 自己的日期。国家和 entry 里先做的国家一致。门槛按今天的数取相对值：名次跌到今天的 2 倍以外（今天第 3 就是跌出前 6），或周新增评分少了一半以上（给出今天的数和一半是多少）。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分不到 K（今天 2K），就不做；都没发生就进入下一步验证」。有 action 的那一个，再加半句和 action 结果挂钩的条件（例：「或者你走完 TalkMe 发现免费就能说 5 轮以上，免费层没有差异空间」）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
 - conflict：只在卡片正文对同一个国家、同一件事下了和程序依据（reasons）相反的结论时写 1 句（例：依据没标某国拥挤，正文却说该国拥挤、挤满；依据说品类小，正文说市场大；同一个名次或评分数两边不一样）。正文讲的是另一个国家、另一批成员（比如付费新品和畅销榜上的成员分开说），或者在依据之外多提了一个风险，都不算对不上。只引用卡片正文和 reasons 里出现过的数字；拿不准就写空字符串
 不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
@@ -79,7 +81,7 @@ async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: 
   return top.map((t) => {
     const r = rows.find((x) => x.id === t.id);
     const c = r?.card ?? {};
-    return { id: t.id, title: t.title, reasons: t.reasons, judgement: c.verdict_reason, money: c.money, why_now: c.why_now, complaints: c.complaints,
+    return { id: t.id, title: t.title, reasons: t.reasons, judgement: c.verdict_reason, money: c.money, why_now: c.why_now, complaints: c.complaints, next: c.next,
       incumbent: c.incumbent_note, risks: c.risks, markets: r?.markets ?? [], apps: r?.apps ?? [], quotes: r?.quotes ?? [], reviews_due: r?.reviews_due ?? [] };
   });
 }
@@ -90,7 +92,7 @@ const RivalsOut = z.object({
 
 /** 竞品结论的输入：追踪名单里每个 App 各国的量、名次、版本、商店页、差评和同开发者在榜的 App */
 export async function rivalsInput(ctx: RunCtx, to: string) {
-  const pairs = ctx.cfg.watch.flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
+  const pairs = ctx.cfg.watch.filter((w) => w.rival).flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
   if (!pairs.length) return [];
   const rows = await ctx.db.execute<Record<string, unknown> & { app_id: number; country: string; developer_id: number | null }>(sql`
     with w(app_id, country) as (values ${sql.raw(pairs.join(","))}),
@@ -104,6 +106,7 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
         and x.snapshot_date between ${to}::date - 10 and ${to}::date - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) ratings_7d,
       a.subtitle, (select jsonb_agg(i) from (select jsonb_array_elements(a.iap) i limit 6) z) iap,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date) rank_now,
+      (select min(rk) from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date and p.chart_type = 'grossing') grossing_now,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date - 7) rank_7d_ago,
       (select jsonb_agg(jsonb_build_object('version', v.version, 'on', coalesce((v.version_date at time zone 'UTC')::date, v.first_seen), 'notes', v.release_notes) order by v.first_seen desc)
          from app_versions v where v.app_id = w.app_id and v.country = w.country and v.first_seen > ${to}::date - 14
@@ -124,7 +127,7 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
     from chart_snapshots cs cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
     join apps a on a.app_id = u.app_id and a.country = cs.country
     where cs.snapshot_date = ${to}::date and cs.genre_id <> 0 and a.developer_id = any(${`{${devs.join(",")}}`}::bigint[])
-      and a.app_id <> all(${`{${ctx.cfg.watch.map((w) => w.id).join(",")}}`}::bigint[])
+      and a.app_id <> all(${`{${ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id).join(",")}}`}::bigint[])
     group by 1, 2, 3`) : [];
   // 更新说明：提到收费的截出那一句，涉及构图指导的标出来，其余只留开头 300 字
   for (const r of rows) {
@@ -138,14 +141,30 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
   return rows.map(({ developer_id, ...r }) => ({ ...r, same_developer_on_charts: sibs.filter((x) => x.developer_id === developer_id && x.country === r.country).map(({ developer_id: _, ...x }) => x) }));
 }
 
+/** 整条赛道（竞品名单合起来）每个国家的量：程序算，竞品结论第一条照抄 */
+function trackOf(rows: Record<string, unknown>[]) {
+  const by: Record<string, { 竞品数: number; 近7天新增评分合计: number; 今天在畅销榜的: string[]; 评分最多的: string; 价格: string[] }> = {};
+  for (const r of rows) {
+    const cc = String(r.country);
+    const x = by[cc] ??= { 竞品数: 0, 近7天新增评分合计: 0, 今天在畅销榜的: [], 评分最多的: "", 价格: [] };
+    x.竞品数++;
+    x.近7天新增评分合计 += Number(r.ratings_7d ?? 0);
+    if (r.grossing_now != null) x.今天在畅销榜的.push(`${r.name} #${r.grossing_now}`);
+    const best = rows.filter((y) => y.country === cc).sort((a, b) => Number(b.ratings ?? 0) - Number(a.ratings ?? 0))[0];
+    x.评分最多的 = best ? `${best.name}（${best.ratings} 个评分）` : "";
+    if (Number(r.price ?? 0) > 0) x.价格.push(`${r.name} 买断 ${r.price} ${r.currency ?? ""}`.trim());
+  }
+  return by;
+}
+
 export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: string }) {
   const started = new Date();
   const week = opts.force ? (await weekOf(ctx)) : await digestDue(ctx.db);
   if (!week) { log("digest", "这周的摘要已经生成过，或今天的榜单还没采完"); return null; }
-  const d = await weekDigest(ctx.db, { days: 7, watch: ctx.cfg.watch, genreName: (id) => GENRES[id]?.zh ?? String(id) });
+  const d = await weekDigest(ctx.db, { days: 7, watch: ctx.cfg.watch.filter((w) => w.rival), genreName: (id) => GENRES[id]?.zh ?? String(id) });
   // 竞品结论先写（本周页和邮件都用），再写导语
   const rivalsIn = await rivalsInput(ctx, d.to);
-  const rv = rivalsIn.length ? await ask(ctx, RivalsOut, RIVALS_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, rivals: rivalsIn }), 10 * 60_000) : null;
+  const rv = rivalsIn.length ? await ask(ctx, RivalsOut, RIVALS_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, track: trackOf(rivalsIn), rivals: rivalsIn }), 10 * 60_000) : null;
   const rivals = rv ? rv.points.map((p) => ({ headline: p.headline, text: p.text, appIds: p.app_ids })) : null;
   if (rivals) d.rivals = { week, points: rivals };
   const out = await ask(ctx, LeadOut, LEAD_SYSTEM, JSON.stringify({

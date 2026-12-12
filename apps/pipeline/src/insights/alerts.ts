@@ -15,7 +15,7 @@ const CHART: Record<string, string> = { paid: "付费榜", grossing: "畅销榜"
 type Iap = { name: string; price: number; priceText: string };
 
 export async function runAlerts(ctx: RunCtx): Promise<string[]> {
-  const pairs = ctx.cfg.watch.flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
+  const pairs = ctx.cfg.watch.filter((w) => w.rival).flatMap((w) => w.countries.map((c) => `(${w.id},'${c.replace(/[^a-z]/g, "")}')`));
   if (!pairs.length) return [];
   const found: { key: string; text: string }[] = [];
 

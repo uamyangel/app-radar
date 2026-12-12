@@ -131,6 +131,8 @@ export type OppMarket = {
   top: MarketApp[]; winners: MarketApp[];
   /** 模型从搜索结果里挑出的同类 App 算出来的数（老数据没有） */
   relevance: Relevance | null;
+  /** 近 12 个月上架或评分过 1000 的成员有几个，其中几个被这组搜索词搜到；一个都没搜到时同类数不可靠 */
+  eligible: number; found: number;
 };
 export type OppQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
 export type OppRow = {

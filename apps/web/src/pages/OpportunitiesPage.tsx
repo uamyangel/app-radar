@@ -313,6 +313,7 @@ function MarketRow({ m }: { m: OppMarket }) {
   const terms = m.terms.map((t) => `「${t}」`).join("");
   const rel = m.relevance;
   // 新数据：模型从同品类搜索结果里挑出同类再数；老数据只按品类数，会混进无关 App
+  if (m.eligible > 0 && m.found === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：搜不到这个机会自己的 App，搜到的多半是别的产品，同类数不可靠，不拿来判拥挤</li>;
   if (rel) {
     if (rel.new12m + rel.established === 0) return <li><span className="text-ink-3">{CC[m.country]}</span> 搜{terms}：没搜到同类（可能是搜索词没覆盖到，不代表空着）</li>;
     const winners = rel.winners.slice(0, 3).map((w) => `${w.name}（${fmtCount(w.ratings)}）`).join("、");

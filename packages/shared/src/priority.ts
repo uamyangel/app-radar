@@ -33,6 +33,8 @@ export type PriorityCountry = {
   /** 最大的一个成员的近 7 天新增评分（和单个 App 的参照比时用它） */
   ratings7dMax?: number | null;
   relevance: Relevance | null; scale: Scale | null;
+  /** 搜索词搜不到这个国家的任何成员 App 时是那几个词：同类数不可靠，不拿来判拥挤和空间 */
+  searchMiss?: string[] | null;
 };
 export type PriorityInput = { id: number; verdict: string | null; noGo: string | null; near: boolean; hard?: string | null;
   /** 有事件的开发者数、国家数：都只有 1 个的是个例 */
@@ -148,6 +150,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     }
     if (r.top3Share !== null && r.top3Share >= 0.85 && r.established >= 3) { parts.space = Math.max(0, parts.space - 5); reasons.push(`前 3 名占同类评分 ${Math.round(r.top3Share * 100)}%`); }
   } else parts.space = 10;
+  for (const c of cs) if (c.searchMiss?.length) reasons.push(`${CC[c.country]}同类数不可靠：搜索词${c.searchMiss.map((t) => `「${t}」`).join("")}搜不到这个机会自己的 App，不拿来判拥挤`);
   // 别的国家：拥挤的、新品多却没人跑出来的（多半没需求），写出来作参考，不影响门槛
   for (const c of cs) {
     if (!c.relevance || c.country === rc?.country) continue;
@@ -270,6 +273,17 @@ export const oppDevsSql = sql`((select count(distinct a.developer_id) from oppor
        and not exists (select 1 from apps a2 where a2.app_id = (w->>'appId')::bigint and a2.developer_id in (
          select a.developer_id from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id))))::int`;
 /** 个例：独立开发者不到 2 个、只有一个国家有事件 */
+/**
+ * 搜索词能不能搜到这个机会自己的 App：m 是 opportunity_markets 的别名。只数搜索候选会收的成员（近 12 个月上架或评分过 1000），
+ * eligible 是这样的成员数，found 是其中出现在搜索候选里的。eligible > 0 而 found = 0 时，搜到的多半是另一种产品，同类数不可靠。
+ */
+export const marketCoverSql = (m: string) => sql.raw(`
+  (select count(distinct e.app_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+    where e.opportunity_id = ${m}.opportunity_id and e.country = ${m}.country and (a.release_date >= ${m}.checked_on - 365 or a.rating_count >= 1000))::int "eligible",
+  (select count(distinct e.app_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+    where e.opportunity_id = ${m}.opportunity_id and e.country = ${m}.country and (a.release_date >= ${m}.checked_on - 365 or a.rating_count >= 1000)
+      and exists (select 1 from jsonb_array_elements(${m}.candidates->'items') i where (i->>'appId')::bigint = e.app_id))::int "found"`);
+
 export const oppSingleSql = sql`(${oppDevsSql} < 2 and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
 
 /** 一次取一批机会的输入：今天和 14 天前的每日序列、最新的同类分母、品类规模参照、和你的关系 */
@@ -281,7 +295,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
   const rows = await db.execute<{
     id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; devs: number; ecc: number; country: string; genre: number | null;
     gg: number | null; pg: number | null; g: number | null; p: number | null; g0: number | null; p0: number | null; had0: boolean; r7: number | null; r7m: number | null; r7p: number | null;
-    relevance: Relevance | null; curve: (number | null)[] | null; ov: number | null;
+    relevance: Relevance | null; terms: string[] | null; eligible: number | null; found: number | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
     with o as (select o.id, o.card->>'verdict' verdict, o.fit,
@@ -297,7 +311,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
       group by 1, 2, 3 order by e.opportunity_id, e.country, count(*) desc)
     select o.id::float8 id, o.verdict, o.fit, o.devs, o.ecc, cc.country, gen.genre,
       n.grossing_genre gg, n.paid_genre pg, n.grossing_best g, n.paid_best p, b.grossing_best g0, b.paid_best p0, b.opportunity_id is not null had0,
-      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, s.grossing_curve curve, s.overall_top100 ov,
+      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, k.relevance, k.terms, k.eligible, k.found, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 p10, s.paid_50 p50, s.genre_id sg
     from o join cc on cc.id = o.id
     left join gen on gen.id = o.id and gen.country = cc.country
@@ -306,7 +320,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
                          and x.snapshot_date between (select d from t) - 17 and (select d from t) - 14 order by x.snapshot_date desc limit 1) b on true
     left join lateral (select * from opportunity_daily x where x.opportunity_id = o.id and x.country = cc.country
                          and x.snapshot_date between (select d from t) - 10 and (select d from t) - 7 order by x.snapshot_date desc limit 1) w on true
-    left join lateral (select relevance from opportunity_markets m where m.opportunity_id = o.id and m.country = cc.country
+    left join lateral (select m.relevance, m.terms, ${marketCoverSql("m")} from opportunity_markets m where m.opportunity_id = o.id and m.country = cc.country
                          and m.relevance is not null order by m.checked_on desc limit 1) k on true
     -- 规模参照用名次所在的品类榜（钱在哪个榜上就和哪个榜比），不在榜时用成员的主品类
     left join category_scale s on s.country = cc.country and s.genre_id = coalesce(n.grossing_genre, n.paid_genre, gen.genre)`);
@@ -315,7 +329,9 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     const x = by.get(r.id) ?? { id: r.id, verdict: opts.forCard ? null : r.verdict, noGo: opts.forCard ? null : r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
-      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, relevance: r.relevance,
+      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p,
+      // 搜不到自己的 App：这个国家的同类数当没有
+      relevance: r.eligible && r.found === 0 ? null : r.relevance, searchMiss: r.eligible && r.found === 0 ? r.terms : null,
       scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.p10, paid50: r.p50, curve: r.curve, overallTop100: r.ov } : null,
     });
     by.set(r.id, x);

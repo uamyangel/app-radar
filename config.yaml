@@ -40,7 +40,7 @@ watch:
   - { id: 6763737180, countries: [cn, jp, us] }  # YoungPhoto
   - { id: 6479338276, countries: [cn] }          # 可颂（社交 6005，开发者在 platform 名单：只采集，不进 AI 分析）
   # 2026-12-08：照片清理。全部历史评论 us 约 1890、cn 约 3632、jp 约 34 条（最早到 2015-06 首发）
-  - { id: 984305203, countries: [cn, jp, us], full_history: true }  # Slidebox
+  - { id: 984305203, countries: [cn, jp, us], full_history: true, rival: false }  # Slidebox：只跟踪，不是 x-camera 的竞品
 http:
   requests_per_second: 1
   max_retries: 4

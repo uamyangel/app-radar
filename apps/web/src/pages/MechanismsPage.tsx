@@ -25,7 +25,7 @@ export function MechanismsPage(_: { meta: MetaResp }) {
       {res.data && res.data.rows.length > 0 && (
         <>
           <p className="mt-5 text-sm text-ink-3">
-            {res.data.builtOn?.slice(5)} 从值得看和观察的卡片里整理，每周重整一次。只在一个场景出现的不算机制。
+            {res.data.builtOn?.slice(5)} 从不是噪声的卡片里整理，每周重整一次。只在一个场景出现的不算机制。
             {strong.length === 0 ? "这周没有一条的来源场景比平均更容易跑出新人。" : `下面 ${strong.length} 条的来源场景里，新上架的同类跑出来的比例至少是平均的 1.5 倍。`}
           </p>
           {rest.length > 0 && (
@@ -84,7 +84,6 @@ export function MechanismsPage(_: { meta: MetaResp }) {
                     <ul className="mt-1 space-y-1 text-sm">
                       {m.opps.map((o) => (
                         <li key={o.id} className="flex gap-2">
-                          <span className={`shrink-0 text-xs leading-5 ${o.verdict === "follow" ? "text-ink" : "text-ink-3"}`}>{o.verdict === "follow" ? "值得看" : "观察"}</span>
                           <a href={`/opps?ids=${o.id}`} onClick={onLinkClick} className="min-w-0 text-ink-2 hover:text-ink hover:underline">
                             {o.title} <span className="text-xs text-ink-3">{(o.countries ?? []).map((c) => CC[c] ?? c).join("、")}</span>
                           </a>

@@ -5,9 +5,9 @@ import { reviewLists } from "./scope.ts";
 
 test("watchIds：只取在这个国家上架的；fullHistoryIds 再只取标了 full_history 的", () => {
   const cfg = { watch: [
-    { id: 1, countries: ["us" as const, "jp" as const], full_history: false },
-    { id: 2, countries: ["cn" as const], full_history: false },
-    { id: 3, countries: ["us" as const], full_history: true },
+    { id: 1, countries: ["us" as const, "jp" as const], full_history: false, rival: true },
+    { id: 2, countries: ["cn" as const], full_history: false, rival: true },
+    { id: 3, countries: ["us" as const], full_history: true, rival: true },
   ] };
   assert.deepEqual(watchIds(cfg, "us"), [1, 3]);
   assert.deepEqual(watchIds(cfg, "cn"), [2]);
