@@ -69,7 +69,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </Block>
 
       {(x.watch.length > 0 || x.rivals) && (
-        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 起这周的结论，点开看依据` : undefined}>
+        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 起这周的结论，数据截至 ${x.rivals.asOf ?? ""}，下面列表是此刻的数；点开看依据` : undefined}>
           {x.rivals && (
             <ul className="mb-3 space-y-1.5 text-[15px] leading-relaxed">
               {x.rivals.points.map((p, i) => <RivalItem key={i} p={p} />)}

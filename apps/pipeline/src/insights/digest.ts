@@ -6,6 +6,7 @@
 import { digests, GENRES } from "@app-radar/shared";
 import { coreFeature, modelSnippet, notesKind, weekDigest, type WeekDigest } from "@app-radar/shared/digest";
 import { sql } from "@app-radar/shared/orm";
+import { equivRankOf, smoothCurve } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { notify } from "./auto.ts";
 import { sendMailViaClaude } from "./providers.ts";
@@ -34,7 +35,8 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 每个竞品有：各国的评分数和近 7 天新增评分、今天和 7 天前的最好品类名次（rank_now、rank_7d_ago）、价格、副标题和内购、近 14 天的新版本和更新说明、近 14 天商店页的变化（store_changes）、近 30 天的 1–3 星评论（gist 是一句话概括）、同一开发者其他在榜的 App。
 版本上的 pricing_change 表示更新说明提到了收费（转免费、订阅、买断、改价、付费页），pricing_sentence 是那一句；core_feature 表示更新涉及实时构图、取景或姿势指导，也就是他的产品的核心功能。
 
-第一条写整条赛道，只用 track 里的数：三个国家各一句，每国竞品合计近 7 天新增评分多少、其中多少来自副标题是滤镜或修图的 App（那部分不算构图需求）、评分最多的是谁、今天谁在畅销榜上；最后一句点明构图和姿势类自己的量哪个国家最大（只是量的比较，不替他决定先上哪国）。三国都没有在畅销榜上的，直说「这条赛道今天没有一个竞品在畅销榜上，还没有谁证明能靠它赚钱」。headline 写成「构图和姿势这条赛道 → ……」，点出量最大的国家。
+第一条写整条赛道，只用 track 里的数：三个国家各一句（track 里有「构图类合计约等于」的，照抄这个换算），每国竞品合计近 7 天新增评分多少、其中多少来自副标题是滤镜或修图的 App（那部分不算构图需求）、评分最多的是谁、今天谁在畅销榜上；最后一句点明构图和姿势类自己的量哪个国家最大（只是量的比较，不替他决定先上哪国）。三国都没有在畅销榜上的，直说「这条赛道今天没有一个竞品在畅销榜上，还没有谁证明能靠它赚钱」。headline 写成「构图和姿势这条赛道 → ……」，点出量最大的国家。
+第二条写核心功能对照，只用 rivals 的副标题、latest_notes 和版本说明：实时构图取景、姿势指导、两台手机一起拍这三件事，各有哪几个竞品在做（引一句原话，写上它的评分数），没人做的直接说没人做。headline 写成「实时构图 / 姿势 / 双机：谁在做 → ……」。
 再写 2–5 条结论，每条一到两句，只写有证据、会影响他的；近 7 天新增评分最多的那个竞品必须单独写一条（它上了什么、量怎么变）：
 - 先写发生了什么，具体到 App、国家、名次、价格或评分数；名次变化要结合评分量判断，评分很少时名次靠前可能只是几单，要点明
 - 再写可能的原因，只写输入里有证据的：新版本加了什么、改了收费或付费页、同一开发者导流、节日、差评集中；没有证据就写「原因看不出」
@@ -50,9 +52,9 @@ headline 的口气不能比正文强：评分不到 50 的 App，名次变化只
 const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小团队，正在做 project 里的产品）决定「先看」里的机会要不要动手。
 输入是每个机会的卡片（标题、判断、钱、为什么是现在、用户在骂什么、老大、风险）、程序算的依据（reasons）、各国同类数量（markets：近一年新上架、过 100 评分、老牌、前 3 名占比、跑出来的新品）、代表 App 的价格和内购、评论原话。
 每个机会写四项，全部只依据输入：
-- entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
+- entry：从哪切进去，1–2 句。具体到一个和价格、付费墙无关的产品差异（新人群、新场景、老大没做的功能），先做哪个国家、定什么价，每一项都点明输入里的证据。付费墙、扣费类差评在订阅 App 里普遍都有，不能单独当切口；输入里找不到别的差异就写「除了付费墙，输入里看不出差异」，不编
 - action：只给输入里的第一个机会写（他每周只有 20 分钟），其余写空字符串。10 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍
-- give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。复核用卡片 next 里写的同一个 App 和日期（页面上卡片和这里只能有一份复核计划）；next 里没有的，用 reviews_due 里那个 App 自己的日期。国家和 entry 里先做的国家一致。门槛：卡片 next 里写了名次门槛（「还在前 10 吗」）就用同一个；没写的按今天的数取相对值，名次跌到今天的 2 倍以外（今天第 8 就是跌出前 16），今天在前 5 的一律用「跌出前 10」（榜首附近一两名的波动不算），或周新增评分少了一半以上（给出今天的数和一半是多少）。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分不到 K（今天 2K），就不做；都没发生就进入下一步验证」。有 action 的那一个，再加半句和 action 结果挂钩的条件（例：「或者你走完 TalkMe 发现免费就能说 5 轮以上，免费层没有差异空间」）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
+- give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。复核用卡片 next 里写的同一个 App 和日期（页面上卡片和这里只能有一份复核计划）；next 里没有的，用 reviews_due 里那个 App 自己的日期。国家和 entry 里先做的国家一致。门槛：卡片 next 里写了名次门槛（「还在前 10 吗」）就用同一个；没写的按今天的数取相对值，名次跌到今天的 2 倍以外（今天第 8 就是跌出前 16），今天在前 5 的一律用「跌出前 10」（榜首附近一两名的波动不算），今天在第 50 名以后的不用名次门槛，改成「复核前 7 天里有 4 天以上不在这个榜上」（榜尾一天的波动就能差十几名），或周新增评分少了一半以上（给出今天的数和一半是多少）。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分不到 K（今天 2K），就不做；都没发生就进入下一步验证」。有 action 的那一个，再加半句和 action 结果挂钩的条件（例：「或者你走完 TalkMe 发现免费就能说 5 轮以上，免费层没有差异空间」）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
 - conflict：只在卡片正文对同一个国家、同一件事下了和程序依据（reasons）相反的结论时写 1 句（例：依据没标某国拥挤，正文却说该国拥挤、挤满；依据说品类小，正文说市场大；同一个名次或评分数两边不一样）。正文讲的是另一个国家、另一批成员（比如付费新品和畅销榜上的成员分开说），或者在依据之外多提了一个风险，都不算对不上。只引用卡片正文和 reasons 里出现过的数字；拿不准就写空字符串
 不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
@@ -104,7 +106,7 @@ export async function rivalsInput(ctx: RunCtx, to: string) {
     select w.app_id::float8 app_id, w.country, a.name, a.developer, a.developer_id::float8 developer_id, a.price::float8 price, a.currency,
       a.rating_count ratings, a.rating_count - (select x.rating_count from app_rating_daily x where x.app_id = w.app_id and x.country = w.country
         and x.snapshot_date between ${to}::date - 10 and ${to}::date - 7 and x.rating_count is not null order by x.snapshot_date desc limit 1) ratings_7d,
-      a.subtitle, (select jsonb_agg(i) from (select jsonb_array_elements(a.iap) i limit 6) z) iap,
+      a.subtitle, left(a.release_notes, 400) latest_notes, (select jsonb_agg(i) from (select jsonb_array_elements(a.iap) i limit 6) z) iap,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date) rank_now,
       (select min(rk) from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date and p.chart_type = 'grossing') grossing_now,
       (select (array_agg(rk || ' ' || chart_type order by rk))[1] from pos p where p.app_id = w.app_id and p.country = w.country and p.d = ${to}::date - 7) rank_7d_ago,
@@ -164,7 +166,17 @@ export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
   const d = await weekDigest(ctx.db, { days: 7, watch: ctx.cfg.watch.filter((w) => w.rival), genreName: (id) => GENRES[id]?.zh ?? String(id) });
   // 竞品结论先写（本周页和邮件都用），再写导语
   const rivalsIn = await rivalsInput(ctx, d.to);
-  const rv = rivalsIn.length ? await ask(ctx, RivalsOut, RIVALS_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, track: trackOf(rivalsIn), rivals: rivalsIn }), 10 * 60_000) : null;
+  const track = trackOf(rivalsIn);
+  const curves = await ctx.db.execute<{ country: string; curve: (number | null)[] | null }>(sql`select country, grossing_curve curve from category_scale where genre_id = 6008`);
+  for (const [cc, x] of Object.entries(track)) {
+    const raw = curves.find((c) => c.country === cc)?.curve;
+    const curve = raw ? smoothCurve(raw) : null;
+    const filterLike = (rivalsIn as Record<string, unknown>[]).filter((r) => r.country === cc && /filter|滤镜|修图|editor|フィルター|加工/i.test(String(r.subtitle ?? ""))).reduce((a, r) => a + Number(r.ratings_7d ?? 0), 0);
+    const comp = x.近7天新增评分合计 - filterLike;
+    (x as Record<string, unknown>).其中副标题是滤镜修图的 = filterLike;
+    (x as Record<string, unknown>).构图类合计约等于 = !curve ? "这个国家摄影品类评分太少，换算不了" : (() => { const r = equivRankOf(curve, comp); return r === null ? `不到摄影畅销榜第 100 名一个 App 的量（构图类合计每周 +${comp}，第 100 名约 +${curve[99]}）` : `摄影畅销榜第 ${r} 名一个 App 的量（构图类合计每周 +${comp}）`; })();
+  }
+  const rv = rivalsIn.length ? await ask(ctx, RivalsOut, RIVALS_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, track, rivals: rivalsIn }), 10 * 60_000) : null;
   const rivals = rv ? rv.points.map((p) => ({ headline: p.headline, text: p.text, appIds: p.app_ids })) : null;
   if (rivals) d.rivals = { week, points: rivals };
   const out = await ask(ctx, LeadOut, LEAD_SYSTEM, JSON.stringify({

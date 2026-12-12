@@ -55,7 +55,7 @@ export type WeekDigest = {
   moves: DigestMove[];
   checks: DigestCheck[];
   scorecard: ScoreRow[]; control: ControlRow[]; backtest: Backtest | null;
-  rivals: { week: string; points: RivalPoint[] } | null;
+  rivals: { week: string; asOf?: string; points: RivalPoint[] } | null;
   pricing: StoreChange[];
   watch: WatchChange[];
   mechanisms: { builtOn: string | null; count: number };
@@ -261,7 +261,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   watch.sort((a, b) => pri(a.kind) - pri(b.kind) || b.at.localeCompare(a.at));
 
   const [mech] = await db.execute<{ builtOn: string | null; count: number }>(sql`select max(built_on)::text "builtOn", count(*)::int count from mechanisms`);
-  const [lead] = await db.execute<{ lead: string; week: string; rivals: RivalPoint[] | null; topNotes: Record<string, TopPlan> | null }>(sql`select lead, week_start::text week, rivals, top_notes "topNotes" from digests order by week_start desc limit 1`);
+  const [lead] = await db.execute<{ lead: string; week: string; asOf: string; rivals: RivalPoint[] | null; topNotes: Record<string, TopPlan> | null }>(sql`select lead, week_start::text week, to_char(created_at at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') "asOf", rivals, top_notes "topNotes" from digests order by week_start desc limit 1`);
 
   // ── 先看这 3 个：这段时间新出现、有新成员或在上升的机会，按 priority 排
   const why = new Map<number, string>();
@@ -316,7 +316,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   return {
     from, to, days, lead: lead?.lead ?? null, leadWeek: lead?.week ?? null,
     top, near, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
-    rivals: lead?.rivals?.length ? { week: lead.week, points: lead.rivals } : null,
+    rivals: lead?.rivals?.length ? { week: lead.week, asOf: lead.asOf, points: lead.rivals } : null,
     mechanisms: { builtOn: mech?.builtOn ?? null, count: mech?.count ?? 0 },
   };
 }

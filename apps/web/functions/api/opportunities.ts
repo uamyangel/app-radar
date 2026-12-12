@@ -1,7 +1,7 @@
 import { GENRES } from "@app-radar/shared";
 import { sql } from "@app-radar/shared/orm";
 import { stripBoilerplate } from "@app-radar/shared/digest";
-import { loadPriority, marketCoverSql, oppSingleSql } from "@app-radar/shared/priority";
+import { loadPriority, marketCoverSql, oppSingleSql, passesTop } from "@app-radar/shared/priority";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
 import type { OppCard, OppDaily, OppIncumbent, OppMarket, OppMember, OppQuote, OppRow, OppShowcase, OppsResp, StoreInfo } from "../_lib/types.ts";
@@ -19,6 +19,15 @@ const TREND_DAYS = 30;
 const ids = (xs: (number | string)[]) => `{${xs.join(",")}}`;
 /** 个例：和 priority.ts 的 single 同一条规则 */
 const SINGLE = oppSingleSql;
+
+/** 卡片正文里的「今天」指写卡那天：不是今天写的卡，换成「12-10」这样的日期，免得和每天更新的标签混在一起 */
+function datedCard(c: OppCard, cardAt: string | null): OppCard {
+  const day = cardAt?.slice(5, 10);
+  if (!day || cardAt!.slice(0, 10) === new Date().toISOString().slice(0, 10)) return c;
+  const fix = (s: string) => s.replace(/今天/g, `${day} 那天`);
+  return { ...c, title: fix(c.title), verdict_reason: fix(c.verdict_reason), money: fix(c.money), why_now: c.why_now.map(fix), complaints: fix(c.complaints),
+    incumbent_note: fix(c.incumbent_note), risks: fix(c.risks), next: fix(c.next) };
+}
 
 /** 机会（docs/opportunity-method.md）：事件按「同一群用户、同一种产品形态」归成机会，跨国家，一个机会一张卡片 */
 export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
@@ -135,7 +144,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     const inc = big(incAll.filter((r) => countries.includes(r.country))) ?? big(incAll) ?? null;
     const incumbent = inc ? { ...inc, store: storeOf(inc.appId, inc.country) } : null;
     return {
-      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card && { ...o.card, verdict_reason: stripBoilerplate(o.card.verdict_reason) }, cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,
+      id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card && datedCard({ ...o.card, verdict_reason: stripBoilerplate(o.card.verdict_reason) }, o.cardAt), cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,
       priority: prio.get(o.id) ?? null,
       showcase, incumbent, members: ms,
       daily: daily.filter((d) => d.oppId === o.id).map(({ oppId: _, ...d }) => d),
@@ -144,6 +153,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
     };
   });
   // 值得看、观察按先后排；其他视图保持最近冒头的在前
-  if (q.view === "all" || q.view === "single" || q.view === "follow" || q.view === "watch" || q.ids) rows.sort((a, b) => (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
+  // 过了先看门槛的排前面（拥挤、量不可知、小团队难做的再高分也在后面），同一组里按先后分排
+  if (q.view === "all" || q.view === "single" || q.view === "follow" || q.view === "watch" || q.ids)
+    rows.sort((a, b) => Number(passesTop(b.priority ?? undefined)) - Number(passesTop(a.priority ?? undefined)) || (b.priority?.score ?? -1) - (a.priority?.score ?? -1));
   return { counts: counts ?? empty, rows };
 }, { cache: false }); // 带你的标注，标完要立刻看到
