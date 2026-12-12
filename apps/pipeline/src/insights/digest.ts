@@ -56,13 +56,14 @@ const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小
 输入是每个机会的卡片（标题、判断、钱、为什么是现在、用户在骂什么、老大、风险）、程序算的依据（reasons）、各国同类数量（markets：近一年新上架、过 100 评分、老牌、前 3 名占比、跑出来的新品）、代表 App 的价格和内购、评论原话。
 每个机会写四项，全部只依据输入：
 - entry：从哪切进去，1–2 句。具体到一个和价格、付费墙无关的产品差异（新人群、新场景、老大没做的功能），先做哪个国家、定什么价，每一项都点明输入里的证据。付费墙、扣费类差评在订阅 App 里普遍都有，不能单独当切口；输入里找不到别的差异就写「除了付费墙，输入里看不出差异」，不编
-- entry_ok：entry 站不站得住，true / false。只有同时满足才是 true：entry 里有一个和价格、付费墙无关的产品差异；这个差异至少有两条独立证据（两个不同用户的评论、或两个 App 都缺这个功能），写出条数；一到三人两周内能做出第一版。只有一条评论、只有付费墙差异、增速原因看不出的，都是 false
+- entry_ok：entry 站不站得住，true / false。只有同时满足才是 true：entry 里有一个和价格、付费墙无关的产品差异；这个差异至少有两条独立证据（两个不同用户的评论、或两个 App 都缺这个功能），写出条数；一到三人两周内能做出第一版。只有一条评论、只有付费墙差异、增速原因看不出的，都是 false。program 的收费类差评标了「明显高于同品类」的，付费墙可以算一个差异（写上两个占比）
+- why_not：entry_ok 为 false 时，用 20 字以内写卡在哪（例「差异只在付费墙」「只有一条评论撑着」「增速原因看不出」「要专业内容，两周做不出」）；true 时写空字符串
 - action：只给输入里 entry_ok 为 true 的第一个机会写（他每周只有 20 分钟），其余写空字符串。10 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。结果要能推翻 entry，所以要有客观的对照（包装上的营养表、厨房秤、商店页上写的功能、评论条数），不拿他自己的估算当标准。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍
 - give_up：放弃条件，1 句，用这个工具到复核日会看到、而且到那天确实可能变的市场事实写：某个成员的名次、周新增评分（近一年新上架个数这种 12 个月累计的数几周内不会变，不能用）。复核用卡片 next 里写的同一个 App 和日期（页面上卡片和这里只能有一份复核计划）；next 里没有的，用 reviews_due 里那个 App 自己的日期。国家和 entry 里先做的国家一致。门槛：卡片 next 里写了名次门槛（「还在前 10 吗」）就用同一个；没写的按今天的数取相对值，名次跌到今天的 2 倍以外（今天第 8 就是跌出前 16），今天在前 5 的一律用「跌出前 10」（榜首附近一两名的波动不算），今天在第 50 名以后的不用名次门槛，改成「复核前 7 天里有 4 天以上不在这个榜上」（榜尾一天的波动就能差十几名），或周新增评分少了一半以上（给出今天的数和一半是多少）。写成「X-X 复核时 A 在某国某榜跌出前 N（今天第 M），或周新增评分不到 K（今天 2K），就不做；都没发生就进入下一步验证」。有 action 的那一个，再加半句和 action 结果挂钩的条件（例：「或者你走完 TalkMe 发现免费就能说 5 轮以上，免费层没有差异空间」）。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
 - conflict：只在卡片正文对同一个国家、同一件事下了和程序依据（reasons）相反的结论时写 1 句（例：依据没标某国拥挤，正文却说该国拥挤、挤满；依据说品类小，正文说市场大；同一个名次或评分数两边不一样）。正文讲的是另一个国家、另一批成员（比如付费新品和畅销榜上的成员分开说），或者在依据之外多提了一个风险，都不算对不上。只引用卡片正文和 reasons 里出现过的数字；拿不准就写空字符串
-不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","entry_ok":false,"action":"","give_up":"","conflict":""}]}`;
+不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","entry_ok":false,"why_not":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
-  items: z.array(z.object({ id: z.coerce.number(), entry: z.string().catch(""), entry_ok: z.boolean().catch(false), action: z.string().catch(""), give_up: z.string().catch(""), conflict: z.string().catch("") })).catch([]),
+  items: z.array(z.object({ id: z.coerce.number(), entry: z.string().catch(""), entry_ok: z.boolean().catch(false), why_not: z.string().catch(""), action: z.string().catch(""), give_up: z.string().catch(""), conflict: z.string().catch("") })).catch([]),
 });
 
 /** 先看的输入：卡片正文、程序依据、各国同类数量、代表 App 的价格和内购、卡片引用的评论 */
@@ -238,7 +239,7 @@ function fallbackLead(d: WeekDigest) {
 /** 邮件正文：纯文字，每节只列最重要的几条，全文在网页上 */
 export function mailBody(d: WeekDigest, lead: string, site: string): string {
   const L: string[] = [lead, "", `${d.from} 到 ${d.to}。完整内容：${site}/`, ""];
-  if (!d.top.length && d.weak.length) L.push(`先看：这周没有切口站得住的新方向（${d.weak.length} 个候选切口证据不够），20 分钟留给 x-camera。`, "");
+  if (!d.top.length && d.weak.length) L.push("先看：这周没有切口站得住的新方向，20 分钟留给 x-camera。", ...d.weak.map((t) => `- ${t.title.slice(0, 40)}：${t.plan?.conflict ? "卡片和依据对不上" : t.plan?.why_not || "切口证据不够"}`), "");
   if (d.top.length) {
     L.push("先看这几个");
     for (const t of d.top) L.push(`- ${t.miss ? `（补位，差一条：${t.miss}）` : ""}${t.title}`, `  ${t.reasons.join("；")}`,

@@ -12,9 +12,10 @@ import { metricsZh, chartZh, KIND_ZH, type EventKind, type Metrics } from "./eve
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
 // v1.1：输入加了商店副标题、内购价目和今天的最好名次（提示词没改）
+// v1.4：收费类差评只在明显高于同品类时写（程序给占比和同品类基线），去掉每张卡都成立的话，正文不写今天在不在榜、拥不拥挤
 // v1.3：名次、周新增评分、规模参照页面标签每天更新，正文不再重复写（写进正文就会和第二天的标签对不上）
 // v1.2：输入加了程序算的事实（同类数、拥挤、规模、品类大小、复核日期）；正文的数字只能用输入里的原数，拥挤和规模以程序为准
-export const OPP_CARD_VERSION = "opp-card-v1.3";
+export const OPP_CARD_VERSION = "opp-card-v1.4";
 const GROUP_BATCH = 40;
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -27,6 +28,17 @@ const COUNTRY_RE: [string, RegExp][] = [["us", /美国|美区/], ["jp", /日本|
 const NUM_RE = /(\d[\d,]*(?:\.\d+)?)\s*(万|%)?/g;
 /** 正文里自己写的规模换算（「像第 12 名」「处于前 50 名的水平」）：页面标签每天更新，正文写了就会和标签打架 */
 export const SCALE_PHRASE = /(像|相当于|约等于|处于|大致|上下)[^。；]{0,12}第?\s*\d+\s*名(的水平|上下|左右)?|前\s*\d+\s*名的水平/;
+
+/** 正文里写现状（今天在不在榜、掉没掉出、程序判没判拥挤）：标签每天更新、由程序判，正文写了就会和标签打架（钩针卡写「今天各国不在榜」，标签是美畅销 #41） */
+export const STATE_PHRASE = /(今天|现在|现已|目前|已经?|已)[^。；，]{0,10}(不在|掉出|跌出|退出)[^。；]{0,8}榜|程序(标注|看|按|判)[^。；]{0,24}(不在榜|拥挤)/;
+
+/** 卡片正文里程序会挑出来要求重写的说法 */
+export function phraseIssues(texts: string[]): string[] {
+  const out: string[] = [];
+  if (texts.some((x) => SCALE_PHRASE.test(x))) out.push("（正文写了规模换算「像第几名」）");
+  if (texts.some((x) => STATE_PHRASE.test(x))) out.push("（正文写了现状「今天不在榜」「程序按……算不拥挤」）");
+  return out;
+}
 
 export function unknownNumbers(texts: string[], input: string, byCountry?: Record<string, string>): string[] {
   // 「¥48.00」和「48 元」是同一个数：去掉千分位和小数末尾的 0
@@ -48,7 +60,8 @@ export function unknownNumbers(texts: string[], input: string, byCountry?: Recor
       const v = Number(raw);
       if (Number.isInteger(v) && v < 10 && !m[2]) continue;
       if (/^\s*天/.test(clause.slice(m.index! + m[0].length)) && [7, 14, 30, 90].includes(v)) continue;
-      const known = m[2] === "万" ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : m[2] === "%" ? pcts.has(raw) : tokens.has(raw);
+      const approx = !m[2] && v >= 100 && (/约\s*$/.test(clause.slice(0, m.index!)) || /^\s*多/.test(clause.slice(m.index! + m[0].length)));
+      const known = m[2] === "万" ? values.some((x) => Math.abs(x / 10_000 - v) <= v * 0.05) : m[2] === "%" ? pcts.has(raw) : tokens.has(raw) || (approx && values.some((x) => x >= v * 0.95 && x <= v * 1.1));
       if (!known) { out.add(m[0].trim()); continue; }
       // 国家对不上：只查不在评论原话里的数
       // 「前 10」「前 100」是名次门槛，不是哪个国家的数据
@@ -205,9 +218,9 @@ const CARD_SYSTEM = `你是老板的幕僚，给他写一页机会卡片。老�
   "incumbent": "peers 里这个场景的老大（评分最多或名次最好的老产品）的 app_id，数字；没有就 null",
   "money": "钱从哪来：怎么收（买断、订阅、免费加内购，价格），有什么证据说明真有人付，规模的上下限。2–3 句。只写知道的，不写「算不出」「无法判断」这类话",
   "why_now": ["1–3 条：为什么是现在，写「什么变了」：新的人群、新的使用场景、系统或硬件的新能力、老产品改收费、价格变化。上架日期和名次本身不是原因。每条点明证据（评论原话、商店页、版本更新、评分曲线）。你确知的平台背景可以写，但这一条必须以「背景：」开头"],
-  "complaints": "用户还在骂什么：跨这几个 App 反复出现的不满，用评论原话要点并注明哪个 App。1–2 句",
+  "complaints": "用户还在骂什么：跨这几个 App 反复出现、和收费无关的不满（功能故障、缺功能、结果不准、不好用），用评论原话要点并注明哪个 App。program.收费类差评 标了「明显高于同品类」的，才把收费、付费墙、扣费写进来，并写上占比和同品类占比。1–2 句",
   "incumbent_note": "老大为什么没挡住这些新人：老大靠什么，新人卖的是老大给不了的什么。1–2 句；看不出就留空",
-  "risks": "最大的 1–2 个风险，具体到这个机会：门槛在哪、同质化有多快、规模可能多小、信号可能是假的。1–2 句",
+  "risks": "最大的 1–2 个风险，只写这个机会特有的：门槛在哪、信号可能是假的（买量、刷评、节日）、要什么小团队没有的资源。不复述 program 里的拥挤和同类数（页面标签里有）。1–2 句",
   "next": "接下来看什么：一句话，具体到 App 和日期（复核在事件触发后第 30、90 天）",
   "quote_ids": ["2–5 个最能说明问题的评论 id，来自 reviews 或 switching"]
 }
@@ -223,7 +236,10 @@ const CARD_SYSTEM = `你是老板的幕僚，给他写一页机会卡片。老�
 - 只依据输入，不编造；app_id 和 quote_ids 只能用输入里出现过的。正文不出现 id、字段名和内部代号。全卡正文不超过 450 字。
 - 数字只用输入里的原数：评分数、价格、个数、百分比都照抄，不自己算比例、倍数和合计，不换算单位。复核日期用 review_on。
 - 今天的名次、近 7 天新增评分、「约等于第几名」「第 10 / 50 / 100 名约多少」这几类数，页面上卡片旁边的标签每天更新，正文不要写（写了第二天就和标签对不上）；要用时只写判断（「稳在畅销榜前列」「量够」「量不可知」），或写触发时的名次并注明「触发时」。
-- 拥挤、量的大小、品类大小以 program 为准，页面上它和卡片挨着显示。program 没判拥挤，正文就不写「拥挤」「挤满」「同质化严重」「后来者被淹没」这类话；你从 peers 或评论里看到相反的迹象，写进 risks，并带上程序的数（例：「程序按美国同类算不拥挤：近一年新上架 57 个、6 个过 100 评分；但前 4 名的功能几乎一样」）。program 写了「品类小」「规模看不出」的，money 里要提到。同类有多少是「还没算」时，不判断拥挤。
+- 拥挤、量的大小、品类大小以 program 为准，页面上它和卡片挨着显示。正文不写「拥挤」「不算拥挤」「挤满」「同质化严重」这类结论，也不写「程序标注……」「程序按……算」；你从 peers 或评论里看到具体的同质化迹象，在 risks 里写那个迹象本身（例：「前 4 名的功能几乎一样」）。program 写了「品类小」「规模看不出」的，money 里要提到。
+- 今天在不在榜、有没有掉出榜，页面标签每天更新，正文不写现状；要写走势，写「触发时第 N」和写卡时的变化方向（「之后在回落」）。
+- 成员的评分总数每天在变，要写就写约数（「约 4500 个」「1500 多个」）。
+- 不写对每张卡都成立的话：「不靠大公司资源」「不靠大公司导流」只在开发商确实是大公司、或靠母产品导流时反过来直说；你不做的领域和你盯的竞品，只在这个机会正好落在里面、或和竞品同一赛道时写一句，不沾边就不提。
 
 写法示例（另一个机会的卡片，只示范写法，内容必须来自你的输入）：
 {"verdict":"follow","title":"胶片相机正在变成个人开发者的买断生意：今年上架的 8 个挤进了美、日、中三国摄影付费榜前 50","verdict_reason":"三国同时出现，做的人都是个人或小团队，0.99–12.99 美元的买断价有人付。和你正在盯的 YoungPhoto、WayShot 同一赛道。","showcase":[1,2,3],"incumbent":4,"money":"美国和日本卖的是一次买断，评论把「一次付费、以后更新都有」当成好评的理由。单个产品还小：美国没有一个进摄影畅销榜前 100，日本的 Chromagraph 卖 2000 日元，进了畅销榜第 70。中国走免费加会员，Gloam 进过摄影畅销榜第 15，扣费投诉也集中在这一类。","why_now":["订阅疲劳：老牌的 8mm 相机改成年费以后，一星评论要求恢复买断；ROLLIE'S 的五星写「像早年的 iPhone 摄影 App，一次付费，功能全有」。","不用先打开 App：有人把 2AM CAM 设成相机控制键和操作按钮的默认相机，按一下就拍。","背景：iOS 18 起，第三方相机可以挂到相机控制键和锁屏上。"],"complaints":"取景框和成片对不上（Chromagraph：「取景时看到的和出来的完全不一样」），光线一暗就糊（Gloam：「只适合大晴天拍」），不能拍视频、不能用前摄（2AM CAM：「求出前置版」）。","incumbent_note":"Dazz 2018 年上架，靠免费和海量滤镜拿下大众。付费榜上的新人卖的不是滤镜数量，是一种具体的味道加一次买断，正好是 Dazz 的模式给不了的。","risks":"门槛在色彩科学，Gloam 自称是做了多年胶片调色的团队；同质化很快，今年已经 8 个；付费榜前几名的绝对销量可能很小。","next":"12-31 第 30 天复核：ROLLIE'S 和 Chromagraph 还在不在付费榜前 10。","quote_ids":["…"]}`;
@@ -232,6 +248,19 @@ type OppRow = { id: number; name: string; description: string | null };
 type EventRow = { id: number; kind: EventKind; app_id: number; country: string; detected_on: string; latest: Metrics; checks: Record<string, unknown> };
 
 /** 写卡片的输入：成员事件按 App 合并，加上评论、同场景的其他 App 和换用评论 */
+/** 各国各品类近 90 天 1–3 星评论里说收费的占比（评论 AI 归类的 pricing 标签）：订阅 App 普遍被骂收费，只有明显高于同品类才算这个机会的问题 */
+let pricingBase: { day: string; m: Map<string, { n: number; m: number }> } | null = null;
+async function pricingBaseline(db: RunCtx["db"]) {
+  const day = new Date().toISOString().slice(0, 10);
+  if (pricingBase?.day === day) return pricingBase.m;
+  const rows = await db.execute<{ country: string; g: number; n: number; m: number }>(sql`
+    select a.country, a.primary_genre_id g, count(*)::int n, count(*) filter (where 'pricing' = any(r.topics))::int m
+    from reviews r join apps a on a.app_id = r.app_id and a.country = r.country
+    where r.rating <= 3 and r.reviewed_at > now() - interval '90 days' and r.topics is not null and a.primary_genre_id is not null group by 1, 2`);
+  pricingBase = { day, m: new Map(rows.map((r) => [`${r.country}:${r.g}`, { n: r.n, m: r.m }])) };
+  return pricingBase.m;
+}
+
 export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
   const db = ctx.db;
   const events = await db.execute<EventRow>(sql`
@@ -314,8 +343,23 @@ export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
   const mk = await db.execute<{ country: string; eligible: number; found: number; r: { new12m: number; new12m100: number; new12m1000: number; established: number; top3Share: number | null; capped: boolean } }>(sql`
     select distinct on (country) country, relevance r, ${marketCoverSql("m")} from opportunity_markets m
     where opportunity_id = ${opp.id} and relevance is not null order by country, checked_on desc`);
+  // 收费类差评：成员近 90 天 1–3 星里说收费的占比，和同国同品类比（成员按国家取最多的主品类）
+  const base = await pricingBaseline(db);
+  const pr = await db.execute<{ country: string; g: number | null; n: number; m: number }>(sql`
+    select r.country, (select a.primary_genre_id from apps a join opportunity_events e on e.app_id = a.app_id and e.country = a.country
+                       where e.opportunity_id = ${opp.id} and a.country = r.country and a.primary_genre_id is not null group by 1 order by count(*) desc limit 1) g,
+           count(*)::int n, count(*) filter (where 'pricing' = any(r.topics))::int m
+    from reviews r where (r.app_id, r.country) in (${sql.raw(pairs)}) and r.rating <= 3 and r.reviewed_at > now() - interval '90 days' and r.topics is not null group by 1`);
+  const pct = (a: number, b: number) => Math.round((a / b) * 100);
+  const pricing = Object.fromEntries(pr.filter((r) => r.n >= 5).map((r) => {
+    const b = r.g !== null ? base.get(`${r.country}:${r.g}`) : undefined;
+    const bp = b && b.n >= 50 ? pct(b.m, b.n) : null;
+    const high = bp !== null && r.m >= 5 && pct(r.m, r.n) >= bp * 1.5;
+    return [r.country, `近 90 天 1–3 星 ${r.n} 条里 ${r.m} 条说收费（${pct(r.m, r.n)}%）${bp !== null ? `，同品类 ${bp}%` : "，同品类评论太少没有基线"}${high ? "，明显高于同品类" : "，不比同品类高"}`];
+  }));
   const program = {
     依据: prio?.reasons ?? [],
+    收费类差评: Object.keys(pricing).length ? pricing : "成员的 1–3 星评论太少",
     同类拥挤: prio?.crowded ?? false, 量太小或看不出: prio?.small ?? false, 规模参照: prio?.scaleText ?? undefined, 独立开发者数: prio?.devs,
     同类有多少: mk.length === 0 ? "还没算" : Object.fromEntries(mk.map((m) => [m.country, m.eligible > 0 && m.found === 0 ? "搜索词搜不到这个机会自己的 App，这个国家的同类数不可靠，不要用" : {
       近一年新上架: m.r.new12m, 其中过100评分: m.r.new12m100, 过100评分占比: m.r.new12m ? `${Math.round((m.r.new12m100 / m.r.new12m) * 100)}%` : undefined,
@@ -371,12 +415,12 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
     if (!out) { if (!ctx.stopped) s.failed++; return; }
     // 正文里有输入中找不到的数字：指出来重写一次，取找不到的少的那版
     const textsOf = (c: OppCard) => [c.title, c.verdict_reason, c.money, ...c.why_now, c.complaints, c.incumbent_note, c.risks, c.next];
-    let missing = [...unknownNumbers(textsOf(out), user, byCountry), ...(textsOf(out).some((x) => SCALE_PHRASE.test(x)) ? ["（正文里写了规模换算「像第几名」）"] : [])];
+    let missing = [...unknownNumbers(textsOf(out), user, byCountry), ...phraseIssues(textsOf(out))];
     if (missing.length > 0) {
       s.numRewrites++;
       const again = await ask(ctx, OppCardSchema, CARD_SYSTEM,
-        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到，或者写到了别的国家头上：${missing.join("、")}。改成输入里那个国家的原数，找不到的删掉那句或改成不带数字的说法；「像第几名」「处于前几名的水平」这类规模换算页面标签里有，正文删掉；其余内容不变，输出完整 JSON。`, 20 * 60_000);
-      const left = again ? [...unknownNumbers(textsOf(again), user, byCountry), ...(textsOf(again).some((x) => SCALE_PHRASE.test(x)) ? ["（规模换算）"] : [])] : missing;
+        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到，或者写到了别的国家头上：${missing.join("、")}。改成输入里那个国家的原数，找不到的删掉那句或改成不带数字的说法；「像第几名」「处于前几名的水平」这类规模换算、「今天不在榜」「已掉出榜」「程序按……算不拥挤」这类现状，页面标签里有，正文删掉；其余内容不变，输出完整 JSON。`, 20 * 60_000);
+      const left = again ? [...unknownNumbers(textsOf(again), user, byCountry), ...phraseIssues(textsOf(again))] : missing;
       if (again && left.length < missing.length) { out = again; missing = left; }
     }
     if (missing.length > 0) { s.numLeft++; log("oppcards", `${opp.name}：正文里仍有输入中找不到的数字 ${missing.join("、")}`); }

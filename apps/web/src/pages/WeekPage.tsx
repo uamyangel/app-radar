@@ -108,7 +108,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
 /** 其余变化：每个机会一行（新出现、新成员、各国走势合在一起），按先后分排；先看里已有的不重复 */
 type RestRow = { id: number; title: string; score: number | null; firstSeen: string | null; bits: string[]; up: boolean | null };
 function restRows(x: WeekDigest): RestRow[] {
-  const top = new Set([...x.top.map((t) => t.id), ...x.near.map((n) => n.id)]); // 先看和离你最近里已有的不重复
+  const top = new Set([...x.top.map((t) => t.id), ...x.weak.map((t) => t.id), ...x.near.map((n) => n.id)]); // 先看和离你最近里已有的不重复
   const by = new Map<number, RestRow>();
   const get = (id: number, title: string, score: number | null) => {
     const r = by.get(id) ?? { id, title, score, firstSeen: null, bits: [], up: null };
@@ -267,16 +267,17 @@ function NearRow({ n }: { n: DigestNear }) {
 
 /** 竞品的原始变化：提到收费的标出来放前面，其余先给 8 条 */
 /** 竞品结论：一行标题，点开看依据 */
-/** 过了门槛、切口站不住的候选：折起来，点开看它卡在哪 */
+/** 过了门槛、切口站不住的候选：每个一行写卡在哪 */
 function WeakList({ items }: { items: WeekDigest["weak"] }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div className="mt-3 text-sm">
-      <button onClick={() => setOpen(!open)} className="text-ink-3 hover:text-accent">{open ? "▾" : "▸"} 切口证据不够的 {items.length} 个</button>
-      {open && <ul className="mt-2 space-y-2 pl-4">{items.map((t) => (
-        <li key={t.id}><a href={`/opps?ids=${t.id}`} className="font-medium hover:text-accent">{t.title}</a>
-          {t.plan && <p className="text-ink-2">{t.plan.conflict ? `对不上：${t.plan.conflict}` : t.plan.entry}</p>}</li>))}</ul>}
-    </div>
+    <ul className="mt-3 space-y-1 text-sm">
+      {items.map((t) => (
+        <li key={t.id} className="flex gap-2">
+          <span className="text-ink-3">·</span>
+          <span><a href={`/opps?ids=${t.id}`} className="hover:text-accent">{t.title}</a>
+            <span className="text-ink-3"> — {t.plan?.conflict ? "卡片和依据对不上" : t.plan?.why_not || "切口证据不够"}</span></span>
+        </li>))}
+    </ul>
   );
 }
 

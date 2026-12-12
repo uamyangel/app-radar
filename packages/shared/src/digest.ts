@@ -37,7 +37,7 @@ export type ControlRow = { kind: string; n: number; held: number; better: number
 /** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
 /** 先看的一个怎么下手（每周摘要时由模型写，见 pipeline digest 的 TOP_SYSTEM） */
 /** entry_ok：切口有没有站得住的证据（一个和付费墙无关的差异、至少两条独立证据、小团队两周能做出第一版）；旧摘要没有这个字段，当作站得住 */
-export type TopPlan = { entry: string; action: string; give_up: string; conflict: string; entry_ok?: boolean };
+export type TopPlan = { entry: string; action: string; give_up: string; conflict: string; entry_ok?: boolean; why_not?: string };
 
 /** 切口站不住、或者卡片和依据对不上的，不进先看（列在「候选」里） */
 export function weakPlan(p: TopPlan | null | undefined): boolean {

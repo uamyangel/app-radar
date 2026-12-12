@@ -10,6 +10,13 @@ const Q = z.object({
     .transform((s) => (s ? s.split(",").map((x) => { const [id, cc] = x.split(":"); return { id: Number(id), countries: cc!.split(".").filter((c) => /^(us|cn|jp)$/.test(c)) }; }) : [])),
 });
 
-/** 本周：最近 7 天值得知道的变化（packages/shared/src/digest.ts，和每周邮件同一份查询） */
-export const onRequestGet = api(Q, async (q, db): Promise<WeekDigest> =>
-  weekDigest(db, { days: q.days, watch: q.watch, genreName: (id) => GENRES[id]?.zh ?? String(id) }));
+/**
+ * 本周：最近 7 天值得知道的变化（packages/shared/src/digest.ts，和每周邮件同一份查询）。
+ * 先看每周只有一份判断（每周摘要按 7 天的候选判切口）：14、30 天视图的先看沿用 7 天的，别的部分按所选窗口。
+ */
+export const onRequestGet = api(Q, async (q, db): Promise<WeekDigest> => {
+  const opts = { watch: q.watch, genreName: (id: number) => GENRES[id]?.zh ?? String(id) };
+  const [d, w7] = await Promise.all([weekDigest(db, { ...opts, days: q.days }), q.days === 7 ? null : weekDigest(db, { ...opts, days: 7 })]);
+  if (w7) Object.assign(d, { top: w7.top, weak: w7.weak });
+  return { ...d, pool: [] };
+});
