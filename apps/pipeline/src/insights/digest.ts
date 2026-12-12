@@ -49,9 +49,9 @@ const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小
 输入是每个机会的卡片（标题、判断、钱、为什么是现在、用户在骂什么、老大、风险）、程序算的依据（reasons）、各国同类数量（markets：近一年新上架、过 100 评分、老牌、前 3 名占比、跑出来的新品）、代表 App 的价格和内购、评论原话。
 每个机会写四项，全部只依据输入：
 - entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
-- action：这周 30 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍，直接在 entry 或 give_up 里用
-- give_up：放弃条件，1 句。用他做完 action 就能核对的事实写，例如「如果 TapCook 的超市价格来自付费数据接口、没有公开来源，就不做」；能用输入里的数据判断的，直接写已经满足还是没满足
-- conflict：卡片正文和程序依据（reasons）对不上的地方（例：正文说赛道拥挤、依据没标拥挤；正文说绝对量不大、依据给了较好的名次），1 句；只引用卡片正文和 reasons 里出现过的数字；没有就空字符串
+- action：只给输入里的第一个机会写（他每周只有 20 分钟），其余写空字符串。10 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍
+- give_up：放弃条件，1 句，用这个工具之后会看到的市场事实写，带日期：复核日（reviews_due）那天的名次、同类近一年新上架里过 100 评分的个数、评分增速。例：「12-28 复核时 Midoo 跌出中国教育畅销榜前 15，或者中国同类新上架过 100 评分的还是只有 3 个，就不做」。数字只用输入里的。不用竞品修没修 bug、有没有某个功能、差评成不成立当放弃条件
+- conflict：只在卡片正文对同一个国家、同一件事下了和程序依据（reasons）相反的结论时写 1 句（例：依据没标某国拥挤，正文却说该国拥挤、挤满；依据说品类小，正文说市场大；同一个名次或评分数两边不一样）。正文讲的是另一个国家、另一批成员（比如付费新品和畅销榜上的成员分开说），或者在依据之外多提了一个风险，都不算对不上。只引用卡片正文和 reasons 里出现过的数字；拿不准就写空字符串
 不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
   items: z.array(z.object({ id: z.coerce.number(), entry: z.string().catch(""), action: z.string().catch(""), give_up: z.string().catch(""), conflict: z.string().catch("") })).catch([]),
@@ -61,7 +61,7 @@ const TopOut = z.object({
 async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: string[] }[]) {
   if (!top.length) return [];
   const ids = `{${top.map((t) => t.id).join(",")}}`;
-  const rows = await ctx.db.execute<{ id: number; card: Record<string, unknown>; markets: unknown; apps: unknown; quotes: unknown }>(sql`
+  const rows = await ctx.db.execute<{ id: number; card: Record<string, unknown>; markets: unknown; apps: unknown; quotes: unknown; reviews_due: string[] | null }>(sql`
     select o.id::float8 id, o.card,
       (select jsonb_agg(jsonb_build_object('country', m.country, 'new12m', m.relevance->'new12m', 'new12m100', m.relevance->'new12m100', 'established', m.relevance->'established',
           'top3Share', m.relevance->'top3Share', 'winners', m.relevance->'winners', 'leaders', m.relevance->'leaders'))
@@ -71,13 +71,14 @@ async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: 
          from apps a where (a.app_id, a.country) in (select e.app_id, e.country from opportunity_events e where e.opportunity_id = o.id)) apps,
       (select jsonb_agg(jsonb_build_object('app', a.name, 'stars', r.rating, 'text', left(coalesce(r.content_zh, r.content), 200)))
          from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country
-         where r.review_id in (select jsonb_array_elements_text(o.card->'quote_ids'))) quotes
+         where r.review_id in (select jsonb_array_elements_text(o.card->'quote_ids'))) quotes,
+      (select jsonb_agg(distinct to_char(e.detected_on + 30, 'MM-DD')) from opportunity_events e where e.opportunity_id = o.id and e.detected_on + 30 >= current_date) reviews_due
     from opportunities o where o.id = any(${ids}::bigint[])`);
   return top.map((t) => {
     const r = rows.find((x) => x.id === t.id);
     const c = r?.card ?? {};
     return { id: t.id, title: t.title, reasons: t.reasons, judgement: c.verdict_reason, money: c.money, why_now: c.why_now, complaints: c.complaints,
-      incumbent: c.incumbent_note, risks: c.risks, markets: r?.markets ?? [], apps: r?.apps ?? [], quotes: r?.quotes ?? [] };
+      incumbent: c.incumbent_note, risks: c.risks, markets: r?.markets ?? [], apps: r?.apps ?? [], quotes: r?.quotes ?? [], reviews_due: r?.reviews_due ?? [] };
   });
 }
 
@@ -151,7 +152,7 @@ export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
   const lead = out?.lead ?? fallbackLead(d);
   // 先看每一个怎么下手：卡片的「接下来看」是复核日程，这里写他这周能做的一件事和放弃条件
   const tp = d.top.length ? await ask(ctx, TopOut, TOP_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, items: await topInput(ctx, d.top) }), 10 * 60_000) : null;
-  const topNotes = tp ? Object.fromEntries(tp.items.filter((x) => d.top.some((t) => t.id === x.id) && x.action).map(({ id, ...x }) => [String(id), x])) : null;
+  const topNotes = tp ? Object.fromEntries(tp.items.filter((x) => d.top.some((t) => t.id === x.id) && (x.give_up || x.entry)).map(({ id, ...x }) => [String(id), x])) : null;
   for (const t of d.top) t.plan = (topNotes?.[String(t.id)] as typeof t.plan) ?? null;
   const stats = {
     from: d.from, to: d.to, new_follow: d.newOpps.filter((o) => o.verdict === "follow").length, new_watch: d.newOpps.filter((o) => o.verdict === "watch").length,
@@ -199,7 +200,7 @@ export function mailBody(d: WeekDigest, lead: string, site: string): string {
   if (d.top.length) {
     L.push("先看这几个");
     for (const t of d.top) L.push(`- ${t.miss ? `（补位，差一条：${t.miss}）` : ""}${t.title}`, `  ${t.reasons.join("；")}`,
-      ...(t.plan ? [`  从哪切：${t.plan.entry}`, `  这周做：${t.plan.action}`, `  放弃条件：${t.plan.give_up}`, ...(t.plan.conflict ? [`  对不上：${t.plan.conflict}`] : [])]
+      ...(t.plan ? [`  从哪切：${t.plan.entry}`, ...(t.plan.action ? [`  这周做：${t.plan.action}`] : []), `  放弃条件：${t.plan.give_up}`, ...(t.plan.conflict ? [`  对不上：${t.plan.conflict}`] : [])]
         : t.next ? [`  下一步：${t.next}`] : []), `  ${site}/opps?ids=${t.id}`);
     L.push("");
   }
