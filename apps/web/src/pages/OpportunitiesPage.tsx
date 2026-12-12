@@ -89,7 +89,8 @@ export function OppCardView({ r }: { r: OppRow }) {
               <div className="flex justify-center"><AppIcon url={a.iconUrl} size={52} alt={a.name} /></div>
               <div className="mt-1.5 truncate text-[13px] font-medium text-ink">{a.name}</div>
               <div className="tabular">{fmtPrice(a.price, a.currency)}</div>
-              <div className="tabular">{a.places.map((p) => [CC[p.country], place(p.chart, p.rank)].filter(Boolean).join("")).join(" · ")}</div>
+              {/* 事件里记的是触发前 7 天的最好名次，和依据里「今天」的名次不是同一天 */}
+              <div className="tabular">{a.places.map((p) => [CC[p.country], place(p.chart, p.rank)].filter(Boolean).join("")).join(" · ")}{a.places.some((p) => p.rank) ? " · 7 天最好" : ""}</div>
             </a>
           ))}
           {r.incumbent && (

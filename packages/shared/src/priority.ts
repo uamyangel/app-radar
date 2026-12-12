@@ -121,11 +121,20 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   let crowded = false;
   // 拥挤：老牌多或新品扎堆，而且新人很少跑出来（不到 8%）或前 3 名占了同类评分的八成以上。
   // 新品多但一成左右跑出来的，说明新人挤得进去，不算拥挤
-  const runout = r && r.new12m >= 10 ? r.new12m100 / r.new12m : 0;
-  if (r && (r.established >= 15 || r.new12m >= 40) && (runout < 0.08 || (r.top3Share ?? 0) >= 0.8)) {
+  const isCrowded = (x: Relevance) => {
+    const ro = x.new12m >= 10 ? x.new12m100 / x.new12m : 0;
+    return (x.established >= 15 || x.new12m >= 40) && (ro < 0.08 || (x.top3Share ?? 0) >= 0.8);
+  };
+  // 任何一个有数据的国家拥挤就算拥挤：同一种产品在别国已经挤满，说明这个形态好抄、新人难出头
+  // （只看钱最多的国家会漏掉：口语陪练中国不挤，日本新上架 48 个只有 3 个跑出来、前 3 名占 85%）
+  const crowdedCs = cs.filter((c) => c.relevance && isCrowded(c.relevance));
+  const worst = crowdedCs[0] ?? null;
+  if (r && (isCrowded(r) || worst)) {
     crowded = true;
-    parts.space = r.new12m > 0 && r.new12m100 / r.new12m >= 0.25 ? 5 : 2;
-    reasons.push(`${CC[rc!.country]}同类拥挤：老牌 ${r.established} 个，近一年新上架 ${r.new12m} 个、${r.new12m100} 个过 100 评分`);
+    const rr = isCrowded(r) ? r : worst!.relevance!;
+    const at = isCrowded(r) ? rc!.country : worst!.country;
+    parts.space = rr.new12m > 0 && rr.new12m100 / rr.new12m >= 0.25 ? 5 : 2;
+    reasons.push(`${CC[at]}同类拥挤：老牌 ${rr.established} 个，近一年新上架 ${rr.new12m} 个、${rr.new12m100} 个过 100 评分${rr.top3Share !== null && rr.top3Share !== undefined && rr.top3Share >= 0.8 ? `，前 3 名占 ${Math.round(rr.top3Share * 100)}%` : ""}${crowdedCs.length > 1 ? `（${crowdedCs.map((c) => CC[c.country]).join("、")}都挤）` : ""}`);
   } else if (r) {
     const at = CC[rc!.country];
     if (r.new12m >= 5) {
@@ -188,7 +197,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
 
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
   const single = (x.devs ?? 2) < 2 && (x.eventCountries ?? 2) < 2;
-  if (single) reasons.push("个例：只有一个开发者、一个国家");
+  if (single) reasons.push("个例：只有一个开发者、一个国家，同类近一年也没有别家新品过 100 评分");
   return { score, excluded: null, crowded, small, hard, single, equivRank, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons, scaleText, main: main?.country ?? null };
 }
 
@@ -238,7 +247,14 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
     with o as (select o.id, o.card->>'verdict' verdict, o.fit,
-        (select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id)::int devs,
+        -- 开发者数：成员的开发者，加上同类搜索里近一年新上架、已过 100 评分的同一种产品（模型筛过的）的开发者。
+        -- 卡片标题常说「三个个人开发者同时在榜」，其余两个只是没触发事件，不该算个例
+        (select count(distinct d) from (
+           select a.developer_id d from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id
+           union
+           select a.developer_id from opportunity_markets m cross join jsonb_array_elements(m.relevance->'winners') w
+             join apps a on a.app_id = (w->>'appId')::bigint
+           where m.opportunity_id = o.id and jsonb_typeof(m.relevance->'winners') = 'array') x where d is not null)::int devs,
         (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id)::int ecc
       from opportunities o where o.id = any(${arr}::bigint[])),
     t as (select max(snapshot_date) d from opportunity_daily),
