@@ -70,7 +70,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   const reasons: string[] = [];
   const cs = x.countries;
   // 主要国家：钱最多的那个
-  const main = [...cs].sort((a, b) => moneyOf(b) - moneyOf(a) || (b.ratings7d ?? 0) - (a.ratings7d ?? 0))[0] ?? null;
+  const main = [...cs].sort((a, b) => moneyOf(b) - moneyOf(a) || (b.ratings7d ?? 0) - (a.ratings7d ?? 0) || a.country.localeCompare(b.country))[0] ?? null;
 
   if (main) {
     // 品类体量：本品类畅销榜有几个 App 也在本国总畅销榜前 100。名次在这几个以内，本身就在总榜前 100
@@ -91,8 +91,10 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
 
   // 势头：每个国家看畅销榜（没有就付费榜）和 14 天前比，取最好的
   let best = -1;
+  let bestGain = -Infinity;
   let why = "";
-  for (const c of cs.filter((c) => c.had0)) {
+  // 同分时取名次变化最大的那个国家（国家顺序不固定，不这样做依据会随机换）
+  for (const c of [...cs].filter((c) => c.had0).sort((a, b) => a.country.localeCompare(b.country))) {
     const [now, then, chart] = c.grossing !== null || c.grossing0 !== null ? [c.grossing, c.grossing0, "畅销榜"] : [c.paid, c.paid0, "付费榜"];
     let m: number;
     let w: string;
@@ -102,7 +104,8 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     else if (now === null && then !== null) { m = 0; w = `${CC[c.country]}掉出${chart}`; }
     else if (now !== null) { m = 10; w = `${CC[c.country]}${chart}名次稳住`; }
     else continue;
-    if (m > best) { best = m; why = w; }
+    const gain = now !== null && then !== null ? then - now : now !== null ? 100 : -100;
+    if (m > best || (m === best && gain > bestGain)) { best = m; bestGain = gain; why = w; }
   }
   if (best >= 0) { parts.momentum = best; reasons.push(why); }
   const accel = cs.find((c) => (c.ratings7d ?? 0) >= 20 && c.ratings7dPrev !== null && c.ratings7dPrev > 0 && (c.ratings7d ?? 0) >= c.ratings7dPrev * 1.5);

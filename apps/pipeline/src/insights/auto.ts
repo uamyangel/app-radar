@@ -16,6 +16,7 @@ import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
 import { digestDue } from "./digest.ts";
+import { regroupDue } from "./regroup.ts";
 import { mechanismsDue } from "./mechanisms.ts";
 import { OPP_CARD_VERSION } from "./opps.ts";
 import { log, onProgress } from "./runner.ts";
@@ -79,7 +80,8 @@ export async function pendingWork(db: Db, cfg: Config) {
   const w = x ?? { events_stale: false, ungrouped: 0, cards: 0, checks: 0, trends_stale: false, markets: 0 };
   const mechanisms = await mechanismsDue(db);
   const digest = (await digestDue(db)) !== null;
-  return { ...w, mechanisms, digest, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 || w.trends_stale || w.markets > 0 || mechanisms || digest };
+  const regroup = await regroupDue(db);
+  return { ...w, mechanisms, digest, regroup, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 || w.trends_stale || w.markets > 0 || mechanisms || digest || regroup };
 }
 
 /**

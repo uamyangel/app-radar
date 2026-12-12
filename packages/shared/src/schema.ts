@@ -400,6 +400,8 @@ export const opportunities = pgTable("opportunities", {
   createdAt: ts("created_at").notNull(),
   // 市场分母用的商店搜索词，按国家：{ us: [...], jp: [...], cn: [...] }（market 步骤由模型给出，之后不改）
   searchTerms: jsonb("search_terms").$type<Record<string, string[]>>(),
+  /** regroup 步骤把它并进了哪个机会（成员已经挪过去；留着这一行方便追查和撤回） */
+  mergedInto: id64("merged_into"),
   // 和你的关系（fit 步骤，模型判断）：noGo 落在哪个不做的领域（没有为 null），near 是否和你正在做的项目（竞品名单）同一群用户
   fit: jsonb("fit").$type<{ noGo: string | null; near: boolean; at: string }>(),
 });

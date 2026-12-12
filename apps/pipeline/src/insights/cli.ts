@@ -25,6 +25,7 @@ import { loadPriority } from "@app-radar/shared/priority";
 import { runAlerts } from "./alerts.ts";
 import { runFit } from "./fit.ts";
 import { runMechanisms } from "./mechanisms.ts";
+import { runRegroup } from "./regroup.ts";
 import { runDigest } from "./digest.ts";
 import { runExtract } from "./extract.ts";
 import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel } from "./providers.ts";
@@ -34,10 +35,10 @@ import { runScenes } from "./scenes.ts";
 // 默认跑机会事件（docs/opportunity-method.md）。extract 需要时显式指定
 // 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片；
 // 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
-const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
+const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
 /** 新机会的先后分到这个数才发通知 */
 const NOTIFY_SCORE = 60;
-const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
+const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -58,6 +59,7 @@ async function main() {
       opps: { type: "string" },
       "max-searches": { type: "string" },
       "force-mechanisms": { type: "boolean", default: false },
+      "force-regroup": { type: "boolean", default: false },
       "force-digest": { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
     },
@@ -128,6 +130,8 @@ async function main() {
       if (steps.includes("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
       // 归并和标场景是同一类工作（按目录归类），用同一个模型
       if (steps.includes("group") && !ctx.stopped) { use(modelFor("scenes")); await runGroup(ctx); }
+      // 每周回头查一次归并：重复的机会合并、放错的成员挪走（成员变了，后面的卡片步骤会重写）
+      if (steps.includes("regroup") && !ctx.stopped) { use(modelFor("scenes")); await runRegroup(ctx, { force: values["force-regroup"] }); }
       if (steps.includes("oppcards") && !ctx.stopped) {
         ctx.provider = cardProvider;
         use(cardModel);
