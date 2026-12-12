@@ -54,6 +54,8 @@ export type Priority = {
   devs: number;
   /** 卡片分档（follow 值得看 = 信号真、原因从输入里看得清） */
   verdict: string | null;
+  /** 只按名次排的键：主要国家的畅销榜名次越靠前越大，不在畅销榜的排在后面按付费榜（和回测的对照同一个键） */
+  rankKey: number;
   parts: { money: number; momentum: number; space: number; scale: number; breadth: number; near: number };
   reasons: string[];
   /** 规模参照一句话（主要国家） */
@@ -69,8 +71,8 @@ const moneyOf = (c: PriorityCountry) =>
 
 export function priorityOf(x: PriorityInput, genreName: (id: number) => string = String): Priority {
   const parts = { money: 0, momentum: 0, space: 0, scale: 0, breadth: 0, near: 0 };
-  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
-  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons: [], scaleText: null, main: null };
+  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, rankKey: 0, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
+  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, rankKey: 0, parts, reasons: [], scaleText: null, main: null };
   const reasons: string[] = [];
   const cs = x.countries;
   // 主要国家：钱最多的那个
@@ -205,15 +207,16 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
   const single = (x.devs ?? 2) < 2 && (x.eventCountries ?? 2) < 2;
   if (single) reasons.push("个例：只有一个开发者、一个国家，同类近一年也没有别家新品过 100 评分");
-  return { score, excluded: null, crowded, small, hard, single, equivRank, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons, scaleText, main: main?.country ?? null };
+  const rankKey = main?.grossing != null ? 1000 - main.grossing : main?.paid != null ? 500 - main.paid : 0;
+  return { score, excluded: null, crowded, small, hard, single, equivRank, devs: x.devs ?? 2, verdict: x.verdict, rankKey, parts, reasons, scaleText, main: main?.country ?? null };
 }
 
 /**
  * 进「先看」和通知的门槛，全部是能核对的条件：
+ *   不是噪声（噪声判断是复核里唯一跑赢对照组的）
  *   至少两个独立开发者（一个开发者在几国都在榜，说明的是这一个 App 做成了，不是这个市场进得去）
- *   卡片判值得看（信号真、原因从商店页和评论里看得清；观察档的原因看不清，推荐了也不知道该学什么）
- *   不拥挤、量看得出、小团队做得了
- * 过线的不到 3 个就少给，不凑数。
+ *   起量国家不拥挤、量看得出、小团队做得了
+ * 卡片的值得看 / 观察不再当门槛：复核里值得看的「畅销榜变好」24%，对照组 39%，比随便挑还差。
  */
 export function passesTop(p: Priority | undefined): boolean {
   return !!p && p.score !== null && topMisses(p).length === 0;
@@ -223,7 +226,6 @@ export function passesTop(p: Priority | undefined): boolean {
 export function topMisses(p: Priority): string[] {
   return [
     p.devs < 2 && "只有一个开发者",
-    p.verdict !== "follow" && "卡片判观察：原因看不清",
     p.crowded && "同类拥挤",
     p.small && "量看不出",
     p.hard && `小团队难做：${p.hard}`,

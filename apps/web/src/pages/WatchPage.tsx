@@ -82,7 +82,8 @@ function AppRow({ a, country, genreName, chartName }: { a: WatchApp; country: st
             )}
             <span>
               {a.bestRank ? `${genreName(a.bestGenreId)}${chartName(a.bestChart)} #${a.bestRank}` : "不在榜"}
-              {rankMove !== null && rankMove !== 0 && <span className={rankMove > 0 ? "text-up" : "text-down"}> {rankMove > 0 ? "↑" : "↓"}{Math.abs(rankMove)}</span>}
+              {rankMove !== null && rankMove !== 0 && <span className={rankMove > 0 ? "text-up" : "text-down"}> 比 7 天前{rankMove > 0 ? "↑" : "↓"}{Math.abs(rankMove)}</span>}
+              {a.bestRank && a.rank7d === null && a.had7d && <span className="text-up"> 7 天前不在榜</span>}
             </span>
             {a.reviews7d > 0 && <span>7 天 {a.reviews7d} 条评论</span>}
             <span className="text-ink-3">{a.version ? `v${a.version} · ` : ""}{fmtDate(a.versionDate)}</span>

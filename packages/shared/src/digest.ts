@@ -275,13 +275,14 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
     if (p) Object.assign(o, { score: p.score, reasons: p.reasons, scaleText: p.scaleText });
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  // 门槛见 passesTop；过线的不到 3 个就少给
-  const passIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
-  // 过线的不到 3 个：用只差一条门槛的补位，写明差的是哪条。差在拥挤、量看不出、小团队难做的不补（这三条是硬伤）
+  // 门槛见 passesTop。过线的按畅销榜名次排（没上畅销榜的按付费榜排在后面）：先后分和卡片分档都没跑赢只按名次排，12-28 复核前不拿它们排先看
+  const byRank = (a: [number, NonNullable<ReturnType<typeof prio.get>>], b: [number, NonNullable<ReturnType<typeof prio.get>>]) => b[1].rankKey - a[1].rankKey || (b[1].score ?? 0) - (a[1].score ?? 0);
+  const passIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort(byRank).slice(0, 3).map(([id]) => id);
+  // 过线的不到 3 个：用只差「一个开发者」的补位并写明。差在拥挤、量看不出、小团队难做的不补（这三条是硬伤）
   const missOf = new Map<number, string>();
   const fill = passIds.length >= 3 ? [] : [...prio.entries()]
     .filter(([id, p]) => !passIds.includes(id) && p.score !== null && topMisses(p).length === 1 && !p.crowded && !p.hard && !p.small)
-    .sort((a, b) => b[1].score! - a[1].score!).slice(0, 3 - passIds.length);
+    .sort(byRank).slice(0, 3 - passIds.length);
   for (const [id, p] of fill) missOf.set(id, topMisses(p)[0]!);
   const topIds = [...passIds, ...fill.map(([id]) => id)];
   const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`

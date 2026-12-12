@@ -27,7 +27,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       a.rating_count - coalesce(b7.rating_count, b0.rating_count) "ratingsAdded",
       (d.d - coalesce(b7.snapshot_date, b0.snapshot_date))::int "addedDays",
       r.rank "bestRank", r.genre_id "bestGenreId", r.chart_type "bestChart",
-      r7.rank "rank7d",
+      r7.rank "rank7d", r7.snapshot_date is not null "had7d",
       (select count(*)::int from reviews v where v.app_id = a.app_id and v.country = a.country and v.reviewed_at > now() - interval '7 days') "reviews7d"
     from apps a cross join d
     left join lateral (
@@ -45,10 +45,10 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       where country = a.country and snapshot_date = d.d and a.app_id = any(app_ids) order by 1 limit 1
     ) r on true
     left join lateral (
-      -- 7 天前同一个榜的名次（那天缺数据就往前找，最多 10 天）
-      select array_position(app_ids, a.app_id) rank from chart_snapshots
+      -- 7 天前同一个榜（那天缺数据就用之前最近的一天，最多到 10 天前）；不在那天的榜上 rank 为 null
+      select array_position(app_ids, a.app_id) rank, snapshot_date from chart_snapshots
       where country = a.country and genre_id = r.genre_id and chart_type = r.chart_type
-        and snapshot_date between d.d - 10 and d.d - 7 and a.app_id = any(app_ids)
+        and snapshot_date between d.d - 10 and d.d - 7
       order by snapshot_date desc limit 1
     ) r7 on true
     where a.country = ${q.country} and a.app_id = any(${ids})

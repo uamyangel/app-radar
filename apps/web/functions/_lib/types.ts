@@ -190,7 +190,7 @@ export type WatchApp = {
   ratingAvg: number | null; ratingCount: number | null; releaseDate: string | null; version: string | null; versionDate: string | null;
   /** 评分增量和实际相隔天数（基准是 7 天前，没有就用最早有记录的一天） */
   ratingsAdded: number | null; addedDays: number | null;
-  bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; reviews7d: number;
+  bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; had7d: boolean; reviews7d: number;
 };
 export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
