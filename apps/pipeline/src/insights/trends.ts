@@ -16,7 +16,9 @@ export async function runTrends(ctx: RunCtx) {
     await tx.execute(sql`delete from opportunity_daily`);
     const rows = await tx.execute(sql`
       with mem as (select distinct opportunity_id opp, country, app_id from opportunity_events where opportunity_id is not null),
-      days as (select distinct country, snapshot_date d from chart_snapshots where snapshot_date > current_date - ${DAYS}::int),
+      -- 只算抓全了的日子：和抓取同时跑时，当天的榜只写了一部分，成员会被误判成「今天不在榜」（12-12 就这样把钩针卡算成了不在榜）
+      days as (select country, d from (select country, snapshot_date d, count(*) c, max(count(*)) over (partition by country) mx
+                                       from chart_snapshots where snapshot_date > current_date - ${DAYS}::int group by 1, 2) z where c >= mx * 0.95),
       ranks as (
         select m.opp, m.country, cs.snapshot_date d, m.app_id, cs.genre_id, cs.chart_type, u.rk::int rk
         from chart_snapshots cs cross join lateral unnest(cs.app_ids) with ordinality u(app_id, rk)
@@ -72,7 +74,8 @@ export async function runCategoryScale(ctx: RunCtx): Promise<number> {
   return ctx.db.transaction(async (tx) => {
     await tx.execute(sql`delete from category_scale`);
     const rows = await tx.execute(sql`
-      with d as (select country, max(snapshot_date) d from chart_snapshots group by 1),
+      with d as (select country, max(d) d from (select country, snapshot_date d, count(*) c, max(count(*)) over (partition by country) mx
+                                                from chart_snapshots where snapshot_date > current_date - 30 group by 1, 2) z where c >= mx * 0.95 group by 1),
       r as (
         select cs.country, d.d, cs.genre_id, cs.chart_type, u.rk::int rk, u.app_id
         from chart_snapshots cs join d on d.country = cs.country and d.d = cs.snapshot_date

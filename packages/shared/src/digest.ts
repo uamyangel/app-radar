@@ -36,7 +36,14 @@ export type ScoreRow = { verdict: string; events: number; held: number; better: 
 export type ControlRow = { kind: string; n: number; held: number; better: number };
 /** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
 /** 先看的一个怎么下手（每周摘要时由模型写，见 pipeline digest 的 TOP_SYSTEM） */
-export type TopPlan = { entry: string; action: string; give_up: string; conflict: string };
+/** entry_ok：切口有没有站得住的证据（一个和付费墙无关的差异、至少两条独立证据、小团队两周能做出第一版）；旧摘要没有这个字段，当作站得住 */
+export type TopPlan = { entry: string; action: string; give_up: string; conflict: string; entry_ok?: boolean };
+
+/** 切口站不住、或者卡片和依据对不上的，不进先看（列在「候选」里） */
+export function weakPlan(p: TopPlan | null | undefined): boolean {
+  if (!p) return false;
+  return p.entry_ok === false || !!p.conflict || /看不出差异|证据(很|偏)?薄|只有一条|单条评论|各只有/.test(p.entry);
+}
 /** 离你最近：摄影品类或和你的产品同一群用户的机会，个例也算（你拿现有相机能力最容易做） */
 export type DigestNear = { id: number; title: string; reasons: string[]; flags: string[]; apps: DigestApp[] };
 /** miss：补位的那几个差的是哪条门槛；过线的为 null */
@@ -49,6 +56,10 @@ export type WeekDigest = {
   from: string; to: string; days: number;
   lead: string | null; leadWeek: string | null;
   top: DigestTop[];
+  /** 过了门槛、但切口站不住的（每周摘要的模型判断）；先看为空时告诉他这周没有值得动手的新方向 */
+  weak: DigestTop[];
+  /** 先看的候选（过门槛的前 5 个 + 补位），每周摘要给它们写下手计划，再按切口筛出先看 */
+  pool: DigestTop[];
   near: DigestNear[];
   newOpps: DigestOpp[]; newSkips: number; newNoGo: number;
   joined: DigestJoin[];
@@ -277,12 +288,13 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   // 门槛见 passesTop。过线的按先后分排（钱、势头、同类空间、规模、跨国、离你近）
   const byScore = (a: [number, NonNullable<ReturnType<typeof prio.get>>], b: [number, NonNullable<ReturnType<typeof prio.get>>]) => (b[1].score ?? 0) - (a[1].score ?? 0);
-  const passIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort(byScore).slice(0, 3).map(([id]) => id);
+  const passAll = [...prio.entries()].filter(([, p]) => passesTop(p)).sort(byScore).map(([id]) => id);
+  const passIds = passAll.slice(0, 5);
   // 过线的不到 3 个：用只差「一个开发者」的补位并写明。差在拥挤、量看不出、小团队难做的不补（这三条是硬伤）
   const missOf = new Map<number, string>();
-  const fill = passIds.length >= 3 ? [] : [...prio.entries()]
+  const fill = passAll.length >= 3 ? [] : [...prio.entries()]
     .filter(([id, p]) => !passIds.includes(id) && p.score !== null && topMisses(p).length === 1 && !p.crowded && !p.hard && !p.small)
-    .sort(byScore).slice(0, 3 - passIds.length);
+    .sort(byScore).slice(0, 3 - passAll.length);
   for (const [id, p] of fill) missOf.set(id, topMisses(p)[0]!);
   const topIds = [...passIds, ...fill.map(([id]) => id)];
   const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`
@@ -300,11 +312,15 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   for (const o of shownOpps) titles.set(o.id, o);
   for (const j of joinedMap.values()) titles.set(j.id, j);
   for (const m of moves) titles.set(m.id, m);
-  const top: DigestTop[] = topIds.map((id) => {
+  const pool: DigestTop[] = topIds.map((id) => {
     const p = prio.get(id)!;
     return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null, plan: lead?.topNotes?.[String(id)] ?? null, miss: missOf.get(id) ?? null,
       apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
   });
+
+  // 先看：候选里切口站得住的前 3 个（没有下手计划的新机会先算站得住，等下次摘要判）
+  const top = pool.filter((t) => !weakPlan(t.plan)).slice(0, 3);
+  const weak = pool.filter((t) => weakPlan(t.plan));
 
   const near: DigestNear[] = nearIds.map((id) => {
     const p = prio.get(id)!;
@@ -315,7 +331,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
 
   return {
     from, to, days, lead: lead?.lead ?? null, leadWeek: lead?.week ?? null,
-    top, near, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
+    top, weak, pool, near, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
     rivals: lead?.rivals?.length ? { week: lead.week, asOf: lead.asOf, points: lead.rivals } : null,
     mechanisms: { builtOn: mech?.builtOn ?? null, count: mech?.count ?? 0 },
   };
@@ -329,8 +345,8 @@ type Iap = { name: string; price: number; priceText: string };
  * 写了落在不做的领域、或点名了竞品的分句不动。
  */
 export function stripBoilerplate(text: string): string {
-  const neg = /(你不做|不做的领域|你(正在)?盯的竞品|你在盯的竞品)/;
-  const empty = /(不沾|不涉及|无关|没碰|没有涉及|都不|不在|不落在|没有交集|也没有|不碰)/;
+  const neg = /(你不做|不做的领域|你(正在|在)?盯的[^，。；]{0,6}竞品|不盯这个赛道)/;
+  const empty = /(不沾|不涉及|无关|没碰|没有涉及|都不|不在|不落在|没有交集|也没有|不碰|不盯)/;
   return text.split(/(?<=[。；])/).map((sentence) => {
     const parts = sentence.split(/(?<=，)/);
     const kept = parts.filter((c) => !(neg.test(c) && empty.test(c) && !/但可以借|可借|可以借/.test(c)));

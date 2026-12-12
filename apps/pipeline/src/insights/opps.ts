@@ -25,6 +25,9 @@ const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_00
  */
 const COUNTRY_RE: [string, RegExp][] = [["us", /美国|美区/], ["jp", /日本|日区/], ["cn", /中国|中区/]];
 const NUM_RE = /(\d[\d,]*(?:\.\d+)?)\s*(万|%)?/g;
+/** 正文里自己写的规模换算（「像第 12 名」「处于前 50 名的水平」）：页面标签每天更新，正文写了就会和标签打架 */
+export const SCALE_PHRASE = /(像|相当于|约等于|处于|大致|上下)[^。；]{0,12}第?\s*\d+\s*名(的水平|上下|左右)?|前\s*\d+\s*名的水平/;
+
 export function unknownNumbers(texts: string[], input: string, byCountry?: Record<string, string>): string[] {
   // 「¥48.00」和「48 元」是同一个数：去掉千分位和小数末尾的 0
   const norm = (s: string) => s.replace(/,/g, "").replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
@@ -353,6 +356,7 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
       -- 写卡片时同类数还没算（市场一步在卡片之后跑），算出来以后重写一次，让正文和程序的拥挤判断用同一份数
       or (o.card->>'facts' = 'false' and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null))
       -- 搜索词因为搜不到成员重写过：按新词的同类数重写一次卡片
+      or ((o.card->>'verdict_reason') || (o.card->>'money') || (o.card->>'risks') || (o.card->>'incumbent_note') || (o.card->'why_now')::text) ~ '(像|相当于|约等于|处于|大致)[^。；]{0,12}第? ?[0-9]+ ?名'
       or (o.search_terms ? 'retried' and (o.card->'terms') is distinct from o.search_terms
           and exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.relevance is not null and k.terms = array(select jsonb_array_elements_text(o.search_terms->k.country)))))
       ${only ? sql`and o.id = any(${`{${only.join(",")}}`}::bigint[])` : sql``}
@@ -367,12 +371,12 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
     if (!out) { if (!ctx.stopped) s.failed++; return; }
     // 正文里有输入中找不到的数字：指出来重写一次，取找不到的少的那版
     const textsOf = (c: OppCard) => [c.title, c.verdict_reason, c.money, ...c.why_now, c.complaints, c.incumbent_note, c.risks, c.next];
-    let missing = unknownNumbers(textsOf(out), user, byCountry);
+    let missing = [...unknownNumbers(textsOf(out), user, byCountry), ...(textsOf(out).some((x) => SCALE_PHRASE.test(x)) ? ["（正文里写了规模换算「像第几名」）"] : [])];
     if (missing.length > 0) {
       s.numRewrites++;
       const again = await ask(ctx, OppCardSchema, CARD_SYSTEM,
-        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到，或者写到了别的国家头上：${missing.join("、")}。改成输入里那个国家的原数，找不到的删掉那句或改成不带数字的说法；其余内容不变，输出完整 JSON。`, 20 * 60_000);
-      const left = again ? unknownNumbers(textsOf(again), user, byCountry) : missing;
+        `${user}\n\n你上一版的卡片：${JSON.stringify(out)}\n\n上一版正文里这些数字在输入里找不到，或者写到了别的国家头上：${missing.join("、")}。改成输入里那个国家的原数，找不到的删掉那句或改成不带数字的说法；「像第几名」「处于前几名的水平」这类规模换算页面标签里有，正文删掉；其余内容不变，输出完整 JSON。`, 20 * 60_000);
+      const left = again ? [...unknownNumbers(textsOf(again), user, byCountry), ...(textsOf(again).some((x) => SCALE_PHRASE.test(x)) ? ["（规模换算）"] : [])] : missing;
       if (again && left.length < missing.length) { out = again; missing = left; }
     }
     if (missing.length > 0) { s.numLeft++; log("oppcards", `${opp.name}：正文里仍有输入中找不到的数字 ${missing.join("、")}`); }

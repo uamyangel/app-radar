@@ -55,12 +55,11 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </div>
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
-      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、不是噪声、至少两个独立开发者的机会里，按钱、势头、同类空间排；起量国家同类拥挤、量看不出、小团队难做的不进。过线的不到 3 个，用只差「一个开发者」的补位并标出来">
-        {x.top.length === 0 ? <p className="text-sm text-ink-2">这段时间没有过线的机会。</p> : (
-          <ol className="space-y-3">
-            {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
-          </ol>
-        )}
+      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra={x.top.some((t) => t.miss) ? "过线的不到 3 个，补位的标了差哪一条" : undefined}>
+        {x.top.length === 0
+          ? <p className="text-sm">{x.weak.length ? "这周没有切口站得住的新方向，20 分钟留给 x-camera。" : "这段时间没有过线的机会。"}</p>
+          : <ol className="space-y-3">{x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}</ol>}
+        {x.weak.length > 0 && <WeakList items={x.weak} />}
       </Block>
 
       <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户、今天在榜的，不管其他门槛，量小的标出来">
@@ -268,6 +267,19 @@ function NearRow({ n }: { n: DigestNear }) {
 
 /** 竞品的原始变化：提到收费的标出来放前面，其余先给 8 条 */
 /** 竞品结论：一行标题，点开看依据 */
+/** 过了门槛、切口站不住的候选：折起来，点开看它卡在哪 */
+function WeakList({ items }: { items: WeekDigest["weak"] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3 text-sm">
+      <button onClick={() => setOpen(!open)} className="text-ink-3 hover:text-accent">{open ? "▾" : "▸"} 切口证据不够的 {items.length} 个</button>
+      {open && <ul className="mt-2 space-y-2 pl-4">{items.map((t) => (
+        <li key={t.id}><a href={`/opps?ids=${t.id}`} className="font-medium hover:text-accent">{t.title}</a>
+          {t.plan && <p className="text-ink-2">{t.plan.conflict ? `对不上：${t.plan.conflict}` : t.plan.entry}</p>}</li>))}</ul>}
+    </div>
+  );
+}
+
 /** 竞品结论里「这周可以：……」那一句：不用点开就看得到 */
 const doThisWeek = (text: string) => /这周可以[：:]\s*([^\n]+?)(?:$|\n)/.exec(text)?.[1]?.trim() ?? null;
 

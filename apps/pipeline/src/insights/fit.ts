@@ -30,7 +30,7 @@ const SYSTEM = `你在帮一位做 iOS App 的创业者给应用市场的「机�
 只输出 JSON：{"items":[{"id":1,"no_go":null,"near":false,"team":null}]}`;
 
 // v3：不做的领域加程序规则（卡片判断里自己写了「你不做……」、成员名里有宗教词），模型判漏时以它为准
-const FIT_VERSION = 3;
+const FIT_VERSION = 4;
 
 /** 卡片判断里写明落在不做的领域（「你不做宗教这个领域」「落在你不做的『面向开发者的工具』」「你不做这个领域」），排除否定说法 */
 export function noGoFromCard(reason: string | null, members: string | null, noGo: string[]): string | null {
@@ -71,7 +71,8 @@ export async function runFit(ctx: RunCtx) {
     const want = new Set(batch.map((o) => o.id));
     for (const it of out.items.filter((x) => want.has(x.id))) {
       const row = batch.find((o) => o.id === it.id);
-      const devRule = (row?.dev ?? 0) >= 0.5 ? devNoGo : null;
+      // 品类规则只在模型也判了开发者工具时才用（个人 AI 助理挂在开发者工具品类，产品本身不是给开发者的）
+      const devRule = (row?.dev ?? 0) >= 0.5 && it.no_go === devNoGo ? devNoGo : null;
       const noGo = devRule ?? noGoFromCard(row?.reason ?? null, row?.members ?? null, owner.no_go) ?? (it.no_go && owner.no_go.includes(it.no_go) ? it.no_go : null);
       const team = it.team && it.team.trim() && it.team.trim() !== "null" ? it.team.trim().slice(0, 40) : null;
       await ctx.db.execute(sql`update opportunities set fit = ${JSON.stringify({ noGo, near: it.near, team, v: FIT_VERSION, at: new Date().toISOString() })}::jsonb where id = ${it.id}`);

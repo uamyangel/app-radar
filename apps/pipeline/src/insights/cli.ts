@@ -22,6 +22,7 @@ import { runGroup, runOppCards } from "./opps.ts";
 import { runTrends } from "./trends.ts";
 import { runMarket } from "./market.ts";
 import { loadPriority, passesTop } from "@app-radar/shared/priority";
+import { weekDigest } from "@app-radar/shared/digest";
 import { runAlerts } from "./alerts.ts";
 import { runFit } from "./fit.ts";
 import { runMechanisms } from "./mechanisms.ts";
@@ -37,7 +38,6 @@ import { runScenes } from "./scenes.ts";
 // 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
 const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
 /** 新机会的先后分到这个数才发通知 */
-const NOTIFY_SCORE = 60;
 const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
 
 async function main() {
@@ -162,10 +162,12 @@ async function main() {
     });
     if (auto) {
       recordOutcome(true, "");
-      // 卡片的分档没跑赢对照组，通知不看它：新机会的先后分到 60、同类不拥挤、不是你不做的领域才打扰你；每周摘要另外通知（digest 步骤）
+      // 新机会进了本周页的「先看」（和首页同一套门槛和排序）才打扰你；固定分数线过线的最高也到不了，等于永远不响。每周摘要另外通知（digest 步骤）
       if (fresh.length) {
+        const d = await weekDigest(db, { days: 7, watch: cfg.watch.filter((w) => w.rival), genreName: (g) => GENRES[g]?.zh ?? String(g) });
+        const inTop = new Set(d.top.map((t) => t.id));
         const prio = await loadPriority(db, fresh.map((f) => f.id), (g) => GENRES[g]?.zh ?? String(g));
-        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => passesTop(f.p) && f.p!.score! >= NOTIFY_SCORE)
+        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => inTop.has(f.id) && passesTop(f.p))
           .sort((a, b) => b.p!.score! - a.p!.score!);
         if (hit.length) notify(`新机会 ${hit[0]!.p!.score} 分${hit.length > 1 ? `（另有 ${hit.length - 1} 个）` : ""}：${hit[0]!.title.slice(0, 60)}｜${hit[0]!.p!.reasons.slice(0, 2).join("；")}`);
       }

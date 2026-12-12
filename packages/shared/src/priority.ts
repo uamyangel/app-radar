@@ -184,8 +184,14 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     equivRank = equivRankOf(curve, one);
     const actual = main?.grossing ?? null;
     if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：${who}每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
+    // 不在畅销榜的：有量，但赚不赚钱看不出，不拿畅销榜的尺子说它「约等于第几名」
+    else if (actual === null) {
+      parts.scale = 4;
+      reasons.push(`不在畅销榜：评分增速像${g}畅销榜第 ${equivRank} 名，赚不赚钱看不出`);
+      equivRank = null;
+    }
     // 差 3 倍以上、而且差 10 名以上才算对不上（榜首附近 1 和 4 只是抖动）
-    else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3) && Math.abs(actual - equivRank) >= 10) {
+    else if ((actual > equivRank * 3 || equivRank > actual * 3) && Math.abs(actual - equivRank) >= 10) {
       parts.scale = 5;
       reasons.push(`规模看不出：评分增速像第 ${equivRank} 名，实际第 ${actual} 名`);
       equivRank = null;
