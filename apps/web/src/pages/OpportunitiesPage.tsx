@@ -96,7 +96,7 @@ export function OppCardView({ r }: { r: OppRow }) {
             <a href={appHref(r.incumbent.appId, r.incumbent.country)} onClick={onLinkClick} className="w-28 text-center text-xs leading-snug text-ink-3 opacity-70 hover:opacity-100">
               <div className="flex justify-center"><AppIcon url={r.incumbent.iconUrl} size={52} alt={r.incumbent.name} /></div>
               <div className="mt-1.5 truncate text-[13px] font-medium text-ink-2">{r.incumbent.name}</div>
-              <div>老大 · {fmtPrice(r.incumbent.price, r.incumbent.currency)}</div>
+              <div>老大 · {CC[r.incumbent.country] ?? r.incumbent.country} · {fmtPrice(r.incumbent.price, r.incumbent.currency)}</div>
               <div className="tabular">{[r.incumbent.releasedYear, r.incumbent.ratingCount !== null ? `${fmtCount(r.incumbent.ratingCount)} 评分` : null].filter(Boolean).join(" · ")}</div>
             </a>
           )}

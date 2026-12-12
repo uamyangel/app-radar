@@ -120,7 +120,9 @@ export const onRequestGet = api(Q, async (q, db): Promise<OppsResp> => {
       }];
     });
     const incAll = incRows.filter((r) => r.appId === o.card?.incumbent);
-    const inc = incAll.find((r) => countries.includes(r.country)) ?? incAll[0] ?? null;
+    // 成员所在国家里评分最多的那一行（正文写老大时说的也是它最大的那个国家）
+    const big = (xs: OppIncumbent[]) => [...xs].sort((a, b) => (b.ratingCount ?? -1) - (a.ratingCount ?? -1))[0];
+    const inc = big(incAll.filter((r) => countries.includes(r.country))) ?? big(incAll) ?? null;
     const incumbent = inc ? { ...inc, store: storeOf(inc.appId, inc.country) } : null;
     return {
       id: o.id, name: o.name, lastDetected: o.lastDetected, card: o.card, cardAt: o.cardAt, feedback: o.feedback, fit: o.fit,

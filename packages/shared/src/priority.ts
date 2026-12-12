@@ -50,6 +50,10 @@ export type Priority = {
   single: boolean;
   /** 最大的成员相当于本品类畅销榜第几名的量；不到第 100 名或比不出来为 null */
   equivRank: number | null;
+  /** 成员里有几个不同的开发者 */
+  devs: number;
+  /** 卡片分档（follow 值得看 = 信号真、原因从输入里看得清） */
+  verdict: string | null;
   parts: { money: number; momentum: number; space: number; scale: number; breadth: number; near: number };
   reasons: string[];
   /** 规模参照一句话（主要国家） */
@@ -65,8 +69,8 @@ const moneyOf = (c: PriorityCountry) =>
 
 export function priorityOf(x: PriorityInput, genreName: (id: number) => string = String): Priority {
   const parts = { money: 0, momentum: 0, space: 0, scale: 0, breadth: 0, near: 0 };
-  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, single: false, equivRank: null, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
-  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, single: false, equivRank: null, parts, reasons: [], scaleText: null, main: null };
+  if (x.noGo) return { score: null, excluded: "no_go", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons: [`你不做的领域：${x.noGo.replace(/（.*$/, "")}`], scaleText: null, main: null };
+  if (x.verdict === "skip") return { score: null, excluded: "skip", crowded: false, small: false, hard: null, single: false, equivRank: null, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons: [], scaleText: null, main: null };
   const reasons: string[] = [];
   const cs = x.countries;
   // 主要国家：钱最多的那个
@@ -165,10 +169,12 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     parts.scale = small ? 0 : onGrossing ? 5 : 2;
     if (small) reasons.push(`量看不出：${g ? `${g}品类评分太少，` : ""}最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个`);
   }
-  if (main?.scale && one !== null) {
+  // 规模参照只在能换算时给：换算不了的，依据里已经有名次或「量看不出」，不再写一句没有信息的话
+  if (main?.scale && one !== null && curve) {
+    // 曲线后段是平的（第 50 名和第 100 名一样）时只写到第一个平的点
+    const pts = [10, 50, 100].filter((r, i, a) => i === 0 || curve[r - 1]! < curve[a[i - 1]! - 1]!);
     scaleText = `${CC[main.country]}${g}：最大的成员近 7 天新增评分 +${Math.max(0, one).toLocaleString()}${main.ratings7d !== null && main.ratings7d !== one ? `（成员合计 +${main.ratings7d.toLocaleString()}）` : ""}` +
-      (curve ? `；本品类畅销榜第 10 名约 +${curve[9]!.toLocaleString()}、第 50 名约 +${curve[49]!.toLocaleString()}、第 100 名约 +${curve[99]!.toLocaleString()}`
-        : "；这个品类评分太少，评分量换算不了名次，看畅销榜名次");
+      `；本品类畅销榜${pts.map((r) => `第 ${r} 名约 +${curve[r - 1]!.toLocaleString()}`).join("、")}`;
   }
 
   // 广度：在榜、而且每周新增评分至少 5 个的国家才算（只挂个名的不算）
@@ -182,7 +188,18 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   const score = Object.values(parts).reduce((a, b) => a + b, 0);
   const single = (x.devs ?? 2) < 2 && (x.eventCountries ?? 2) < 2;
   if (single) reasons.push("个例：只有一个开发者、一个国家");
-  return { score, excluded: null, crowded, small, hard, single, equivRank, parts, reasons, scaleText, main: main?.country ?? null };
+  return { score, excluded: null, crowded, small, hard, single, equivRank, devs: x.devs ?? 2, verdict: x.verdict, parts, reasons, scaleText, main: main?.country ?? null };
+}
+
+/**
+ * 进「先看」和通知的门槛，全部是能核对的条件：
+ *   至少两个独立开发者（一个开发者在几国都在榜，说明的是这一个 App 做成了，不是这个市场进得去）
+ *   卡片判值得看（信号真、原因从商店页和评论里看得清；观察档的原因看不清，推荐了也不知道该学什么）
+ *   不拥挤、量看得出、小团队做得了
+ * 过线的不到 3 个就少给，不凑数。
+ */
+export function passesTop(p: Priority | undefined): boolean {
+  return !!p && p.score !== null && !p.crowded && !p.small && !p.hard && !p.single && p.devs >= 2 && p.verdict === "follow";
 }
 
 /** 名次曲线：每个名次取前后 4 名的中位数去掉单个 App 的抖动，再保证名次越靠后量不会更大；有数据的名次不到 30 个时返回 null */

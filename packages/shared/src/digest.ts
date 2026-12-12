@@ -10,7 +10,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
-import { loadPriority, type Backtest } from "./priority.ts";
+import { loadPriority, passesTop, type Backtest } from "./priority.ts";
 
 export type DigestApp = { appId: number; country: string; name: string; iconUrl: string | null };
 export type DigestOpp = {
@@ -35,7 +35,7 @@ export type ScoreRow = { verdict: string; events: number; held: number; better: 
 /** 对照组：触发那天同一国家、同一名次段、同样上架时长，但没触发事件的 App */
 export type ControlRow = { kind: string; n: number; held: number; better: number };
 /** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
-export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; apps: DigestApp[] };
+export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; next: string | null; apps: DigestApp[] };
 export type RivalPoint = { text: string; appIds: number[]; headline?: string };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
@@ -261,15 +261,18 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   const why = new Map<number, string>();
   for (const o of shownOpps) why.set(o.id, `${o.firstSeen.slice(5)} 新出现`);
   for (const j of joinedMap.values()) if (!why.has(j.id)) why.set(j.id, `新成员 ${j.apps.map((a) => a.name).slice(0, 2).join("、")}`);
-  for (const m of moves) if (m.direction === "up" && !why.has(m.id)) why.set(m.id, m.text);
+  // 名次变化标明窗口，免得和依据里的「14 天上升」看起来对不上
+  for (const m of moves) if (m.direction === "up" && !why.has(m.id)) why.set(m.id, `${days} 天：${m.text}`);
   const prio = await loadPriority(db, [...why.keys()], opts.genreName);
   for (const o of newOpps) {
     const p = prio.get(o.id);
     if (p) Object.assign(o, { score: p.score, reasons: p.reasons, scaleText: p.scaleText });
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  // 同类拥挤的不进「先看」：小团队挤不进去
-  const topIds = [...prio.entries()].filter(([, p]) => p.score !== null && !p.crowded && !p.small && !p.hard && !p.single).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  // 门槛见 passesTop；过线的不到 3 个就少给
+  const topIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`
+    select id::float8 id, nullif(card->>'next', '') next from opportunities where id = any(${`{${topIds.join(",")}}`}::bigint[])`) : []).map((r) => [r.id, r.next]));
   const topApps = await appsOf(topIds);
   const titles = new Map<number, { title: string; verdict: string }>();
   for (const o of shownOpps) titles.set(o.id, o);
@@ -277,7 +280,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   for (const m of moves) titles.set(m.id, m);
   const top: DigestTop[] = topIds.map((id) => {
     const p = prio.get(id)!;
-    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!,
+    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null,
       apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
   });
 

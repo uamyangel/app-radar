@@ -14,7 +14,8 @@ export const onRequestGet = api(z.object({}), async (_q, db): Promise<Mechanisms
       -- 同类里近一年新上架的、其中过 100 评分的（模型筛过的同类，没有就用搜索结果）
       (select sum(coalesce((m.relevance->>'new12m')::int, m.new_12m))::int from opportunity_markets m where m.opportunity_id = o.id) "new12m",
       (select sum(coalesce((m.relevance->>'new12m100')::int, m.new_12m_100))::int from opportunity_markets m where m.opportunity_id = o.id) "new12m100"
-    from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null`);
+    -- 你不做的领域、小团队难做的（要网络效应、版权、硬件）都不算来源：搬不过来
+    from opportunities o where o.card->>'verdict' in ('follow', 'watch') and o.fit->>'noGo' is null and o.fit->>'team' is null and o.merged_into is null`);
   const byId = new Map(opps.map((o) => [o.id, o]));
   const onlyPaidNew = (o: MechanismOpp) => o.kinds.length > 0 && o.kinds.every((k) => k === "paid_new");
   const baseShare = opps.length ? opps.filter(onlyPaidNew).length / opps.length : 0;
@@ -24,7 +25,7 @@ export const onRequestGet = api(z.object({}), async (_q, db): Promise<Mechanisms
     return { n, k };
   };
   const base = rate(opps);
-  // 来源只算你做的领域；剩下不到两个机会的不列（只在一个场景出现的不算机制）
+  // 来源只算你做的领域、小团队做得了的；剩下不到两个机会的不列（只在一个场景出现的不算机制）
   const out: Mechanism[] = rows.map((m) => {
     const os = m.oppIds.map((id) => byId.get(id)).filter((x): x is MechanismOpp => !!x)
       .sort((a, b) => (a.verdict === "follow" ? 0 : 1) - (b.verdict === "follow" ? 0 : 1));

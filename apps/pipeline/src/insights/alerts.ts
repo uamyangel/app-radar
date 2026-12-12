@@ -68,6 +68,12 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
 
   const sent: string[] = [];
   for (const f of found) {
+    // 同一个竞品 7 天内只推一次名次（几国几个榜轮流进前 10 时不连发）
+    if (f.key.startsWith("rank:")) {
+      const app = f.key.split(":")[1];
+      const [dup] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from alerts_sent where key like ${`rank:${app}:%`} and sent_at > now() - interval '7 days'`);
+      if ((dup?.n ?? 0) > 0) continue;
+    }
     const r = await ctx.db.execute(sql`insert into alerts_sent (key, text, sent_at) values (${f.key}, ${f.text}, now()) on conflict (key) do nothing returning 1`);
     if ((r as unknown as unknown[]).length) sent.push(f.text);
   }

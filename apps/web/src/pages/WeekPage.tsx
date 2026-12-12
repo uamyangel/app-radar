@@ -55,16 +55,16 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </div>
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
-      {x.top.length > 0 && (
-        <Block title={`先看这 ${x.top.length} 个`} extra="有动静、至少两个开发者或两个国家的机会里，按钱、势头、同类空间排；同类拥挤、量太小或看不出、小团队难做的不进">
+      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、至少两个独立开发者、原因看得清的机会里，按钱、势头、同类空间排；同类拥挤、量看不出、小团队难做的不进，过线的不到 3 个就少给">
+        {x.top.length === 0 ? <p className="text-sm text-ink-2">这段时间没有过线的机会。</p> : (
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
           </ol>
-        </Block>
-      )}
+        )}
+      </Block>
 
       {(x.watch.length > 0 || x.rivals) && (
-        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 那周的结论，点开看依据` : undefined}>
+        <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 起这周的结论，点开看依据` : undefined}>
           {x.rivals && (
             <ul className="mb-3 space-y-1.5 text-[15px] leading-relaxed">
               {x.rivals.points.map((p, i) => <RivalItem key={i} p={p} />)}
@@ -233,6 +233,7 @@ function TopCard({ t, i }: { t: DigestTop; i: number }) {
           {t.reasons.map((r) => <li key={r} className="rounded bg-surface-2 px-1.5 py-0.5 text-ink-2">{r}</li>)}
         </ul>
         {t.scaleText && <div className="tabular mt-1.5 text-sm text-ink-2">{t.scaleText}</div>}
+        {t.next && <div className="mt-1.5 text-sm text-ink-2">下一步：{t.next}</div>}
         {t.apps.length > 0 && <div className="mt-2 flex gap-1.5">{t.apps.map((a) => <AppIcon key={`${a.appId}-${a.country}`} url={a.iconUrl} size={24} alt={a.name} />)}</div>}
       </a>
     </li>

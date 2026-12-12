@@ -157,12 +157,14 @@ export function mailBody(d: WeekDigest, lead: string, site: string): string {
   const L: string[] = [lead, "", `${d.from} 到 ${d.to}。完整内容：${site}/`, ""];
   if (d.top.length) {
     L.push("先看这几个");
-    for (const t of d.top) L.push(`- ${t.title}`, `  ${t.reasons.join("；")}`, `  ${site}/opps?ids=${t.id}`);
+    for (const t of d.top) L.push(`- ${t.title}`, `  ${t.reasons.join("；")}`, ...(t.next ? [`  下一步：${t.next}`] : []), `  ${site}/opps?ids=${t.id}`);
     L.push("");
   }
   if (d.rivals?.points.length) {
     L.push("竞品");
-    for (const p of d.rivals.points) L.push(`- ${p.text}`);
+    // 邮件只放标题，依据在网页上（同一段原文不在三处重复）
+    for (const p of d.rivals.points) L.push(`- ${p.headline ?? p.text}`);
+    L.push(`  依据：${site}/watch`);
     L.push("");
   }
   // 没过「先看」门槛的不进邮件，只给个数和入口
