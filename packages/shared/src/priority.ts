@@ -34,6 +34,8 @@ export type PriorityCountry = {
   ratings7dMax?: number | null;
   /** 给出名次的那个成员：名字、评分数、近 7 天新增评分。量按它算，不拿别的成员撑 */
   leadName?: string | null; leadRatings?: number | null; leadRatings7d?: number | null;
+  /** 今天任一榜（含免费榜）的最好名次和榜，例如 "6008:free" */
+  best?: number | null; bestChart?: string | null;
   relevance: Relevance | null; scale: Scale | null;
   /** 搜索词搜不到这个国家的任何成员 App 时是那几个词：同类数不可靠，不拿来判拥挤和空间 */
   searchMiss?: string[] | null;
@@ -96,7 +98,11 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
       else if (depth !== null && main.grossing <= depth) reasons.push(`在${CC[main.country]}总畅销榜前 100 里`);
     }
     else if (main.paid !== null) reasons.push(`${CC[main.country]}${gname(main.paidGenre ?? main.genreId)}付费榜 #${main.paid}，没上畅销榜`);
-    else reasons.push("今天各国都不在榜");
+    else {
+      // 只在免费榜上的写出免费榜名次（写「不在榜」会和下面 App 行里的「中免费 #13 · 今天」打架）
+      const free = cs.filter((c) => c.best != null && c.bestChart?.endsWith(":free")).sort((a, b) => a.best! - b.best!)[0];
+      reasons.push(free ? `只在免费榜：${CC[free.country]}${gname(Number(free.bestChart!.split(":")[0]))}免费榜 #${free.best}，没上付费榜和畅销榜` : "今天各国都不在榜");
+    }
   }
 
   // 势头：每个国家看畅销榜（没有就付费榜）和 14 天前比，取最好的
@@ -311,7 +317,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
   const rows = await db.execute<{
     id: number; verdict: string | null; fit: { noGo: string | null; near: boolean; team?: string | null } | null; devs: number; ecc: number; country: string; genre: number | null;
     gg: number | null; pg: number | null; g: number | null; p: number | null; g0: number | null; p0: number | null; had0: boolean; r7: number | null; r7m: number | null; r7p: number | null;
-    lr: number | null; lr7: number | null; ln: string | null;
+    lr: number | null; lr7: number | null; ln: string | null; br: number | null; bc: string | null;
     relevance: Relevance | null; terms: string[] | null; eligible: number | null; found: number | null; curve: (number | null)[] | null; ov: number | null;
     s10: number | null; s50: number | null; s100: number | null; p10: number | null; p50: number | null; sg: number | null;
   }>(sql`
@@ -328,7 +334,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
       group by 1, 2, 3 order by e.opportunity_id, e.country, count(*) desc)
     select o.id::float8 id, o.verdict, o.fit, o.devs, o.ecc, cc.country, gen.genre,
       n.grossing_genre gg, n.paid_genre pg, n.grossing_best g, n.paid_best p, b.grossing_best g0, b.paid_best p0, b.opportunity_id is not null had0,
-      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, n.lead_ratings lr, n.lead_ratings_7d lr7,
+      n.ratings_7d r7, n.ratings_7d_max r7m, w.ratings_7d r7p, n.lead_ratings lr, n.lead_ratings_7d lr7, n.best_rank br, n.best_chart bc,
       (select la.name from apps la where la.app_id = n.lead_app and la.country = cc.country) ln,
       k.relevance, k.terms, k.eligible, k.found, s.grossing_curve curve, s.overall_top100 ov,
       s.grossing_10 s10, s.grossing_50 s50, s.grossing_100 s100, s.paid_10 p10, s.paid_50 p50, s.genre_id sg
@@ -348,7 +354,7 @@ export async function loadPriority(db: Db, ids: number[], genreName?: (id: numbe
     const x = by.get(r.id) ?? { id: r.id, verdict: opts.forCard ? null : r.verdict, noGo: opts.forCard ? null : r.fit?.noGo ?? null, near: r.fit?.near ?? false, hard: r.fit?.team ?? null, devs: r.devs, eventCountries: r.ecc, countries: [] };
     x.countries.push({
       country: r.country, genreId: r.genre, grossingGenre: r.gg, paidGenre: r.pg, grossing: r.g, paid: r.p, grossing0: r.g0, paid0: r.p0, had0: r.had0,
-      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, leadName: r.ln, leadRatings: r.lr, leadRatings7d: r.lr7,
+      ratings7d: r.r7, ratings7dMax: r.r7m, ratings7dPrev: r.r7p, leadName: r.ln, leadRatings: r.lr, leadRatings7d: r.lr7, best: r.br ?? null, bestChart: r.bc ?? null,
       // 搜不到自己的 App：这个国家的同类数当没有
       relevance: r.eligible && r.found === 0 ? null : r.relevance, searchMiss: r.eligible && r.found === 0 ? r.terms : null,
       scale: r.sg !== null ? { genreId: r.sg, grossing10: r.s10, grossing50: r.s50, grossing100: r.s100, paid10: r.p10, paid50: r.p50, curve: r.curve, overallTop100: r.ov } : null,
