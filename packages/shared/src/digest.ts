@@ -287,8 +287,8 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`
     select id::float8 id, nullif(card->>'next', '') next from opportunities where id = any(${`{${topIds.join(",")}}`}::bigint[])`) : []).map((r) => [r.id, r.next]));
   // 离你最近：这段时间有动静的、摄影品类（6008）或判为和你的产品同一群用户的，不管门槛，最多 5 个
-  // 量看不出的（评分太少、不在榜）不列：拿现有相机能力去接也看不出值不值
-  const cand = [...prio.entries()].filter(([id, p]) => p.excluded === null && !p.small && !topIds.includes(id)).map(([id]) => id);
+  // 量看不出的（评分太少）、今天哪个榜都不在的不列：拿现有相机能力去接也看不出值不值
+  const cand = [...prio.entries()].filter(([id, p]) => p.excluded === null && !p.small && !p.reasons.includes("今天各国都不在榜") && !topIds.includes(id)).map(([id]) => id);
   const nearIds = cand.length ? (await db.execute<{ id: number }>(sql`
     select o.id::float8 id from opportunities o where o.id = any(${`{${cand.join(",")}}`}::bigint[])
       and (o.fit->>'near' = 'true' or exists (select 1 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
