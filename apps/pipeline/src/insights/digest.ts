@@ -38,19 +38,20 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 - 先写发生了什么，具体到 App、国家、名次、价格或评分数；名次变化要结合评分量判断，评分很少时名次靠前可能只是几单，要点明
 - 再写可能的原因，只写输入里有证据的：新版本加了什么、改了收费或付费页、同一开发者导流、节日、差评集中；没有证据就写「原因看不出」
 - 最后写对他的产品意味着什么，具体到功能、定价、付费墙或获客
-其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条。
+其中一条写竞品差评里共同的主题：至少两个 App 都有的，写主题、涉及哪些 App、各几条，并写明是近 30 天的差评（输入里差评的时间窗口）。
 有 pricing_change 或 core_feature 的版本、有 store_changes 的竞品，每个都必须写进某一条，引用那一句原话（可以翻译）。
 名次变化一律写成「7 天前 #A → 今天 #B」，不要用别的时间窗口。
 每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。
 headline 的口气不能比正文强：评分不到 50 的 App，名次变化只能写「名次上升、量不可知」；正文写了原因看不出的，headline 不写因果；不用「被验证」「可行」「靠……起量」这类正文撑不住的词。不重要的就不写，宁少勿多。
+差评只是一侧的证据：只凭差评不要给出改付费墙、改定价这类改法（在榜赚钱的 App 也常是先付费），写成「差评集中在……，对收入的影响看不出」，并说出下一步看什么能分清。
 不写套话，不写「建议持续关注」「值得关注」。简体中文。只输出 JSON：{"points":[{"headline":"","text":"","app_ids":[123]}]}`;
 const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小团队，正在做 project 里的产品）决定「先看」里的机会要不要动手。
 输入是每个机会的卡片（标题、判断、钱、为什么是现在、用户在骂什么、老大、风险）、程序算的依据（reasons）、各国同类数量（markets：近一年新上架、过 100 评分、老牌、前 3 名占比、跑出来的新品）、代表 App 的价格和内购、评论原话。
 每个机会写四项，全部只依据输入：
 - entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
-- action：这周花几个小时就能做完、能帮他决定做不做的一件事，1 句。具体到下载哪个 App 走哪段流程、查哪个数据来源、在哪个国家的商店搜什么词看结果
-- give_up：放弃条件，1 句。用他做完 action 就能核对的事实写，例如「如果 TapCook 的超市价格来自付费数据接口、没有公开来源，就不做」
-- conflict：卡片正文和程序依据对不上的地方（例：正文说赛道拥挤、依据没标拥挤；正文说绝对量不大、依据给了较好的名次），1 句；没有就空字符串
+- action：这周 30 分钟内能做完、只能他亲手做的一件事，1 句：装哪个 App、走哪段流程、看什么。商店搜索、数名次和评分这类输入里已经有的（markets、apps），不要让他再做一遍，直接在 entry 或 give_up 里用
+- give_up：放弃条件，1 句。用他做完 action 就能核对的事实写，例如「如果 TapCook 的超市价格来自付费数据接口、没有公开来源，就不做」；能用输入里的数据判断的，直接写已经满足还是没满足
+- conflict：卡片正文和程序依据（reasons）对不上的地方（例：正文说赛道拥挤、依据没标拥挤；正文说绝对量不大、依据给了较好的名次），1 句；只引用卡片正文和 reasons 里出现过的数字；没有就空字符串
 不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
 const TopOut = z.object({
   items: z.array(z.object({ id: z.coerce.number(), entry: z.string().catch(""), action: z.string().catch(""), give_up: z.string().catch(""), conflict: z.string().catch("") })).catch([]),
@@ -197,7 +198,7 @@ export function mailBody(d: WeekDigest, lead: string, site: string): string {
   const L: string[] = [lead, "", `${d.from} 到 ${d.to}。完整内容：${site}/`, ""];
   if (d.top.length) {
     L.push("先看这几个");
-    for (const t of d.top) L.push(`- ${t.title}`, `  ${t.reasons.join("；")}`,
+    for (const t of d.top) L.push(`- ${t.miss ? `（补位，差一条：${t.miss}）` : ""}${t.title}`, `  ${t.reasons.join("；")}`,
       ...(t.plan ? [`  从哪切：${t.plan.entry}`, `  这周做：${t.plan.action}`, `  放弃条件：${t.plan.give_up}`, ...(t.plan.conflict ? [`  对不上：${t.plan.conflict}`] : [])]
         : t.next ? [`  下一步：${t.next}`] : []), `  ${site}/opps?ids=${t.id}`);
     L.push("");

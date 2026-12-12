@@ -10,7 +10,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
-import { loadPriority, passesTop, type Backtest } from "./priority.ts";
+import { loadPriority, passesTop, topMisses, type Backtest } from "./priority.ts";
 
 export type DigestApp = { appId: number; country: string; name: string; iconUrl: string | null };
 export type DigestOpp = {
@@ -39,7 +39,8 @@ export type ControlRow = { kind: string; n: number; held: number; better: number
 export type TopPlan = { entry: string; action: string; give_up: string; conflict: string };
 /** 离你最近：摄影品类或和你的产品同一群用户的机会，个例也算（你拿现有相机能力最容易做） */
 export type DigestNear = { id: number; title: string; reasons: string[]; flags: string[]; apps: DigestApp[] };
-export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; next: string | null; plan: TopPlan | null; apps: DigestApp[] };
+/** miss：补位的那几个差的是哪条门槛；过线的为 null */
+export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; next: string | null; plan: TopPlan | null; miss: string | null; apps: DigestApp[] };
 export type RivalPoint = { text: string; appIds: number[]; headline?: string };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
@@ -275,11 +276,19 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   }
   newOpps.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   // 门槛见 passesTop；过线的不到 3 个就少给
-  const topIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  const passIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
+  // 过线的不到 3 个：用只差一条门槛的补位，写明差的是哪条。差在拥挤、量看不出、小团队难做的不补（这三条是硬伤）
+  const missOf = new Map<number, string>();
+  const fill = passIds.length >= 3 ? [] : [...prio.entries()]
+    .filter(([id, p]) => !passIds.includes(id) && p.score !== null && topMisses(p).length === 1 && !p.crowded && !p.hard && !p.small)
+    .sort((a, b) => b[1].score! - a[1].score!).slice(0, 3 - passIds.length);
+  for (const [id, p] of fill) missOf.set(id, topMisses(p)[0]!);
+  const topIds = [...passIds, ...fill.map(([id]) => id)];
   const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`
     select id::float8 id, nullif(card->>'next', '') next from opportunities where id = any(${`{${topIds.join(",")}}`}::bigint[])`) : []).map((r) => [r.id, r.next]));
   // 离你最近：这段时间有动静的、摄影品类（6008）或判为和你的产品同一群用户的，不管门槛，最多 5 个
-  const cand = [...prio.entries()].filter(([id, p]) => p.excluded === null && !topIds.includes(id)).map(([id]) => id);
+  // 量看不出的（评分太少、不在榜）不列：拿现有相机能力去接也看不出值不值
+  const cand = [...prio.entries()].filter(([id, p]) => p.excluded === null && !p.small && !topIds.includes(id)).map(([id]) => id);
   const nearIds = cand.length ? (await db.execute<{ id: number }>(sql`
     select o.id::float8 id from opportunities o where o.id = any(${`{${cand.join(",")}}`}::bigint[])
       and (o.fit->>'near' = 'true' or exists (select 1 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
@@ -292,7 +301,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   for (const m of moves) titles.set(m.id, m);
   const top: DigestTop[] = topIds.map((id) => {
     const p = prio.get(id)!;
-    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null, plan: lead?.topNotes?.[String(id)] ?? null,
+    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null, plan: lead?.topNotes?.[String(id)] ?? null, miss: missOf.get(id) ?? null,
       apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
   });
 

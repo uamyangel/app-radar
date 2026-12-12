@@ -125,16 +125,11 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     const ro = x.new12m >= 10 ? x.new12m100 / x.new12m : 0;
     return (x.established >= 15 || x.new12m >= 40) && (ro < 0.08 || (x.top3Share ?? 0) >= 0.8);
   };
-  // 任何一个有数据的国家拥挤就算拥挤：同一种产品在别国已经挤满，说明这个形态好抄、新人难出头
-  // （只看钱最多的国家会漏掉：口语陪练中国不挤，日本新上架 48 个只有 3 个跑出来、前 3 名占 85%）
-  const crowdedCs = cs.filter((c) => c.relevance && isCrowded(c.relevance));
-  const worst = crowdedCs[0] ?? null;
-  if (r && (isCrowded(r) || worst)) {
+  // 只按钱所在的国家判拥挤（那是起量的地方，小团队可以只打那个市场）；别国的情况只作参考写出来
+  if (r && isCrowded(r)) {
     crowded = true;
-    const rr = isCrowded(r) ? r : worst!.relevance!;
-    const at = isCrowded(r) ? rc!.country : worst!.country;
-    parts.space = rr.new12m > 0 && rr.new12m100 / rr.new12m >= 0.25 ? 5 : 2;
-    reasons.push(`${CC[at]}同类拥挤：老牌 ${rr.established} 个，近一年新上架 ${rr.new12m} 个、${rr.new12m100} 个过 100 评分${rr.top3Share !== null && rr.top3Share !== undefined && rr.top3Share >= 0.8 ? `，前 3 名占 ${Math.round(rr.top3Share * 100)}%` : ""}${crowdedCs.length > 1 ? `（${crowdedCs.map((c) => CC[c.country]).join("、")}都挤）` : ""}`);
+    parts.space = r.new12m > 0 && r.new12m100 / r.new12m >= 0.25 ? 5 : 2;
+    reasons.push(`${CC[rc!.country]}同类拥挤：老牌 ${r.established} 个，近一年新上架 ${r.new12m} 个、${r.new12m100} 个过 100 评分${(r.top3Share ?? 0) >= 0.8 ? `，前 3 名占 ${Math.round(r.top3Share! * 100)}%` : ""}`);
   } else if (r) {
     const at = CC[rc!.country];
     if (r.new12m >= 5) {
@@ -149,6 +144,13 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     }
     if (r.top3Share !== null && r.top3Share >= 0.85 && r.established >= 3) { parts.space = Math.max(0, parts.space - 5); reasons.push(`前 3 名占同类评分 ${Math.round(r.top3Share * 100)}%`); }
   } else parts.space = 10;
+  // 别的国家：拥挤的、新品多却没人跑出来的（多半没需求），写出来作参考，不影响门槛
+  for (const c of cs) {
+    if (!c.relevance || c.country === rc?.country) continue;
+    const x = c.relevance;
+    if (isCrowded(x)) reasons.push(`${CC[c.country]}同类挤（只作参考）：新上架 ${x.new12m} 个、${x.new12m100} 个过 100 评分${(x.top3Share ?? 0) >= 0.8 ? `，前 3 名占 ${Math.round(x.top3Share! * 100)}%` : ""}`);
+    else if (x.new12m >= 20 && x.new12m100 === 0 && x.established <= 2) reasons.push(`${CC[c.country]}新上架 ${x.new12m} 个没有一个过 100 评分、老牌也少：那里多半没需求`);
+  }
 
   // 规模：钱看畅销榜名次（上面「钱」那项已经算了）；量看最大的成员近 7 天新增评分（合计只作参考，不拿去和单个 App 比）。
   // 品类曲线够用时（第 10 名每周新增评分不少于 20、第 50 名不少于 5）换算成「约等于本品类畅销榜第几名的量」；
@@ -178,6 +180,11 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     small = (one ?? 0) < 20;
     parts.scale = small ? 0 : onGrossing ? 5 : 2;
     if (small) reasons.push(`量看不出：${g ? `${g}品类评分太少，` : ""}最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个`);
+    // 量够、但品类评分太少换算不了名次：写出原因和品类体量，让规模那一行不空着
+    else if (main?.scale) {
+      const depth = main.scale.overallTop100 ?? null;
+      reasons.push(`规模只能看名次：${g}品类评分太少，换算不了；最大的成员每周新增评分 ${Math.max(0, one ?? 0)} 个${depth !== null && depth > 0 ? `，${g}品类有 ${depth} 个 App 在${CC[main.country]}总畅销榜前 100` : ""}`);
+    }
   }
   // 规模参照只在能换算时给：换算不了的，依据里已经有名次或「量看不出」，不再写一句没有信息的话
   if (main?.scale && one !== null && curve) {
@@ -190,7 +197,7 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   // 广度：在榜、而且每周新增评分至少 5 个的国家才算（只挂个名的不算）
   const n = cs.filter((c) => (c.grossing !== null || c.paid !== null) && (c.ratings7d ?? 0) >= 5).length;
   parts.breadth = n >= 3 ? 5 : n === 2 ? 3 : 1;
-  if (n >= 2) reasons.push(`${n} 国都在榜`);
+  if (n >= 2) reasons.push(`${n} 国在榜且每周新增评分 ≥ 5`);
   const hard = x.hard ?? null;
   if (hard) { parts.space = Math.min(parts.space, 5); reasons.push(`小团队难做：${hard}`); }
   if (x.near) { parts.near = 5; reasons.push("和你的产品同一群用户"); }
@@ -209,7 +216,18 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
  * 过线的不到 3 个就少给，不凑数。
  */
 export function passesTop(p: Priority | undefined): boolean {
-  return !!p && p.score !== null && !p.crowded && !p.small && !p.hard && !p.single && p.devs >= 2 && p.verdict === "follow";
+  return !!p && p.score !== null && topMisses(p).length === 0;
+}
+
+/** 没过「先看」门槛的是哪几条（过线的不到 3 个时，只差一条的拿来补位并写明差哪条） */
+export function topMisses(p: Priority): string[] {
+  return [
+    p.devs < 2 && "只有一个开发者",
+    p.verdict !== "follow" && "卡片判观察：原因看不清",
+    p.crowded && "同类拥挤",
+    p.small && "量看不出",
+    p.hard && `小团队难做：${p.hard}`,
+  ].filter((x): x is string => !!x);
 }
 
 /** 名次曲线：每个名次取前后 4 名的中位数去掉单个 App 的抖动，再保证名次越靠后量不会更大；有数据的名次不到 30 个时返回 null */

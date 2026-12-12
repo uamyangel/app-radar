@@ -55,7 +55,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
       </div>
       {freshLead && <p className="mt-2 text-xl font-semibold leading-snug">{freshLead}</p>}
 
-      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、至少两个独立开发者、原因看得清的机会里，按钱、势头、同类空间排；同类拥挤、量看不出、小团队难做的不进，过线的不到 3 个就少给">
+      <Block title={x.top.length ? `先看这 ${x.top.length} 个` : "先看"} extra="有动静、至少两个独立开发者、原因看得清的机会里，按钱、势头、同类空间排；起量国家同类拥挤、量看不出、小团队难做的不进。过线的不到 3 个，用只差「一个开发者」或「原因看不清」的补位并标出来">
         {x.top.length === 0 ? <p className="text-sm text-ink-2">这段时间没有过线的机会。</p> : (
           <ol className="space-y-3">
             {x.top.map((t, i) => <TopCard key={t.id} t={t} i={i} />)}
@@ -63,11 +63,10 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
         )}
       </Block>
 
-      {x.near.length > 0 && (
-        <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户的，不管门槛，现有相机能力最容易接">
-          <ul className="space-y-2">{x.near.map((n) => <NearRow key={n.id} n={n} />)}</ul>
-        </Block>
-      )}
+      <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户、量看得出的，不管其他门槛">
+        {x.near.length ? <ul className="space-y-2">{x.near.map((n) => <NearRow key={n.id} n={n} />)}</ul>
+          : <p className="text-sm text-ink-2">这段时间没有量看得出的。</p>}
+      </Block>
 
       {(x.watch.length > 0 || x.rivals) && (
         <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 起这周的结论，点开看依据` : undefined}>
@@ -233,6 +232,7 @@ function TopCard({ t, i }: { t: DigestTop; i: number }) {
           {/* 卡片分档和分数都没跑赢只按名次排（见「判得准不准」），这里只给排序和依据 */}
           <span className="tabular font-semibold text-ink">{i + 1}</span>
           <span className="tabular">{t.why}</span>
+          {t.miss && <span className="rounded bg-surface-2 px-1.5 py-0.5 text-ink-2">补位 · 差一条：{t.miss}</span>}
         </div>
         <div className="mt-1 font-medium leading-snug">{t.title}</div>
         <ul className="tabular mt-1.5 flex flex-wrap gap-1.5 text-xs">
@@ -292,6 +292,10 @@ function Accuracy({ bt, rows, children }: { bt: WeekDigest["backtest"]; rows: Sc
     d === null ? null : d.some((v) => v <= -0.1) ? `先后分高分一档没跑赢只按畅销榜名次排（畅销榜更靠前 ${pct(hi!.better, hi!.n)}，按名次 ${pct(rhi!.better, rhi!.n)}），只用来排顺序`
       : d.some((v) => v >= 0.1) ? "先后分高分一档有一项比只按名次排好 10 个百分点以上，见回测" : "先后分目前和只按畅销榜名次排差不多，只用来排顺序",
     f && f.baseBetter !== null ? `卡片判值得看的，畅销榜变好的比例 ${pct(f.better, f.events)}，对照组 ${pct(f.baseBetter, f.events)}` : null,
+    // 唯一有区分度的是噪声判断：判成噪声的掉榜明显比对照多，它是主要的过滤器
+    (() => { const s = rows.find((r) => r.verdict === "skip"); return s && s.baseHeld !== null && s.events >= 10 && s.held / s.events <= s.baseHeld / s.events - 0.15
+      ? `判成噪声的还在榜 ${pct(s.held, s.events)}、对照组 ${pct(s.baseHeld, s.events)}，噪声判断是目前唯一有区分度的，先看靠它排除假信号` : null; })(),
+    "事件多在名次正涨时触发，之后普遍回落：别按触发那天的峰值下判断",
   ].filter(Boolean).join("；");
   return (
     <section className="mt-8">
