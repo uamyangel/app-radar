@@ -143,7 +143,7 @@ export type OppRow = {
 export type OppsResp = { counts: { all: number; single: number; follow: number; watch: number; skip: number; pending: number; liked: number; nogo: number }; rows: OppRow[] };
 
 // ───────── 本周 ─────────
-export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, ControlRow, DigestTop, RivalPoint, StoreChange, WatchChange } from "@app-radar/shared/digest";
+export type { WeekDigest, DigestApp, DigestOpp, DigestJoin, DigestMove, DigestCheck, ScoreRow, ControlRow, DigestTop, DigestNear, RivalPoint, StoreChange, WatchChange } from "@app-radar/shared/digest";
 export type { Priority, Relevance } from "@app-radar/shared/priority";
 
 // ───────── 机制 ─────────

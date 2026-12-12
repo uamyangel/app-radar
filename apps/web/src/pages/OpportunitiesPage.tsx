@@ -232,7 +232,7 @@ function DataBlock({ r }: { r: OppRow }) {
               <li key={a.name}>
                 <span className="font-medium">{a.name}</span>{a.inc && <span className="text-ink-3">（老大）</span>}
                 {a.store!.subtitle && <span className="text-ink-2"> — {a.store!.subtitle}</span>}
-                {a.store!.iap.length > 0 && <div className="tabular text-xs text-ink-2">{iapLine(a.store!.iap)}</div>}
+                {a.store!.iap.length > 0 && <div className="tabular text-xs text-ink-2" title={a.store!.iap.map((x) => `${x.name} ${x.priceText}`).join("\n")}>{iapLine(a.store!.iap)}</div>}
               </li>
             ))}
           </ul>
@@ -258,13 +258,27 @@ function DataBlock({ r }: { r: OppRow }) {
 const ORDER = ["us", "jp", "cn"];
 
 /** 内购：同名去重，按价格从低到高，最多 6 个 */
+/** 内购按订阅周期归类：「周 ¥68–98 · 月 ¥98–118 · 年 ¥298 · 终身 ¥648 · 其他 3 个 ¥6–30」，名字里写了试用的标出来 */
+const IAP_KINDS: [string, RegExp][] = [
+  ["终身", /lifetime|forever|永久|终身|買い切り|一生|buyout|买断|永久版/i],
+  ["周", /week|weekly|週|周(?!年)/i],
+  ["月", /month|月/i],
+  ["年", /year|annual|年/i],
+];
 function iapLine(xs: { name: string; priceText: string; price: number }[]) {
-  const seen = new Set<string>();
-  const uniq = [...xs].sort((a, b) => a.price - b.price).filter((x) => {
-    const k = `${x.name}|${x.price}`;
-    return seen.has(k) ? false : (seen.add(k), true);
-  });
-  return uniq.slice(0, 6).map((x) => `${x.name} ${x.priceText}`).join(" · ") + (uniq.length > 6 ? " …" : "");
+  const groups = new Map<string, { name: string; priceText: string; price: number }[]>();
+  for (const x of xs) {
+    const k = IAP_KINDS.find(([, re]) => re.test(x.name))?.[0] ?? "其他";
+    groups.set(k, [...(groups.get(k) ?? []), x]);
+  }
+  const range = (g: { priceText: string; price: number }[]) => {
+    const s = [...g].sort((a, b) => a.price - b.price);
+    return s[0]!.price === s[s.length - 1]!.price ? s[0]!.priceText : `${s[0]!.priceText}–${s[s.length - 1]!.priceText}`;
+  };
+  const parts = [...IAP_KINDS.map(([k]) => k), "其他"].filter((k) => groups.has(k))
+    .map((k) => (k === "其他" ? `其他 ${groups.get(k)!.length} 个 ${range(groups.get(k)!)}` : `${k} ${range(groups.get(k)!)}`));
+  const trial = xs.some((x) => /trial|试用|トライアル|お試し/i.test(x.name));
+  return parts.join(" · ") + (trial ? " · 有试用档" : "");
 }
 
 /** 一个国家一行：画在榜天数最多的那个榜（畅销、付费，同样多时取畅销），都不在就看任一品类榜 */

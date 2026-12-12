@@ -34,7 +34,7 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 每个竞品有：各国的评分数和近 7 天新增评分、今天和 7 天前的最好品类名次（rank_now、rank_7d_ago）、价格、副标题和内购、近 14 天的新版本和更新说明、近 14 天商店页的变化（store_changes）、近 30 天的 1–3 星评论（gist 是一句话概括）、同一开发者其他在榜的 App。
 版本上的 pricing_change 表示更新说明提到了收费（转免费、订阅、买断、改价、付费页），pricing_sentence 是那一句；core_feature 表示更新涉及实时构图、取景或姿势指导，也就是他的产品的核心功能。
 
-写 3–5 条结论，每条一到两句：
+写 2–5 条结论，每条一到两句，只写有证据、会影响他的；近 7 天新增评分最多的那个竞品必须单独写一条（它上了什么、量怎么变）：
 - 先写发生了什么，具体到 App、国家、名次、价格或评分数；名次变化要结合评分量判断，评分很少时名次靠前可能只是几单，要点明
 - 再写可能的原因，只写输入里有证据的：新版本加了什么、改了收费或付费页、同一开发者导流、节日、差评集中；没有证据就写「原因看不出」
 - 最后写对他的产品意味着什么，具体到功能、定价、付费墙或获客
@@ -44,6 +44,42 @@ const RIVALS_SYSTEM = `你是一位做 iOS App 的创业者的竞品分析助手
 每条另写一个 headline（40 字以内）：「谁做了什么 → 对 x-camera 意味着什么」，例如「Photogenik 改免费并上了递手机取景 → 付费墙要后移」。
 headline 的口气不能比正文强：评分不到 50 的 App，名次变化只能写「名次上升、量不可知」；正文写了原因看不出的，headline 不写因果；不用「被验证」「可行」「靠……起量」这类正文撑不住的词。不重要的就不写，宁少勿多。
 不写套话，不写「建议持续关注」「值得关注」。简体中文。只输出 JSON：{"points":[{"headline":"","text":"","app_ids":[123]}]}`;
+const TOP_SYSTEM = `你在帮一位做 iOS App 的创业者（一到三人的小团队，正在做 project 里的产品）决定「先看」里的机会要不要动手。
+输入是每个机会的卡片（标题、判断、钱、为什么是现在、用户在骂什么、老大、风险）、程序算的依据（reasons）、各国同类数量（markets：近一年新上架、过 100 评分、老牌、前 3 名占比、跑出来的新品）、代表 App 的价格和内购、评论原话。
+每个机会写四项，全部只依据输入：
+- entry：从哪切进去，1–2 句。具体到解决哪条差评（注明是哪个 App 的评论）、先做哪个国家、定什么价，每一项都点明输入里的证据；输入里看不出就写看不出，不编
+- action：这周花几个小时就能做完、能帮他决定做不做的一件事，1 句。具体到下载哪个 App 走哪段流程、查哪个数据来源、在哪个国家的商店搜什么词看结果
+- give_up：放弃条件，1 句。用他做完 action 就能核对的事实写，例如「如果 TapCook 的超市价格来自付费数据接口、没有公开来源，就不做」
+- conflict：卡片正文和程序依据对不上的地方（例：正文说赛道拥挤、依据没标拥挤；正文说绝对量不大、依据给了较好的名次），1 句；没有就空字符串
+不写「建议」「值得关注」这类套话，不写他已经知道的常识；不出现字段名和英文代号（写「前 3 名占同类评分的 99%」，不写 top3Share）。简体中文。只输出 JSON：{"items":[{"id":1,"entry":"","action":"","give_up":"","conflict":""}]}`;
+const TopOut = z.object({
+  items: z.array(z.object({ id: z.coerce.number(), entry: z.string().catch(""), action: z.string().catch(""), give_up: z.string().catch(""), conflict: z.string().catch("") })).catch([]),
+});
+
+/** 先看的输入：卡片正文、程序依据、各国同类数量、代表 App 的价格和内购、卡片引用的评论 */
+async function topInput(ctx: RunCtx, top: { id: number; title: string; reasons: string[] }[]) {
+  if (!top.length) return [];
+  const ids = `{${top.map((t) => t.id).join(",")}}`;
+  const rows = await ctx.db.execute<{ id: number; card: Record<string, unknown>; markets: unknown; apps: unknown; quotes: unknown }>(sql`
+    select o.id::float8 id, o.card,
+      (select jsonb_agg(jsonb_build_object('country', m.country, 'new12m', m.relevance->'new12m', 'new12m100', m.relevance->'new12m100', 'established', m.relevance->'established',
+          'top3Share', m.relevance->'top3Share', 'winners', m.relevance->'winners', 'leaders', m.relevance->'leaders'))
+         from (select distinct on (country) * from opportunity_markets where opportunity_id = o.id and relevance is not null order by country, checked_on desc) m) markets,
+      (select jsonb_agg(jsonb_build_object('name', a.name, 'country', a.country, 'price', a.price, 'currency', a.currency, 'ratings', a.rating_count, 'subtitle', a.subtitle,
+          'iap', (select jsonb_agg(i) from (select jsonb_array_elements(a.iap) i limit 8) z)))
+         from apps a where (a.app_id, a.country) in (select e.app_id, e.country from opportunity_events e where e.opportunity_id = o.id)) apps,
+      (select jsonb_agg(jsonb_build_object('app', a.name, 'stars', r.rating, 'text', left(coalesce(r.content_zh, r.content), 200)))
+         from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country
+         where r.review_id in (select jsonb_array_elements_text(o.card->'quote_ids'))) quotes
+    from opportunities o where o.id = any(${ids}::bigint[])`);
+  return top.map((t) => {
+    const r = rows.find((x) => x.id === t.id);
+    const c = r?.card ?? {};
+    return { id: t.id, title: t.title, reasons: t.reasons, judgement: c.verdict_reason, money: c.money, why_now: c.why_now, complaints: c.complaints,
+      incumbent: c.incumbent_note, risks: c.risks, markets: r?.markets ?? [], apps: r?.apps ?? [], quotes: r?.quotes ?? [] };
+  });
+}
+
 const RivalsOut = z.object({
   points: z.array(z.object({ headline: z.string().min(4).optional(), text: z.string().min(8), app_ids: z.array(z.coerce.number()).catch([]) })).min(1),
 });
@@ -112,12 +148,16 @@ export async function runDigest(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
     竞品结论: rivals?.map((p) => p.text) ?? [],
   }));
   const lead = out?.lead ?? fallbackLead(d);
+  // 先看每一个怎么下手：卡片的「接下来看」是复核日程，这里写他这周能做的一件事和放弃条件
+  const tp = d.top.length ? await ask(ctx, TopOut, TOP_SYSTEM, JSON.stringify({ project: ctx.cfg.insights.owner.project, items: await topInput(ctx, d.top) }), 10 * 60_000) : null;
+  const topNotes = tp ? Object.fromEntries(tp.items.filter((x) => d.top.some((t) => t.id === x.id) && x.action).map(({ id, ...x }) => [String(id), x])) : null;
+  for (const t of d.top) t.plan = (topNotes?.[String(t.id)] as typeof t.plan) ?? null;
   const stats = {
     from: d.from, to: d.to, new_follow: d.newOpps.filter((o) => o.verdict === "follow").length, new_watch: d.newOpps.filter((o) => o.verdict === "watch").length,
     joined: d.joined.length, moves: d.moves.length, checks: d.checks.length, watch: d.watch.length, pricing: d.pricing.length,
   };
-  await ctx.db.insert(digests).values({ weekStart: week, lead, stats, rivals, provider: ctx.provider, model: ctx.model ?? "(默认)", createdAt: new Date() })
-    .onConflictDoUpdate({ target: digests.weekStart, set: { lead, stats, rivals, createdAt: new Date() } });
+  await ctx.db.insert(digests).values({ weekStart: week, lead, stats, rivals, topNotes, provider: ctx.provider, model: ctx.model ?? "(默认)", createdAt: new Date() })
+    .onConflictDoUpdate({ target: digests.weekStart, set: { lead, stats, rivals, topNotes, createdAt: new Date() } });
   for (const p of rivals ?? []) log("digest", `竞品：${p.text}`);
   log("digest", `${week}：${lead}`);
 
@@ -157,7 +197,9 @@ export function mailBody(d: WeekDigest, lead: string, site: string): string {
   const L: string[] = [lead, "", `${d.from} 到 ${d.to}。完整内容：${site}/`, ""];
   if (d.top.length) {
     L.push("先看这几个");
-    for (const t of d.top) L.push(`- ${t.title}`, `  ${t.reasons.join("；")}`, ...(t.next ? [`  下一步：${t.next}`] : []), `  ${site}/opps?ids=${t.id}`);
+    for (const t of d.top) L.push(`- ${t.title}`, `  ${t.reasons.join("；")}`,
+      ...(t.plan ? [`  从哪切：${t.plan.entry}`, `  这周做：${t.plan.action}`, `  放弃条件：${t.plan.give_up}`, ...(t.plan.conflict ? [`  对不上：${t.plan.conflict}`] : [])]
+        : t.next ? [`  下一步：${t.next}`] : []), `  ${site}/opps?ids=${t.id}`);
     L.push("");
   }
   if (d.rivals?.points.length) {

@@ -488,6 +488,8 @@ export const digests = pgTable("digests", {
   notifiedAt: ts("notified_at"),
   // 竞品结论（Sonnet）：[{ text, appIds }]
   rivals: jsonb("rivals"),
+  // 先看每一个怎么下手（Sonnet）：{ 机会 id: { entry 从哪切, action 这周做什么, give_up 放弃条件, conflict 卡片和依据冲突的地方 } }
+  topNotes: jsonb("top_notes"),
 });
 
 /** 算得慢、每天只变一次的结果（复核成绩的对照组要扫约 15 秒），由流水线算好存在这里，网页直接读 */

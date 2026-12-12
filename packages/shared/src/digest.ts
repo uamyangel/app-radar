@@ -35,7 +35,11 @@ export type ScoreRow = { verdict: string; events: number; held: number; better: 
 /** 对照组：触发那天同一国家、同一名次段、同样上架时长，但没触发事件的 App */
 export type ControlRow = { kind: string; n: number; held: number; better: number };
 /** 本周先看：这段时间有动静的机会里按 priority 排前 3 */
-export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; next: string | null; apps: DigestApp[] };
+/** 先看的一个怎么下手（每周摘要时由模型写，见 pipeline digest 的 TOP_SYSTEM） */
+export type TopPlan = { entry: string; action: string; give_up: string; conflict: string };
+/** 离你最近：摄影品类或和你的产品同一群用户的机会，个例也算（你拿现有相机能力最容易做） */
+export type DigestNear = { id: number; title: string; reasons: string[]; flags: string[]; apps: DigestApp[] };
+export type DigestTop = { id: number; title: string; verdict: string; score: number; reasons: string[]; scaleText: string | null; why: string; next: string | null; plan: TopPlan | null; apps: DigestApp[] };
 export type RivalPoint = { text: string; appIds: number[]; headline?: string };
 export type StoreChange = { app: DigestApp; seenOn: string; texts: string[] };
 /** countries：同一个版本在几个国家上架时合成一条 */
@@ -44,6 +48,7 @@ export type WeekDigest = {
   from: string; to: string; days: number;
   lead: string | null; leadWeek: string | null;
   top: DigestTop[];
+  near: DigestNear[];
   newOpps: DigestOpp[]; newSkips: number; newNoGo: number;
   joined: DigestJoin[];
   moves: DigestMove[];
@@ -255,7 +260,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   watch.sort((a, b) => pri(a.kind) - pri(b.kind) || b.at.localeCompare(a.at));
 
   const [mech] = await db.execute<{ builtOn: string | null; count: number }>(sql`select max(built_on)::text "builtOn", count(*)::int count from mechanisms`);
-  const [lead] = await db.execute<{ lead: string; week: string; rivals: RivalPoint[] | null }>(sql`select lead, week_start::text week, rivals from digests order by week_start desc limit 1`);
+  const [lead] = await db.execute<{ lead: string; week: string; rivals: RivalPoint[] | null; topNotes: Record<string, TopPlan> | null }>(sql`select lead, week_start::text week, rivals, top_notes "topNotes" from digests order by week_start desc limit 1`);
 
   // ── 先看这 3 个：这段时间新出现、有新成员或在上升的机会，按 priority 排
   const why = new Map<number, string>();
@@ -273,20 +278,34 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   const topIds = [...prio.entries()].filter(([, p]) => passesTop(p)).sort((a, b) => b[1].score! - a[1].score!).slice(0, 3).map(([id]) => id);
   const nexts = new Map((topIds.length ? await db.execute<{ id: number; next: string | null }>(sql`
     select id::float8 id, nullif(card->>'next', '') next from opportunities where id = any(${`{${topIds.join(",")}}`}::bigint[])`) : []).map((r) => [r.id, r.next]));
-  const topApps = await appsOf(topIds);
+  // 离你最近：这段时间有动静的、摄影品类（6008）或判为和你的产品同一群用户的，不管门槛，最多 5 个
+  const cand = [...prio.entries()].filter(([id, p]) => p.excluded === null && !topIds.includes(id)).map(([id]) => id);
+  const nearIds = cand.length ? (await db.execute<{ id: number }>(sql`
+    select o.id::float8 id from opportunities o where o.id = any(${`{${cand.join(",")}}`}::bigint[])
+      and (o.fit->>'near' = 'true' or exists (select 1 from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country
+                                               where e.opportunity_id = o.id and a.primary_genre_id = 6008))`)).map((r) => r.id)
+    .sort((a, b) => (prio.get(b)!.score ?? -1) - (prio.get(a)!.score ?? -1)).slice(0, 5) : [];
+  const topApps = await appsOf([...topIds, ...nearIds]);
   const titles = new Map<number, { title: string; verdict: string }>();
   for (const o of shownOpps) titles.set(o.id, o);
   for (const j of joinedMap.values()) titles.set(j.id, j);
   for (const m of moves) titles.set(m.id, m);
   const top: DigestTop[] = topIds.map((id) => {
     const p = prio.get(id)!;
-    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null,
+    return { id, title: titles.get(id)?.title ?? "", verdict: titles.get(id)?.verdict ?? "", score: p.score!, reasons: p.reasons, scaleText: p.scaleText, why: why.get(id)!, next: nexts.get(id) ?? null, plan: lead?.topNotes?.[String(id)] ?? null,
+      apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
+  });
+
+  const near: DigestNear[] = nearIds.map((id) => {
+    const p = prio.get(id)!;
+    const flags = [p.single && "个例", p.small && "量小或看不出", p.crowded && "同类拥挤", p.hard && "小团队难做"].filter((x): x is string => !!x);
+    return { id, title: titles.get(id)?.title ?? "", reasons: p.reasons.filter((r) => !r.startsWith("个例")).slice(0, 3), flags,
       apps: topApps.filter((a) => a.oppId === id).map(({ oppId: _, ...a }) => a).slice(0, 4) };
   });
 
   return {
     from, to, days, lead: lead?.lead ?? null, leadWeek: lead?.week ?? null,
-    top, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
+    top, near, newOpps, newSkips, newNoGo, joined, moves: moves.slice(0, 20), checks, scorecard, control, backtest: bt?.value ?? null, pricing: pricing.slice(0, 30), watch: watch.slice(0, 40),
     rivals: lead?.rivals?.length ? { week: lead.week, points: lead.rivals } : null,
     mechanisms: { builtOn: mech?.builtOn ?? null, count: mech?.count ?? 0 },
   };

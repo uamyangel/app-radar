@@ -1,6 +1,6 @@
 import { watch } from "virtual:app-config";
 import { useState } from "react";
-import type { ControlRow, DigestApp, DigestTop, MetaResp, ScoreRow, WatchChange, WeekDigest } from "../../functions/_lib/types.ts";
+import type { ControlRow, DigestApp, DigestNear, DigestTop, MetaResp, ScoreRow, WatchChange, WeekDigest } from "../../functions/_lib/types.ts";
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
@@ -63,6 +63,12 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
         )}
       </Block>
 
+      {x.near.length > 0 && (
+        <Block title="离你最近" extra="摄影品类或和 x-camera 同一群用户的，不管门槛，现有相机能力最容易接">
+          <ul className="space-y-2">{x.near.map((n) => <NearRow key={n.id} n={n} />)}</ul>
+        </Block>
+      )}
+
       {(x.watch.length > 0 || x.rivals) && (
         <Block title="竞品" extra={x.rivals ? `${x.rivals.week.slice(5)} 起这周的结论，点开看依据` : undefined}>
           {x.rivals && (
@@ -104,7 +110,7 @@ export function WeekPage({ search }: { meta: MetaResp; search: string }) {
 /** 其余变化：每个机会一行（新出现、新成员、各国走势合在一起），按先后分排；先看里已有的不重复 */
 type RestRow = { id: number; title: string; score: number | null; firstSeen: string | null; bits: string[]; up: boolean | null };
 function restRows(x: WeekDigest): RestRow[] {
-  const top = new Set(x.top.map((t) => t.id));
+  const top = new Set([...x.top.map((t) => t.id), ...x.near.map((n) => n.id)]); // 先看和离你最近里已有的不重复
   const by = new Map<number, RestRow>();
   const get = (id: number, title: string, score: number | null) => {
     const r = by.get(id) ?? { id, title, score, firstSeen: null, bits: [], up: null };
@@ -233,8 +239,28 @@ function TopCard({ t, i }: { t: DigestTop; i: number }) {
           {t.reasons.map((r) => <li key={r} className="rounded bg-surface-2 px-1.5 py-0.5 text-ink-2">{r}</li>)}
         </ul>
         {t.scaleText && <div className="tabular mt-1.5 text-sm text-ink-2">{t.scaleText}</div>}
-        {t.next && <div className="mt-1.5 text-sm text-ink-2">下一步：{t.next}</div>}
+        {t.plan ? (
+          <dl className="mt-2 space-y-1 text-sm leading-relaxed">
+            {([["从哪切", t.plan.entry], ["这周做", t.plan.action], ["放弃条件", t.plan.give_up], ["对不上", t.plan.conflict]] as const).filter(([, v]) => v).map(([k, v]) => (
+              <div key={k} className="flex gap-2"><dt className={`shrink-0 text-ink-3 ${k === "对不上" ? "text-down" : ""}`}>{k}</dt><dd className="text-ink-2">{v}</dd></div>
+            ))}
+          </dl>
+        ) : t.next && <div className="mt-1.5 text-sm text-ink-2">下一步：{t.next}</div>}
         {t.apps.length > 0 && <div className="mt-2 flex gap-1.5">{t.apps.map((a) => <AppIcon key={`${a.appId}-${a.country}`} url={a.iconUrl} size={24} alt={a.name} />)}</div>}
+      </a>
+    </li>
+  );
+}
+
+function NearRow({ n }: { n: DigestNear }) {
+  return (
+    <li>
+      <a href={oppHref([n.id])} onClick={onLinkClick} className="flex gap-3 rounded-lg px-2 py-1.5 hover:bg-surface-2">
+        {n.apps[0] && <AppIcon url={n.apps[0].iconUrl} size={28} alt={n.apps[0].name} />}
+        <div className="min-w-0">
+          <div className="leading-snug">{n.title}</div>
+          <div className="tabular mt-0.5 text-xs text-ink-3">{[...n.flags, ...n.reasons].join(" · ")}</div>
+        </div>
       </a>
     </li>
   );

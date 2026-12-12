@@ -162,6 +162,13 @@
       "when": 1797034521072,
       "tag": "0022_opportunity_merged_into",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797036354401,
+      "tag": "0023_digest_top_notes",
+      "breakpoints": true
     }
   ]
 }
