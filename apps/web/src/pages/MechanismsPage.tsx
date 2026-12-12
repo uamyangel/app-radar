@@ -42,10 +42,12 @@ export function MechanismsPage(_: { meta: MetaResp }) {
                 <li key={m.id} className="rounded-xl border border-line p-5">
                   <h2 className="text-lg font-semibold leading-snug"><span className="tabular mr-2 text-ink-3">{m.rank}</span>{m.name}</h2>
                   <p className="mt-2 text-[15px] leading-relaxed">{m.summary}</p>
-                  <section className="mt-3">
-                    <h3 className="text-xs font-semibold tracking-wide text-ink-3">怎么搬</h3>
-                    <p className="mt-0.5 text-[15px] leading-relaxed">{m.borrow}</p>
-                  </section>
+                  {m.borrow && (
+                    <section className="mt-3">
+                      <h3 className="text-xs font-semibold tracking-wide text-ink-3">怎么搬</h3>
+                      <p className="mt-0.5 text-[15px] leading-relaxed">{m.borrow}</p>
+                    </section>
+                  )}
                   {m.opps.length > 0 && (
                     <section className="mt-3">
                       <h3 className="text-xs font-semibold tracking-wide text-ink-3">有多少是筛选出来的</h3>

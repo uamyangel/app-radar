@@ -262,7 +262,7 @@ export async function weekDigest(db: Db, opts: { days?: number; watch: { id: num
   for (const o of shownOpps) why.set(o.id, `${o.firstSeen.slice(5)} 新出现`);
   for (const j of joinedMap.values()) if (!why.has(j.id)) why.set(j.id, `新成员 ${j.apps.map((a) => a.name).slice(0, 2).join("、")}`);
   // 名次变化标明窗口，免得和依据里的「14 天上升」看起来对不上
-  for (const m of moves) if (m.direction === "up" && !why.has(m.id)) why.set(m.id, `${days} 天：${m.text}`);
+  for (const m of moves) if (m.direction === "up" && !why.has(m.id)) why.set(m.id, m.text.replace(/(畅销榜|付费榜) /g, `$1 ${days} 天前 `));
   const prio = await loadPriority(db, [...why.keys()], opts.genreName);
   for (const o of newOpps) {
     const p = prio.get(o.id);

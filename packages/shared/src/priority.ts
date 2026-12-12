@@ -156,7 +156,8 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
     equivRank = equivRankOf(curve, one);
     const actual = main?.grossing ?? null;
     if (equivRank === null) { small = true; parts.scale = 0; reasons.push(`量小：最大的成员每周新增评分 ${Math.max(0, one)} 个，不到${g}畅销榜第 100 名的量`); }
-    else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3)) {
+    // 差 3 倍以上、而且差 10 名以上才算对不上（榜首附近 1 和 4 只是抖动）
+    else if (actual !== null && (actual > equivRank * 3 || equivRank > actual * 3) && Math.abs(actual - equivRank) >= 10) {
       parts.scale = 5;
       reasons.push(`规模看不出：评分增速像第 ${equivRank} 名，实际第 ${actual} 名`);
       equivRank = null;
