@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { MarketApp, MarketData } from "@app-radar/shared/markets";
 import { BRIEF_VERSION, gaps, needsBrief } from "./briefs.ts";
 
-const app = (id: number, reviews?: MarketApp["reviews"]) => ({ id, indie: true, usdSum: 1, reviews } as MarketApp);
+const app = (id: number, reviews?: MarketApp["reviews"]) => ({ id, indie: true, usdSum: 5000, reviews } as MarketApp);
 const data = (ids: number[]) => ({ apps: ids.map((i) => app(i)) } as unknown as MarketData);
 const t = (o: object) => ({ data: data([1, 2, 3, 4, 5]), version: BRIEF_VERSION, basis: { fresh: [1, 2, 3, 4, 5] }, created_at: new Date(), ...o });
 

@@ -39,7 +39,7 @@ export const OVERALL: Record<Cc, { usd100: number; alpha: number }> = {
  * 美区各品类的修正：用 49 个公开过的单品收入（不在总榜上的）和模型的比值收缩得来，没列的是 1。
  * 健康和教育的公开数字多在年底旺季，只按一半的幅度修。日区、中区没有足够的公开数字，不修
  */
-const US_GENRE: Record<number, number> = { 6013: 2, 6017: 1.8, 6002: 1.5, 6012: 1.2, 6000: 1.1, 6018: 0.95, 6015: 0.85, 6024: 0.8, 6023: 0.7, 6009: 0.6 };
+const US_GENRE: Record<number, number> = { 6013: 2, 6017: 1.8, 6002: 1.5, 6012: 1.2, 6000: 1.4, 6018: 0.95, 6015: 0.85, 6024: 0.8, 6023: 0.7, 6009: 0.6 };
 /** 和公开数字核对的结果（2026-12-23）：留一验证的典型误差倍数和点数。页面上照实写 */
 export const MONEY_ERROR = { us: { x: 1.6, n: 49 }, jp: { x: 3, n: 3 }, cn: { x: 3, n: 1 } } as const;
 /** 品类内幂指数的先验。美国收得紧，用公开收入核对过；日区、中区没核对过，让观测多说了算 */
@@ -197,7 +197,7 @@ export function fitPaid(paid: Snapshot[], gross: Snapshot[], m: MoneyModel, pure
       out[k] = { units10: Math.round(10 * Math.exp(top + offOf(k)) / 10 ** PAID_BETA) / 10, links: off.get(k)?.n ?? 0 };
       if (off.has(k)) anchors.set(k, [...seen.get(k)!.values()].filter((x) => x.units.length).map((x) => {
         const lr = mean(x.lr), c = m.curves[k]!, implied = mean(x.units) - (top + offOf(k)); // 畅销榜折出来的比付费榜折出来的高多少
-        return { lr, lusd: Math.log(usdAtRank(c, Math.exp(lr))) - implied };
+        return { lr, lusd: Math.log(c.usd10) - c.beta * (lr - Math.log(10)) - implied }; // 不用 usdAtRank：平均名次正好在榜尾时，取整误差会让它变成 0
       }));
     }
   }

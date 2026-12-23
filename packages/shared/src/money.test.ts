@@ -72,4 +72,11 @@ test("付费榜：没有内购的 App 反推一天卖几份；畅销榜线偏高
   const cheap = new Map([...pureA.map((id) => [`us:${id}`, 2] as const), ...pureB.map((id) => [`us:${id}`, 0.1] as const)]);
   const c = fitMoney(gross, { snaps: paid, pure: cheap });
   assert.ok(floorUsd(c, "us", 6016) < floorUsd(m, "us", 6016));
+  // 有个 App 天天正好在第 100 名：取整误差不能让整条线变成空值（有些天数的平均会算出 100.0000001 名）
+  const last = (xs: Snapshot[], genre: number, id: number) => xs.map((x) => (x.genreId === genre ? { ...x, appIds: [...x.appIds.filter((y) => y !== id), id] } : x));
+  for (let n = 5; n <= D.length; n++) {
+    const some = last(paid, 6016, 2099).filter((x) => x.genreId !== 6016 || x.date >= D[D.length - n]!);
+    const t = fitMoney(last(gross, 6016, 2099), { snaps: some, pure: new Map([...pure, ["us:2099", 2]]) });
+    for (const k of Object.values(t.curves)) assert.ok(Number.isFinite(k.usd10) && Number.isFinite(k.beta), `${n} 天`);
+  }
 });

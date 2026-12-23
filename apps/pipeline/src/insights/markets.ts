@@ -22,6 +22,8 @@ const fill = (xs: number[]) => { let last = xs.find((x) => x >= 0) ?? 0; return 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
 type SideRow = { id: number; cc: Cc; usd: number; prev: number | null; days: number; series: number[]; newcomer: boolean; bait: boolean; floor: number };
+/** 开发者的短名字。有人拿邮箱当开发者名，取 @ 后面的那个词 */
+export const makerOf = (s: string) => (s.match(/@([\w-]+)/)?.[1] ?? s.replace(/,?\s*(Inc|LLC|Ltd|Limited|Co|Corp|GmbH)\b\.?/gi, "").replace(/(有限责任公司|有限公司|株式会社)/g, "")).trim();
 /** 赛道的门槛：成员所在品类的门槛，取中间的那个（成员多在同一个品类） */
 const floorOf = (xs: number[]) => { const s = xs.filter((x) => x > 0).sort((a, b) => a - b); return s[Math.floor((s.length - 1) / 2)] ?? 0; };
 /** 一个国家里：全部、新人、第二名新人各多少 */
@@ -111,7 +113,7 @@ export async function runMarkets(ctx: RunCtx) {
       };
     }).sort((a, b) => b.usdSum - a.usdSum);
     // 重名的后面带开发者，不然列表里分不清
-    for (const same of Map.groupBy(apps, (a) => a.name.toLowerCase()).values()) if (same.length > 1) for (const a of same) if (a.developer) a.name = `${a.name}（${a.developer.replace(/,?\s*(Inc|LLC|Ltd|Limited|Co|Corp|GmbH)\b\.?/gi, "").replace(/(有限责任公司|有限公司|株式会社)/g, "").trim()}）`;
+    for (const same of Map.groupBy(apps, (a) => a.name.toLowerCase()).values()) if (same.length > 1) for (const a of same) if (a.developer) a.name = `${a.name}（${makerOf(a.developer)}）`;
     const from = Math.max(0, days.findIndex((_, i) => rs.some((r) => r.series[i]! >= 0)));
     const line = (sel: Row[]) => {
       const f = sel.map((r) => fill(r.series)), n = sel.filter((r) => r.newcomer && !bait(r.id)).map((r) => ({ f: fill(r.series), seen: r.seen }));

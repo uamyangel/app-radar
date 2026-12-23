@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sideOf, totalOf } from "./markets.ts";
+import { makerOf, sideOf, totalOf } from "./markets.ts";
 
 const flat = (v: number) => Array(35).fill(v) as number[];
 const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, cc: "us" as const, usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, floor: 1_000, ...o });
@@ -41,4 +41,10 @@ test("上榜满 8 天的凑得够两个，就在它们里面排第二名；刚�
 test("合计里站住的第二名排在刚露头的前面，哪怕赚得少", () => {
   const us = sideOf([row(1, 90_000), row(2, 80_000, { days: 2 })]), jp = sideOf([row(3, 9_000, { cc: "jp" }), row(4, 5_000, { cc: "jp" })]);
   assert.equal(totalOf({ us, jp }, []).second!.id, 4);
+});
+
+test("重名时括号里的开发者名：去掉公司后缀，拿邮箱当名字的只取域名", () => {
+  assert.equal(makerOf("Bending Spoons Apps, Inc."), "Bending Spoons Apps");
+  assert.equal(makerOf("developer@cloudleap.com"), "cloudleap");
+  assert.equal(makerOf("杭州某某有限公司"), "杭州某某");
 });

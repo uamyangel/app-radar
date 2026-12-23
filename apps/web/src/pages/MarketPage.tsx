@@ -176,7 +176,7 @@ function Down({ xs, asOf }: { xs: MarketResp["data"]["trying"]; asOf: string }) 
   const rows = [...Map.groupBy(xs, (t) => t.id).values()];
   return (
     <section className="mt-12">
-      <h2 className="text-xl font-semibold">在下载榜上、还看不到收入的新人</h2>
+      <h2 className="text-xl font-semibold">在下载榜上、现在看不到收入的新人</h2>
       <ul className="mt-3 grid gap-x-8 md:grid-cols-2">
         {rows.slice(0, all ? undefined : N).map((ts) => { const t = ts[0]!; return (
           <li key={t.id} className="border-b border-line">
@@ -205,7 +205,7 @@ function Countries({ d }: { d: MarketResp }) {
     ["新人一共", (c) => usd(c.s.newUsd)],
     ...(cols.some((c) => c.s.baitUsd) ? [["差评骂扣费的新App", (c) => usd(c.s.baitUsd)] as Line] : []),
     ...(cols.some((c) => c.s.second) ? [["第二名新人", (c) => usd(c.s.second?.usd)] as Line] : []),
-    ...(cols.some((c) => c.s.p10) ? [["赛道第10名", (c) => usd(c.s.p10)] as Line] : []),
+    ...(cols.some((c) => c.s.p10) ? [["赛道第10名", (c) => (c.s.p10 && c.s.p10 < c.s.floor ? "不到门槛" : usd(c.s.p10))] as Line] : []),
     ["榜上的新人", (c) => (c.s.usd ? `${c.s.newEarn}个` : "–")],
     ["上榜门槛", (c) => usd(d.data.floors[c.cc])],
     ...(cols.some((c) => oddsOf(d.tried[c.cc], c.s.newEarn)) ? [["近一年上架的同类", (c) => { const t = oddsOf(d.tried[c.cc], c.s.newEarn); return t ? `${t.capped ? "至少" : "约"}${t.n}个` : "–"; }] as Line] : []),

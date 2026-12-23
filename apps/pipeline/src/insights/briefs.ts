@@ -72,7 +72,9 @@ const LAX = /(?:没|无|少|不)[^，。、；]{0,4}(?:限制|审查|拒绝)|尺
 /** 在说从哪看到这个 App 的评论：买量还是自然来的，只有评论里看得出一点 */
 const FOUND = "(saw|seen|see) (an? |the |this |your |their )?(ads?|advert|commercial)|(from|on) (an? )?(ad|advertisement|tiktok|instagram|reddit|youtube)( |[.]|,|$)|刷到|广告里|看.{0,4}广告.{0,6}(下载|来的|装)|(抖音|小红书|微博|b站).{0,8}(看到|推荐|来的)|広告(で|を)見|広告から|(TikTok|インスタ|Twitter).{0,6}(見|知)";
 
-const freshOf = (d: MarketData): MarketApp[] => d.apps.filter((a) => a.indie && a.usdSum > 0 && !baits(a.reviews));
+/** 每月不到这个数的不当成在赚钱的新人写：付费榜尾巴上偶尔露一下 */
+const SOME = 500;
+const freshOf = (d: MarketData): MarketApp[] => d.apps.filter((a) => a.indie && a.usdSum >= SOME && !baits(a.reviews));
 /** 最近掉出榜的新人，按最高时赚多少排 */
 const goneOf = (d: MarketData) => d.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((x) => (x.peak ?? 0) >= EARN))
   .map((a) => ({ a, by: Object.entries(a.by).filter(([, x]) => (x.peak ?? 0) >= EARN) })).sort((x, y) => Math.max(...y.by.map(([, v]) => v.peak!)) - Math.max(...x.by.map(([, v]) => v.peak!))).slice(0, 5)

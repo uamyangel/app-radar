@@ -99,7 +99,9 @@ export function moneyRows({ snaps, paid, price, pure, info }: { snaps: Snapshot[
     const live = [...(dates[a.cc] ?? [])].filter((d) => a.at.has(d) || !(rel && d < rel)).sort();
     // 没有内购的付费 App，掉出两张榜以后最多也就是付费榜第 100 名的下载费
     const p = price.get(`${a.cc}:${a.id}`), last = p && pure.has(`${a.cc}:${a.id}`) ? paidUsd(model, a.cc, a.genre, 100, p) : Infinity;
-    const day = dailyUsd(live, a.at, Math.min(floor || Infinity, last, ...(a.rank.size ? [] : a.at.values()))), usd = new Map(live.map((d, i) => [d, day[i]!]));
+    // 榜尾是凑数的品类没有门槛（floor 是 0）；一个上限都没有就不补
+    const caps = [...(floor > 0 ? [floor] : []), last, ...(a.rank.size ? [] : a.at.values())].filter(Number.isFinite), below = caps.length ? Math.min(...caps) : 0;
+    const day = dailyUsd(live, a.at, below), usd = new Map(live.map((d, i) => [d, day[i]!]));
     const series = window.map((d) => (!dates[a.cc]?.has(d) ? -1 : usd.get(d) ?? 0));
     const part = (from: number, to: number) => avg(series.slice(DAYS - to, DAYS - from).filter((x) => x >= 0));
     const on = window.slice(-30).filter((d) => a.at.has(d));
