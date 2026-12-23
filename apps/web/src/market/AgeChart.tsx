@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { baits, spotOf, type MarketApp, type Spot } from "@app-radar/shared/markets";
+import { baits, spotOf, THIN_DAYS, type MarketApp, type Spot } from "@app-radar/shared/markets";
 import { ageOf, chartNote, fmtUsd, thin } from "../lib/money.ts";
 import { navigate } from "../lib/router.ts";
 import { clip, iconAt, placeLabels, spread, usdTicks, useWidth, type Scope } from "./bits.tsx";
@@ -85,7 +85,7 @@ function Legend({ pts }: { pts: Pt[] }) {
   const items = [
     pts.some((p) => p.kind === "new") && <><span className={`${box} border-new`} />新人：小团队，一年内上架</>,
     pts.some((p) => p.kind === "bait") && <><span className={`${box} border-dashed border-ink-3`} />差评集中骂扣费的新App</>,
-    pts.some((p) => thin(p.spot.days)) && <><span className="inline-block h-3.5 w-3.5 rounded-[4px] bg-mute/60" />变淡的：近30天上榜不到8天，收入多半是估的</>,
+    pts.some((p) => thin(p.spot.days)) && <><span className="inline-block h-3.5 w-3.5 rounded-[4px] bg-mute/60" />变淡的：近30天上榜不到{THIN_DAYS}天，还没站稳</>,
   ].filter(Boolean);
   return <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-3">{items.map((x, i) => <li key={i} className="flex items-center gap-1.5">{x}</li>)}</ul>;
 }

@@ -20,8 +20,11 @@ export const baits = (r: { n: number; charged: number } | undefined) => !!r && r
 /** 评分低于 3 星（至少 5 个评分）：钱是赚到了，用户不认，不能拿它说明路走得通 */
 export const poor = (r: { stars?: number | null; ratings: number }) => r.stars != null && r.stars > 0 && r.stars < 3 && r.ratings >= 5;
 
-/** 上榜不到这些天的，收入多半是补出来的 */
-export const THIN_DAYS = 8;
+/**
+ * 近 30 天上榜不到这么多天，收入的数最不准，也不算站稳。2026-12-02、12-05、12-09 三天里还在榜的新人，按当时上榜几天分，到 12-23 还在榜的：
+ * 1–3 天 21%–29%，4–7 天 49%–56%，8–11 天 71%–77%，满 12 天 94%–95%，收入中位数也没降。所以从 12 天算起
+ */
+export const THIN_DAYS = 12;
 
 /** 最近一次在榜离最新一天不超过这么多天，才算还在榜 */
 export const NEAR_DAYS = 2;
@@ -151,7 +154,7 @@ export type Second = {
 };
 
 /** 变化：谁第一次上榜，谁掉了出去，哪个赛道的第二名换了人。on 是哪天的事；gone 是掉榜的已经从商店下架 */
-export type Change = { on: string; /** 掉榜的：从哪天起不在榜 */ since?: string; gone?: boolean; kind: "in" | "out" | "second"; market: number; cc: Cc; id: number; name: string; icon: string | null; about: string | null; usd: number; /** 换下来的那个；原来没有第二名就没有 */ was?: { id: number; name: string; usd: number } };
+export type Change = { on: string; /** 掉榜的：从哪天起不在榜 */ since?: string; gone?: boolean; kind: "in" | "out" | "second"; market: number; cc: Cc; id: number; name: string; icon: string | null; about: string | null; usd: number; /** 换下来的那个；原来没有第二名就没有 */ was?: { /** 它不在榜了：掉榜还是已经下架 */ out?: "off" | "gone"; id: number; name: string; usd: number } };
 
 export type MarketSide = {
   usd: number;
@@ -166,6 +169,8 @@ export type MarketSide = {
   /** 每月赚到 EARN 美元以上的新人数，其中站稳的 */
   newEarn: number;
   steady: number;
+  /** 站稳的 App 有几个；同一家做了两个的，steady 只算一家 */
+  held: number;
   /** 站稳的新人里，开发者是个人账号的 */
   solo: number;
   /** 第一名新人的月收入；第二名用来排序。三国合计时取第二名最高的那一国 */

@@ -34,7 +34,8 @@ const oneEach = <T extends { maker: string }>(xs: T[]) => { const had = new Set<
 /** 从高到低的新人，和拿来排第二名的那几个：站稳的凑得够两家，就在它们里面排。刚露头几天的冲得再高，也还不算站住 */
 function poolOf<T extends Pick<SideRow, "newcomer" | "bait" | "usd" | "days" | "last" | "stars" | "ratings" | "maker">>(rows: T[], asOf: string) {
   const fresh = rows.filter((r) => r.newcomer && !r.bait && r.usd > 0).sort((a, b) => b.usd - a.usd), solid = oneEach(fresh.filter((r) => steady(r, asOf)));
-  return { fresh, solid: solid.length >= 2, pool: solid.length >= 2 ? solid : oneEach(fresh) };
+  // 凑不够两家站稳的，才看还没站稳的；已经掉榜的不算，它说明的是这条路没走通
+  return { fresh, solid: solid.length >= 2, pool: solid.length >= 2 ? solid : oneEach(fresh.filter((r) => near(r.last, asOf))) };
 }
 /** 开发者的短名字。有人拿邮箱当开发者名，取 @ 后面的那个词 */
 export const makerOf = (s: string) => (s.match(/@([\w-]+)/)?.[1] ?? s.replace(/,?\s*(Inc|LLC|Ltd|Limited|Co|Corp|GmbH)\b\.?/gi, "").replace(/(有限责任公司|有限公司|株式会社)/g, "")).trim();
@@ -43,7 +44,7 @@ const floorOf = (xs: number[]) => { const s = xs.filter((x) => x > 0).sort((a, b
 /** 一个国家里：全部、新人、第二名新人各多少 */
 export function sideOf(rows: SideRow[], asOf: string): MarketSide {
   const all = rows.filter((r) => r.usd > 0).sort((a, b) => b.usd - a.usd), s = all.map((r) => r.usd), sum = (xs: { usd: number }[]) => xs.reduce((n, r) => n + r.usd, 0);
-  const { fresh, solid, pool } = poolOf(rows, asOf), today = rows.map((r) => r.last).sort().at(-1), ok = fresh.filter((r) => steady(r, asOf));
+  const { fresh, solid, pool } = poolOf(rows, asOf), today = rows.map((r) => r.last).sort().at(-1), held = fresh.filter((r) => steady(r, asOf)), ok = oneEach(held);
   const second = (r: SideRow | undefined, isSolid: boolean, from: SideRow[]): Second | null => (r ? {
     cc: r.cc, id: r.id, name: r.name, icon: r.icon, usd: r.usd, prev: r.prev, days: r.days, week: Math.round(weekOf(r.series)), solid: isSolid, stars: r.stars, ratings: r.ratings, paid: !!r.paid, floor: r.floor, line: fill(r.series).map(trim3), on: bits(r),
     ...(isSolid ? {} : { why: whyNot(r, asOf) }),
@@ -56,7 +57,7 @@ export function sideOf(rows: SideRow[], asOf: string): MarketSide {
   return {
     usd: sum(rows), prev: before.some((xs) => xs.some((x) => x > 0)) ? Math.round(before.reduce((n, xs) => n + avg(xs), 0)) : null,
     newUsd: sum(fresh), baitUsd: sum(rows.filter((r) => r.newcomer && r.bait)), thinUsd: sum(fresh.filter((r) => r.days < THIN_DAYS)),
-    apps: s.length, newEarn: fresh.filter((r) => r.usd >= EARN).length, steady: ok.length, solo: ok.filter((r) => r.person).length,
+    apps: s.length, newEarn: fresh.filter((r) => r.usd >= EARN).length, steady: ok.length, held: held.length, solo: ok.filter((r) => r.person).length,
     first: pool[0]?.usd ?? 0, second: second(pool[1], solid, pool), just: isNew ? second(up, steady(up, asOf), ups) : null, floor: floorOf(rows.map((r) => r.floor)), leader: all[0]?.name ?? null,
     top: s[0] ?? 0, p3: s[2] ?? null, p10: s[9] ?? null,
   };
@@ -65,7 +66,7 @@ export function sideOf(rows: SideRow[], asOf: string): MarketSide {
 /** 掉榜满这么多天才算掉出去：第 100 名上下的天天进出，掉 1 天的有六成一周内会回来 */
 const OUT_DAYS = 3;
 type ChangeRow = SideRow & { market: number; about: string | null; /** 第一次在榜 */ first: string; gone?: boolean };
-/** 最近 7 天的变化：第一次上榜的、掉出去满 3 天的、第二名换了人的（和一周前比）。days 和 series 对齐，最后一天是最新的 */
+/** 最近 7 天的变化：第一次上榜、现在还在榜的（露一天脸就走的不算）、掉出去满 3 天的、第二名换了人的（和一周前比）。days 和 series 对齐，最后一天是最新的 */
 export function changesOf(rows: ChangeRow[], days: string[], back = 7): Change[] {
   const out: Change[] = [], n = days.length, asOf = days[n - 1]!, from = days[n - back]!;
   const at = (r: ChangeRow, kind: Change["kind"], on: string, usd = r.usd): Change => ({ on, kind, market: r.market, cc: r.cc, id: r.id, name: r.name, icon: r.icon, about: r.about, usd: Math.round(usd) });
@@ -77,7 +78,7 @@ export function changesOf(rows: ChangeRow[], days: string[], back = 7): Change[]
     for (const r of g) {
       if (!r.newcomer || r.bait) continue;
       const usd = r.usd || usdAt(r, days.indexOf(r.first));
-      if (r.first >= from && usd >= EARN) out.push(at(r, "in", r.first, usd));
+      if (r.first >= from && usd >= EARN && near(r.last, asOf)) out.push(at(r, "in", r.first, usd));
       const L = r.seen.lastIndexOf(true), miss = days.flatMap((_, i) => (i > L && caught[i] ? [i] : [])), k = miss[OUT_DAYS - 1];
       if (L >= 0 && k !== undefined && days[k]! >= from) { const v = view(r, L); if (v.days >= THIN_DAYS && v.usd >= EARN) out.push({ ...at(r, "out", days[k]!, v.usd), since: days[miss[0]!]!, ...(r.gone !== undefined ? { gone: r.gone } : {}) }); }
     }
@@ -88,22 +89,25 @@ export function changesOf(rows: ChangeRow[], days: string[], back = 7): Change[]
     const left = b ? g.find((r) => r.id === b.id)!.usd : 0;
     if (!a || a.last !== asOf || a.id === b?.id || (b && a.maker === b.maker) || Math.abs(Math.log(a.usd / Math.max(1, left))) <= 0.1) continue;
     let k = n - 1; while (k > n - back && secondAt(k - 1)?.id === a.id) k--;
-    out.push({ ...at(a, "second", days[k]!), ...(b ? { was: { id: b.id, name: b.name, usd: left } } : {}) });
+    // 一周前没有第二名，多半是因为原来的那家刚掉榜或者下架：说清它是补上来的，不是新开出来的路
+    const old = b ?? g.filter((r) => r.newcomer && !r.bait && r.maker !== a.maker && !near(r.last, asOf)).map((r) => view(r, r.seen.lastIndexOf(true))).filter((r) => r.days >= THIN_DAYS && r.usd >= EARN).sort((x, y) => y.usd - x.usd)[0];
+    const now = old && g.find((r) => r.id === old.id)!, out_ = now && !near(now.last, asOf) ? (now.gone ? "gone" as const : "off" as const) : undefined;
+    out.push({ ...at(a, "second", days[k]!), ...(old ? { was: { id: old.id, name: old.name, usd: b ? left : old.usd, ...(out_ ? { out: out_ } : {}) } } : {}) });
   }
   return out.sort((a, b) => b.usd - a.usd);
 }
 
 /** 三国合计：钱相加，App 按人头算一次，第二名取最强的那一国 */
-export function totalOf(by: Partial<Record<Cc, MarketSide>>, apps: Pick<MarketApp, "name" | "usdSum" | "indie" | "reviews" | "by" | "person">[], asOf: string): MarketSide {
+export function totalOf(by: Partial<Record<Cc, MarketSide>>, apps: Pick<MarketApp, "id" | "developer" | "name" | "usdSum" | "indie" | "reviews" | "by" | "person">[], asOf: string): MarketSide {
   const xs = Object.values(by), sum = (f: (s: MarketSide) => number) => xs.reduce((n, x) => n + f(x), 0), on = apps.filter((a) => a.usdSum > 0).sort((a, b) => b.usdSum - a.usdSum);
   // 站住的第二名优先，再比多少
   const at = (s: { second: Second | null }) => (s.second ? s.second.usd + (s.second.solid ? 1e12 : 0) : 0);
   const best = xs.reduce<{ first: number; second: Second | null; floor: number }>((a, b) => (at(b) > at(a) || (!a.second && !b.second && b.first > a.first) ? b : a), { first: 0, second: null, floor: 0 });
-  const just = xs.reduce<Second | null>((a, b) => (b.just && (!a || b.just.usd > a.usd) ? b.just : a), null), earn = on.filter((a) => a.indie && !baits(a.reviews) && a.usdSum >= EARN), ok = earn.filter((a) => steady(spotOf(a.by, "all")!, asOf));
+  const just = xs.reduce<Second | null>((a, b) => (b.just && (!a || b.just.usd > a.usd) ? b.just : a), null), earn = on.filter((a) => a.indie && !baits(a.reviews) && a.usdSum >= EARN), held = earn.filter((a) => steady(spotOf(a.by, "all")!, asOf)), ok = oneEach(held.map((a) => ({ person: a.person, maker: a.developer ?? String(a.id) })));
   return {
     usd: sum((x) => x.usd), prev: xs.some((x) => x.prev !== null) ? sum((x) => x.prev ?? 0) : null,
     newUsd: sum((x) => x.newUsd), baitUsd: sum((x) => x.baitUsd), thinUsd: sum((x) => x.thinUsd),
-    apps: on.length, newEarn: earn.length, steady: ok.length, solo: ok.filter((a) => a.person).length, leader: on[0]?.name ?? null, first: best.first, second: best.second, just, floor: best.floor,
+    apps: on.length, newEarn: earn.length, steady: ok.length, held: held.length, solo: ok.filter((a) => a.person).length, leader: on[0]?.name ?? null, first: best.first, second: best.second, just, floor: best.floor,
     top: on[0]?.usdSum ?? 0, p3: on[2]?.usdSum ?? null, p10: on[9]?.usdSum ?? null,
   };
 }

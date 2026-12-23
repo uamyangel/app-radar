@@ -13,6 +13,7 @@ const COLS = "grid-cols-[2rem_minmax(0,1fr)_auto] gap-x-3 lg:grid-cols-[2.5rem_3
 export function ChartTable({ rows, country, historyDays }: { rows: Row[]; country: string; historyDays: number }) {
   return (
     <div>
+      <p className="mb-3 text-sm text-ink-3">名次是当天的；一个月赚多少按最近7天的平均折算，所以两列不完全同序。</p>
       <div className={`${COLS} hidden border-b border-line pb-2 text-right text-sm text-ink-3 lg:grid`}>
         <span /><span>昨天</span><span>7天前</span><span /><span className="text-left">赛道</span><span>评分</span><span>一个月赚</span>
       </div>
@@ -38,7 +39,6 @@ export function ChartTable({ rows, country, historyDays }: { rows: Row[]; countr
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-sm text-ink-3">一个月赚多少按最近7天的平均折算，所以和当天的名次不完全同序。</p>
     </div>
   );
 }

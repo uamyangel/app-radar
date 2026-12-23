@@ -92,7 +92,7 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
           <div className="text-[15px] font-semibold">{cur.r.name}</div>
           {(scope === "all" ? cur.r.headline : cur.r.heads[scope]) && <p className="mt-0.5 text-pretty">{scope === "all" ? cur.r.headline : cur.r.heads[scope]}</p>}
           <dl className="tabular mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 text-ink-2">
-            <dt>站稳的新人</dt><dd className="text-right text-ink">{cur.s.steady}个</dd>
+            <dt>站稳的新人</dt><dd className="text-right text-ink">{cur.s.steady}家</dd>
             <dt className="min-w-0 truncate">第二名{cur.s.second!.name}{scope === "all" && `，${CC_ZH[cur.s.second!.cc]}`}</dt><dd className="text-right text-ink">{fmtUsd(cur.s.second!.usd)}</dd>
             <dt>新人一共</dt><dd className="text-right text-ink">{fmtUsd(cur.s.newUsd)}</dd>
             <dt>整个赛道</dt><dd className="text-right text-ink">{fmtUsd(cur.s.usd)}</dd>

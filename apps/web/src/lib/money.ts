@@ -35,7 +35,7 @@ export const thin = (days: number) => days < THIN_DAYS;
 export const dayAfter = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(5, 10);
 
 /** 评分：不到 20 个的写明几个，看得出分数还说明不了什么 */
-export const starText = (stars: number | null | undefined, n: number) => (!n || !stars ? "还没有评分" : `${stars.toFixed(1)}星，${n < 1000 ? n : n < 10_000 ? `${(n / 1000).toFixed(1)}千` : `${Math.round(n / 10_000)}万`}个评分`);
+export const starText = (stars: number | null | undefined, n: number) => (!n || !stars ? "还没有评分" : `${stars.toFixed(1)}星，${n < 10_000 ? n.toLocaleString("en-US") : `${(n / 10_000).toFixed(1).replace(/\.0$/, "")}万`}个评分`);
 
 /** 收入靠不靠得住，要说的才说：哪天起看不见；不在畅销榜、按付费榜估的；近 30 天没上榜几天 */
 export function chartNote(s: { days: number; last: string; paid?: number | null; gone?: boolean } | null | undefined, asOf: string): string {

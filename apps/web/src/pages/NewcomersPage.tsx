@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { EARN, spotOf, steady, whyNot, type Spot } from "@app-radar/shared/markets";
+import { EARN, near, spotOf, steady, whyNot, type Spot } from "@app-radar/shared/markets";
 import type { Cc, Newcomer, NewcomersResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
@@ -28,7 +28,7 @@ export function NewcomersPage({ search }: { search: string }) {
       .filter(({ a }) => (when === "bait") === !!a.bait)
       .filter(({ a, spot }) => (when !== "all" && when !== "weak") || steady(spot, asOf) === (when === "all"))
       .filter(({ a }) => !solo || a.person)
-      .filter(({ a }) => when === "all" || when === "weak" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
+      .filter(({ a, spot }) => when === "all" || when === "weak" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) && near(spot.last, asOf) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
       .sort((x, y) => y.spot.usd - x.spot.usd);
   }, [res.data, scope, when, asOf, solo]);
   return (

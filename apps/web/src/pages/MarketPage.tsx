@@ -20,25 +20,26 @@ const BIG = 6;
 const SOME = 500;
 const BG = /^背景[：:]\s*/;
 
-/** 图上面那句：新人拿走了多少。多半来自刚上榜几天的新人时，不拿这个比例说事 */
+/** 图上面那句：新人拿走了多少。多半来自还没站稳的新人时，不拿这个比例说事 */
 function shareTitle(s: MarketSide | undefined, fresh: number, gone: number, place: string, by?: MarketResp["data"]["by"]): string {
   // 三国合看时，看不全的国家不混进比例里
   const sides = by ? CCS.flatMap((cc) => (by[cc]?.usd ? [{ cc, s: by[cc]! }] : [])) : [], clear = sides.filter((x) => !atLeast(x.s));
   if (clear.length && clear.length < sides.length && s && s.thinUsd <= s.newUsd * 0.5) {
     const usd = clear.reduce((n, x) => n + x.s.usd, 0), mine = clear.reduce((n, x) => n + x.s.newUsd, 0), where = clear.map((x) => CC_ZH[x.cc]).join("和");
-    return mine ? `${where}的新人拿走了${pct(mine, usd)}，${sides.filter((x) => atLeast(x.s)).map((x) => CC_ZH[x.cc]).join("和")}看不全` : `${where}还没有新人进畅销榜`;
+    return !mine && s.baitUsd >= EARN ? `进了畅销榜的新人都被集中骂扣费，合计每月${fmtUsd(s.baitUsd)}` : mine ? `${where}的新人拿走了${pct(mine, usd)}，${sides.filter((x) => atLeast(x.s)).map((x) => CC_ZH[x.cc]).join("和")}看不全` : `${where}还没有新人进畅销榜`;
   }
+  if (s && !s.newUsd && s.baitUsd >= EARN) return `${place}进了畅销榜的新人都被集中骂扣费，合计每月${fmtUsd(s.baitUsd)}`;
   if (!s?.newUsd && gone) return `${place}现在没有新人在榜上，${gone}个最近掉出去了`;
   if (!s?.usd) return `${place}还没有App进畅销榜`;
   if (!s.newUsd) return `${place}还没有新人进畅销榜`;
   if (atLeast(s)) return `${place}还没有App稳过上榜门槛`;
-  if (s.thinUsd > s.newUsd * 0.5) return fresh === 1 ? "只有一个新人，刚上榜几天" : "新人的钱多半来自刚上榜几天的App";
+  if (s.thinUsd > s.newUsd * 0.5) return fresh === 1 ? "只有一个新人，还没站稳" : "新人的钱多半来自还没站稳的App";
   return s.newUsd >= s.usd * 0.995 ? `看得见的钱都在新人手里` : `新人拿走了${pct(s.newUsd, s.usd)}`;
 }
 /** 最上面那句：上架了多少个、站稳几个、拿走多少。做不做，先看这个比例 */
 function oddsTitle(tried: { n: number; capped: boolean } | null, s: MarketSide | undefined, share: string, partial: boolean): string {
   if (!tried) return partial ? "看得见的只是订阅的钱" : share;
-  const head = `近一年上架的${tried.capped ? "至少" : "约"}${tried.n}个同类里，${s?.steady ? `${s.steady}个站稳了` : "还没有一个站稳"}`;
+  const head = `近一年上架的${tried.capped ? "至少" : "约"}${tried.n}个同类里，${s?.steady ? `${s.steady}家站稳了${s.held > s.steady ? `（${s.held}个App）` : ""}` : "还没有一家站稳"}`;
   return partial || !s?.steady || !/^新人拿走了\d/.test(share) ? head : `${head}，${share.replace("新人拿走了", "新人拿走")}的钱`;
 }
 const CHART = { free: "免费榜", paid: "付费榜" } as const;
@@ -83,8 +84,8 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
   const partial = !!outside && !!d.brief?.outside?.most, title = oddsTitle(tried, s, share, partial), removed = gone.filter((g) => g.spot.gone).length;
   const doors = CCS.flatMap((cc) => (d.data.doors[cc] && (scope === "all" || cc === scope) ? [[cc, d.data.doors[cc]!] as const] : []));
   const say = [
-    s && s.newEarn > s.steady && `看得到每月赚$${EARN.toLocaleString("en-US")}以上的新人有${s.newEarn}个，站稳的${s.steady}个`,
-    s && s.solo > 0 && `站稳的里面${s.solo === s.steady ? (s.solo > 1 ? "都" : "") : `${s.solo}个`}是个人开发者`,
+    s && s.newEarn > s.held && `看得到每月赚$${EARN.toLocaleString("en-US")}以上的新人有${s.newEarn}个，站稳的${s.held}个`,
+    s && s.solo > 0 && `站稳的里面${s.solo === s.steady ? (s.solo > 1 ? "都" : "") : `${s.solo}家`}是个人开发者`,
     gone.length > 0 && `${gone.length}个上过榜又掉了出去${removed ? `，其中${removed}个已从商店下架` : ""}`,
     young && `站稳的里面上架最晚的是${young.name}，${ageOf(young.released, d.asOf)}，每月${fmtUsd(young.spot.usd)}`,
     title !== share && !title.includes("拿走") && !partial && share,
@@ -291,7 +292,7 @@ function Countries({ d }: { d: MarketResp }) {
     ...(cols.some((c) => c.s.baitUsd) ? [["差评骂扣费的新App", (c) => usd(c.s.baitUsd)] as Line] : []),
     ...(cols.some((c) => c.s.second) ? [["第二名新人", (c) => (c.s.second && c.s.second.usd >= SOME ? <>{usd(c.s.second.usd)}<span className="block truncate text-xs text-ink-3 sm:text-sm">{c.s.second.name}{!c.s.second.solid && `，${whyText(c.s.second.why, c.s.second) || "第一名没站稳"}`}</span></> : "–")] as Line] : []),
     ...(cols.some((c) => c.s.p10) ? [["赛道第10名", (c) => (c.s.p10 && c.s.p10 < c.s.floor ? "不到门槛" : usd(c.s.p10))] as Line] : []),
-    ["站稳的新人", (c) => (c.s.usd ? `${c.s.steady}个${c.s.solo ? `，${c.s.solo}个是个人` : ""}` : "–")],
+    ["站稳的新人", (c) => (c.s.usd ? <>{c.s.steady}家{c.s.solo > 0 && <span className="block text-xs text-ink-3 sm:text-sm">{c.s.solo}家是个人</span>}</> : "–")],
     ["上榜门槛", (c) => usd(d.data.floors[c.cc])],
     ...(cols.some((c) => oddsOf(d.tried[c.cc], c.s.newEarn)) ? [["近一年上架的同类", (c) => { const t = oddsOf(d.tried[c.cc], c.s.newEarn); return t ? `${t.capped ? "至少" : "约"}${t.n}个` : "–"; }] as Line] : []),
   ];

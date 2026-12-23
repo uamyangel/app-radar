@@ -20,6 +20,8 @@ RCOLS=$(psql "$LOCAL" -Atc "select string_agg(quote_ident(column_name), ',' orde
 psql "$LOCAL" -q -v ON_ERROR_STOP=1 -c "\copy (select $RCOLS from reviews where fetched_at >= timestamptz '2026-12-22' union all select $RCOLS from reviews where fetched_at < timestamptz '2026-12-22' and review_id = any (array(select q->>'id' from market_briefs b, lateral jsonb_path_query(b.brief, '\$.**.quotes[*]') q))) to '$TMP/reviews.csv' csv header"
 psql "$LOCAL" -q -v ON_ERROR_STOP=1 -c "\copy (select * from review_crawl_state where backfilled_at >= timestamptz '2026-12-22') to '$TMP/crawl.csv' csv header"
 psql "$LOCAL" -q -v ON_ERROR_STOP=1 -c "\copy (select * from app_store_changes where seen_on >= date '2026-12-22') to '$TMP/changes.csv' csv header"
+# 对着搜索结果复查过哪些 App，带上就不用重问
+psql "$LOCAL" -q -v ON_ERROR_STOP=1 -c "\copy (select * from insight_cache where key = 'refile') to '$TMP/refile.csv' csv header"
 
 echo "2/5 建表"
 DATABASE_URL="$TARGET" node --import tsx apps/pipeline/src/migrate.ts
@@ -50,6 +52,9 @@ echo "3/5 授权和导入"
   echo "create temp table changes_in (like app_store_changes) on commit drop;"
   echo "\\copy changes_in ($(head -1 "$TMP/changes.csv")) from '$TMP/changes.csv' csv header"
   echo "insert into app_store_changes select * from changes_in on conflict do nothing;"
+  echo "create temp table refile_in (like insight_cache) on commit drop;"
+  echo "\\copy refile_in from '$TMP/refile.csv' csv header"
+  echo "insert into insight_cache select * from refile_in on conflict (key) do nothing;"
   echo "commit;"
 } > "$TMP/load.sql"
 psql "$T" -q -v ON_ERROR_STOP=1 -f "$TMP/load.sql" >/dev/null

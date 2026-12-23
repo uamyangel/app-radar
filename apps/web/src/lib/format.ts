@@ -2,7 +2,7 @@ import { flags } from "virtual:app-config";
 import type { ChartRow } from "../../functions/_lib/types.ts";
 
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
-export const fmtCount = (n: number | null) => (n === null ? "–" : compact.format(n));
+export const fmtCount = (n: number | null) => (n === null ? "–" : n < 10_000 ? n.toLocaleString("en-US") : compact.format(n));
 
 export function fmtPrice(price: number | null, currency: string | null) {
   if (price === null) return "–";

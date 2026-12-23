@@ -55,7 +55,7 @@ export const BarLegend = ({ className = "" }: { className?: string }) => (
 /** 看得见的还不到一家上榜门槛：真正多大看不出来，只能说至少 */
 export const atLeast = (s: MarketSide) => s.usd > 0 && s.usd < s.floor;
 /** 这个国家没有一个 App 在畅销榜时的数 */
-export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, steady: 0, solo: 0, leader: null, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
+export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, steady: 0, held: 0, solo: 0, leader: null, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
 /** 上架过多少同类、几个赚到钱：没查过、搜到的还没有在赚的多，或者搜满了却数不出几个（新品被老产品挤在后面），就不说 */
 export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(tried.capped ? 20 : 5, earn) ? tried : null);
 export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };

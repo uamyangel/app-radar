@@ -32,7 +32,7 @@ test("第二名写出是哪个 App；收入更高但没站稳的列在 skipped �
 
 test("上榜没几天的新人的钱单独记", () => assert.equal(sideOf([row(1, 5_000, { days: 3 }), row(2, 4_000)]).thinUsd, 5_000));
 
-test("上榜满 8 天的凑得够两个，就在它们里面排第二名；没站稳的不管赚多少都不算", () => {
+test("上榜满 12 天的凑得够两个，就在它们里面排第二名；没站稳的不管赚多少都不算", () => {
   const s = sideOf([row(1, 90_000, { days: 3, series: [...Array(32).fill(0), ...Array(3).fill(90_000)] }), row(2, 50_000), row(3, 20_000)]);
   assert.equal(s.first, 50_000);
   assert.equal(s.second!.id, 3);
@@ -76,9 +76,14 @@ test("同一家的两个 App 占了前两名，第二名看下一家；没有下
   assert.equal(sideOf(two).second, null);
 });
 
-test("掉榜三天以上、收入和评分数对不上、每月不到两千的，都不算站稳，写明为什么", () => {
+test("同一家做了两个站稳的 App：站稳的算一家，App 数另记", () => {
+  const s = sideOf([row(1, 9_000, { maker: "x", person: true }), row(2, 7_000, { maker: "x", person: true }), row(3, 4_000)]);
+  assert.deepEqual([s.steady, s.held, s.solo], [2, 3, 1]);
+});
+
+test("掉榜的不当第二名；收入和评分数对不上、每月不到两千的，都不算站稳，写明为什么", () => {
   const why = (o: object) => sideOf([row(1, 900_000), row(2, 30_000, o)]).second!.why;
-  assert.equal(why({ last: "2026-12-20" }), "off");
+  assert.equal(sideOf([row(1, 900_000), row(2, 30_000, { last: "2026-12-20" })]).second, null);
   assert.equal(why({ last: "2026-12-21" }), undefined);
   assert.equal(why({ ratings: 3 }), "odd");
   assert.equal(why({ usd: 1_500 }), "usd");
@@ -96,7 +101,17 @@ test("最近 7 天的变化：第一次上榜、掉榜满 3 天、第二名和�
     at(5, 0, { series: line((i) => (i < 30 ? 9_000 : 0)), seen: seen((i) => i < 30), last: days[29], gone: true }),
     at(6, 5_000, { seen: seen((i) => i < 33), last: days[32] }), // 才掉 2 天，还可能回来
     at(7, 9_000, { newcomer: false, days: 1, first: days[34], seen: seen((i) => i === 34) }),
+    at(8, 6_000, { days: 1, first: days[31], last: days[31], seen: seen((i) => i === 31) }), // 露一天脸就走的不算第一次上榜
   ], days);
   assert.deepEqual(xs.map((x) => [x.kind, x.id, x.on, x.was?.id, x.since, x.gone]), [
     ["second", 2, days[32], 3, undefined, undefined], ["out", 5, days[32], undefined, days[30], true], ["in", 4, days[32], undefined, undefined, undefined]]);
+});
+
+test("原来的第二名下架了，后面那家是补上来的：写出原来是谁", () => {
+  const days = Array.from({ length: 35 }, (_, i) => new Date(Date.parse(DAY) + (i - 34) * 86_400_000).toISOString().slice(0, 10));
+  const at = (id: number, usd: number, o: object = {}) => ({ ...row(id, usd), market: 1, about: null, first: days[0]!, ...o });
+  const seen = (f: (i: number) => boolean) => days.map((_, i) => f(i));
+  const xs = changesOf([at(1, 90_000), at(2, 0, { series: days.map((_, i) => (i < 22 ? 70_000 : 0)), seen: seen((i) => i < 22), last: days[21], days: 17, gone: true }),
+    at(3, 20_000, { days: 13, first: days[22], series: days.map((_, i) => (i >= 22 ? 20_000 : 0)), seen: seen((i) => i >= 22) })], days);
+  assert.deepEqual(xs.filter((x) => x.kind === "second").map((x) => [x.id, x.was?.id, x.was?.out]), [[3, 2, "gone"]]);
 });

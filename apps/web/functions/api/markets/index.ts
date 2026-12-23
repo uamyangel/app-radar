@@ -48,7 +48,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
   };
   const out = rows.map((r): MarketRow => {
     const mine = r.rival || r.mark === "follow", fresh = (r.fresh ?? []).filter((a) => !baits(a.reviews)), quiet = (r.quiet ?? []).filter((a) => !baits(a.reviews));
-    if (r.kind === "consumer") { totals.all += r.total.steady; for (const cc of CCS) totals[cc] += r.by[cc]?.steady ?? 0; }
+    if (r.kind === "consumer") { totals.all += r.total.held; for (const cc of CCS) totals[cc] += r.by[cc]?.held ?? 0; }
     // 只有别的国家有第二家做成、这里还没有的才要列谁试过
     const open = CCS.filter((cc) => !r.by[cc]?.newEarn && Object.values(r.by).some((s) => s.second && s.second.cc !== cc && s.second.usd >= EARN));
     return {

@@ -30,6 +30,7 @@ import { runDescribe } from "./describe.ts";
 import { runLabel } from "./label.ts";
 import { runMoney } from "./money.ts";
 import { runMarkets } from "./markets.ts";
+import { runRefile } from "./refile.ts";
 import { runSupply } from "./supply.ts";
 import { runBriefs } from "./briefs.ts";
 import { runPresence } from "./presence.ts";
@@ -39,8 +40,8 @@ import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
 // 按代码里的固定顺序执行，和这里写的先后一致
-const STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
-const DEFAULT_STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "briefs", "events", "checks", "trends", "weekly"];
+const STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
+const DEFAULT_STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "weekly"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -140,6 +141,7 @@ async function main() {
         use(modelFor("scenes"));
         await runSupply(ctx, { maxSearches: Number(values["max-searches"] ?? (auto ? 120 : 1500)), markets: Number(values["markets-top"] ?? SUPPLY_TOP) });
       }
+      if (on("refile") && !ctx.stopped) { let moved = 0; await write(async () => { moved = await runRefile(ctx); }); if (moved && on("markets")) await runMarkets(ctx); }
       if (on("briefs") && !ctx.stopped) await write(() => runBriefs(ctx, { markets: Number(values["briefs-top"] ?? BRIEFS_TOP), only: values.markets?.split(",").map(Number) }));
       // 找事件、复核和每日序列不调 AI，额度停下也照跑
       if (on("events")) await runEvents(ctx);
