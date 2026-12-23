@@ -138,7 +138,7 @@ export type WatchFeedItem = {
 export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; /** 名单里的 App 最集中的赛道 */ market: { id: number; name: string } | null };
 
 // ───────── 赛道 ─────────
-import type { Brief, Cc, MarketApp as MApp, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
+import type { Brief, Cc, Change, MarketApp as MApp, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
 export type { Brief, Cc, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
 export type MarketMark = { mark: MarkKind; note: string | null } | null;
 export type MiniApp = { id: number; name: string; icon: string | null; usd: Partial<Record<Cc, number>>; usdSum: number };
@@ -164,6 +164,8 @@ export type MarketsResp = {
   asOf: string | null; since: string | null;
   /** 每月赚到 EARN 以上的新人有几个，不含你不做的 */
   totals: Record<Cc | "all", number>;
+  /** 和前一天比的变化，只有消费者赛道、没标不做的；赛道名在 rows 里 */
+  today: Change[];
   rows: MarketRow[];
 };
 export type MarketPlayer = MApp & {
@@ -177,12 +179,14 @@ export type MarketResp = {
   brief: Brief | null; briefAt: string | null; quotes: MarketQuote[];
   mark: MarketMark; rival: boolean; opps: { id: number; title: string }[];
   next: { id: number; name: string } | null;
+  /** 你跟踪的竞品里，在这个赛道、但畅销榜和下载榜上都没见过的 */
+  unseen: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; released: string | null; ratings: number }[];
 };
 export type Newcomer = {
   id: number; cc: Cc; name: string; icon: string | null; developer: string | null; about: string | null; released: string | null;
   usdSum: number; by: Partial<Record<Cc, Spot & { first: string; series: number[]; seen: boolean[] }>>;
   /** 近 120 天的评论里，在说被扣费、被骗的；够多才有 */
-  bait: { n: number; charged: number } | null; ratings: number;
+  bait: { n: number; charged: number } | null; ratings: number; /** 赚得最多的那一国的 */ stars: number | null; starsN: number;
   market: { id: number; name: string; kind: string } | null; shots: string[]; /** 一行写清怎么收费 */ price: string;
 };
 export type NewcomersResp = { asOf: string | null; since: string | null; rows: Newcomer[] };

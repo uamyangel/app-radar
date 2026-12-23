@@ -7,7 +7,7 @@
  *      抖动的方差 = 需求本身的波动 + 常数 ÷ 收入（泊松噪声），常数由接得上总榜的品类拟合。覆盖品类中段和尾部
  *   3. 付费榜：没有内购的 App 收入就是下载费。总付费榜的名次换成一天卖几份，乘单价，和它在品类畅销榜上折出的收入应该相等。覆盖中段和尾部
  * 绝对值（每国总榜第 100 名一个月多少钱）用公开披露过收入的 App 定，见 OVERALL。
- * 小品类榜尾是凑数的：没有销售，苹果按固定顺序排，相邻两个 App 天天挨在一起。查出来的名次之后一律算 0。
+ * 小品类的榜尾卖得很少，大半按固定顺序排，相邻两个 App 天天挨在一起。查出来从哪一名开始，之后收入按陡得多的 TAIL 往下掉。
  */
 import { CCS, type Cc } from "./markets.ts";
 
@@ -15,7 +15,7 @@ export type Curve = {
   /** 第 10 名的月收入（美元） */
   usd10: number;
   beta: number;
-  /** 这个名次之后没有真实销售 */
+  /** 这个名次之后大半按固定顺序排，卖得很少：收入掉得更快，名次抖动也不再说明收入 */
   cut: number;
   /** 接总榜用到几个 App；第 30–70 名的抖动方差 */
   links: number;
@@ -46,7 +46,9 @@ export const MONEY_ERROR = { us: { x: 1.6, n: 49 }, jp: { x: 3, n: 3 }, cn: { x:
 const BETA = { mean: 1.15, sd: { us: 0.15, jp: 0.25, cn: 0.25 } as Record<Cc, number> };
 
 export const usdAtOverall = (cc: Cc, rank: number) => OVERALL[cc].usd100 * (100 / rank) ** OVERALL[cc].alpha;
-export const usdAtRank = (c: Curve, rank: number) => (rank > c.cut ? 0 : c.usd10 * (10 / rank) ** c.beta);
+/** 榜尾（cut 之后）的幂指数：9 个小品类里 120 个没有内购的付费 App，付费榜折出来的收入随畅销榜名次掉多快（-2.8±0.3，2026-12-24） */
+const TAIL = 2.8;
+export const usdAtRank = (c: Curve, rank: number) => c.usd10 * (10 / Math.min(rank, c.cut)) ** c.beta * (rank > c.cut ? (c.cut / rank) ** TAIL : 1);
 
 /** 一个 App 某天的月化收入：在总榜上就按总榜的名次；否则按品类榜的名次，但不会高过总榜第 100 名 */
 export function monthlyUsd(m: MoneyModel, cc: Cc, genre: number, rank: number | null, overallRank: number | null): number {
@@ -64,8 +66,8 @@ export const paidUsd = (m: MoneyModel, cc: Cc, genre: number, rank: number, pric
   const c = m.paid?.[`${cc}:${genre}`];
   return c ? c.units10 * (10 / rank) ** PAID_BETA * 30 * price * FX[cc] : 0;
 };
-/** 看得见的最低收入：品类畅销榜第 100 名（或者真实销售到头的那一名）一个月多少。赚得比这少的，畅销榜上看不到 */
-export const floorUsd = (m: MoneyModel, cc: Cc, genre: number) => { const c = m.curves[`${cc}:${genre}`]; return c ? monthlyUsd(m, cc, genre, Math.min(100, c.cut), null) : 0; };
+/** 看得见的最低收入：品类畅销榜第 100 名一个月多少。赚得比这少的，畅销榜上看不到 */
+export const floorUsd = (m: MoneyModel, cc: Cc, genre: number) => { const c = m.curves[`${cc}:${genre}`]; return c ? monthlyUsd(m, cc, genre, 100, null) : 0; };
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2) : NaN; };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -119,10 +121,11 @@ export function factsOf(snaps: Snapshot[]): CatFacts[] {
         if (n0 !== undefined && n1 !== undefined) { const g = glue[Math.min(9, Math.floor(i / 10))]!; g[1]!++; if (n1 - n0 === 1) g[0]!++; }
       });
     }
-    // 从第 21 名起，连续两段都有三成以上「天天挨着」，说明从这里开始是凑数的
+    // 大品类越往后名次越乱，「天天挨着」的比例一路降到几个百分点；小品类降到底以后又升上来。
+    // 从第 21 名起、过了最低的那一段以后，连续两段都有两成以上，就是从这里开始按固定顺序排的
     let cut = 100;
     const share = glue.map(([a, b]) => (b! > 0 ? a! / b! : 0));
-    for (let i = 2; i < 9; i++) if (share[i]! >= 0.3 && share[i + 1]! >= 0.3) { cut = i * 10; break; }
+    for (let i = 2; i < 9; i++) if (share[i]! >= 0.2 && share[i + 1]! >= 0.2 && Math.min(...share.slice(0, i)) < share[i]! * 0.8) { cut = i * 10; break; }
     out.push({
       key, cc: c.cc, cut,
       links: [...byApp.values()].map((e) => ({ lr: mean(e.lr), lusd: mean(e.lusd), days: e.lr.length })),
@@ -177,7 +180,7 @@ export function fitPaid(paid: Snapshot[], gross: Snapshot[], m: MoneyModel, pure
       e.set(id, x);
       if (r0 !== undefined) x.off.push(PAID_BETA * (lr - Math.log(r0))); // 品类线比总榜线低多少
       const price = pure.get(`${s.country}:${id}`), rg = g?.get(id);
-      if (!price || rg === undefined) return;
+      if (!price || rg === undefined || rg > (m.curves[k]?.cut ?? 0)) return; // 榜尾那段的线是用付费榜定的，不能反过来定付费榜
       const usd = monthlyUsd(m, s.country, s.genreId, rg, o?.get(id) ?? null);
       if (usd > 0) { x.units.push(Math.log(usd / 30 / price) + PAID_BETA * lr); x.lr.push(Math.log(rg)); }
     });
@@ -197,7 +200,7 @@ export function fitPaid(paid: Snapshot[], gross: Snapshot[], m: MoneyModel, pure
       out[k] = { units10: Math.round(10 * Math.exp(top + offOf(k)) / 10 ** PAID_BETA) / 10, links: off.get(k)?.n ?? 0 };
       if (off.has(k)) anchors.set(k, [...seen.get(k)!.values()].filter((x) => x.units.length).map((x) => {
         const lr = mean(x.lr), c = m.curves[k]!, implied = mean(x.units) - (top + offOf(k)); // 畅销榜折出来的比付费榜折出来的高多少
-        return { lr, lusd: Math.log(c.usd10) - c.beta * (lr - Math.log(10)) - implied }; // 不用 usdAtRank：平均名次正好在榜尾时，取整误差会让它变成 0
+        return { lr, lusd: Math.log(usdAtRank(c, Math.exp(lr))) - implied };
       }));
     }
   }
@@ -213,14 +216,14 @@ export function fitMoney(snaps: Snapshot[], paid?: { snaps: Snapshot[]; pure: Ma
       const obs = linkObs(f);
       BANDS.forEach((b, i) => {
         const v = f.jitter[i];
-        if (v == null || b.at > f.cut) return;
+        if (v == null || b.hi > f.cut) return; // 固定顺序排的那一段混进来，抖动会变小，看着像赚得更多
         // 抖动接近需求本身的波动时，几乎不含收入信息：误差放大
         const signal = v - jit.s0;
         if (!(jit.A > 0) || signal <= 0 || signal < jit.s0 * 0.25) return;
         obs.push({ lr: Math.log(b.at), lusd: Math.log(jit.A / signal), sd: 0.45 * (1 + jit.s0 / signal) });
       });
       // 同品类几个 App 共用一条付费榜的线，误差不独立，也给一个共同的下限
-      const xs = anchors.get(f.key) ?? [], fix = f.cc === "us" ? US_GENRE[Number(f.key.slice(3))] ?? 1 : 1;
+      const xs = (anchors.get(f.key) ?? []).filter((x) => x.lr <= Math.log(f.cut)), fix = f.cc === "us" ? US_GENRE[Number(f.key.slice(3))] ?? 1 : 1;
       for (const x of xs) obs.push({ lr: x.lr, lusd: x.lusd - Math.log(fix), sd: Math.sqrt(0.7 ** 2 + 0.6 ** 2 * xs.length) });
       const l = fitLine(obs, f.cc);
       if (!l) continue;

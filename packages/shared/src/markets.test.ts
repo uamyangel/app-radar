@@ -10,7 +10,7 @@ test("扣费投诉集中：至少 4 条，并且占两成以上", () => {
 });
 
 test("刚冒出第二家：到了 5000 美元，一周前还不到一半", () => {
-  const second = (usd: number, week: number): Second => ({ cc: "us", id: 1, usd, prev: null, days: 12, week });
+  const second = (usd: number, week: number): Second => ({ cc: "us", id: 1, usd, prev: null, days: 12, week, solid: true, stars: 4.5, ratings: 100, line: [] });
   assert.equal(justTwo(second(19000, 0)), true);
   assert.equal(justTwo(second(4900, 0)), false);
   assert.equal(justTwo(second(10000, 6000)), false);
@@ -18,8 +18,8 @@ test("刚冒出第二家：到了 5000 美元，一周前还不到一半", () =>
 });
 
 test("三国合看一个App：钱相加，天数和名次取赚得最多的那国；三周前都不在榜是 null", () => {
-  const by = { us: { usd: 100, prev: null, days: 3, last: "2026-12-20", rank: 90 }, jp: { usd: 900, prev: 50, days: 20, last: "2026-12-23", rank: 12 } };
-  assert.deepEqual(spotOf(by, "all"), { usd: 1000, prev: 50, days: 20, last: "2026-12-23", rank: 12 });
+  const by = { us: { usd: 100, prev: null, week: 0, days: 3, last: "2026-12-20", rank: 90 }, jp: { usd: 900, prev: 50, week: 700, days: 20, last: "2026-12-23", rank: 12 } };
+  assert.deepEqual(spotOf(by, "all"), { usd: 1000, prev: 50, week: 700, days: 20, last: "2026-12-23", rank: 12 });
   assert.equal(spotOf(by, "cn"), null);
   assert.equal(spotOf({ us: by.us }, "all")!.prev, null);
 });

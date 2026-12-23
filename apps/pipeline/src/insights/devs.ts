@@ -31,10 +31,10 @@ const SYSTEM = `你在给 App Store 的开发者分类，用来判断他们的 A
 export async function runDevs(ctx: RunCtx) {
   const started = new Date();
   const s = { classified: 0, batches: 0, by_type: {} as Record<string, number> };
-  const include = pgIntArray(ctx.genres ?? ctx.cfg.insights.include_genres);
+  const include = pgIntArray(ctx.genres ?? ctx.cfg.genres.filter((g) => g > 0));
   for (;;) {
     if (ctx.stopped) break;
-    // 有近期评论的、还没分类的开发者；评分多的先做（更可能是品牌）
+    // 有近期评论或者能赚到钱的新 App（算不算新人要看开发者类型）、还没分类的开发者；评分多的先做（更可能是品牌）
     const rows = await ctx.db.execute<{ id: number; name: string; apps: string }>(sql`
       select a.developer_id::float8 id, max(a.developer) name,
              string_agg(distinct left(a.name, 40), ' / ') filter (where a.name is not null) apps
@@ -42,7 +42,8 @@ export async function runDevs(ctx: RunCtx) {
       left join developers d on d.developer_id = a.developer_id
       where d.developer_id is null and a.developer_id is not null
         and a.primary_genre_id = any(${include}::int[])
-        and exists (select 1 from reviews r where r.app_id = a.app_id and r.country = a.country and r.reviewed_at > now() - interval '90 days')
+        and (exists (select 1 from reviews r where r.app_id = a.app_id and r.country = a.country and r.reviewed_at > now() - interval '90 days')
+          or exists (select 1 from app_money m where m.app_id = a.app_id and m.newcomer and m.usd >= 500))
       group by a.developer_id
       order by max(a.rating_count) desc nulls last
       limit ${BATCH}`);

@@ -74,7 +74,7 @@ function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[
         <a href={`/m/${r.id}`} onClick={onLinkClick} className="text-2xl font-semibold tracking-tight hover:underline">{r.name}</a>
         {r.mark?.note && <p className="mt-1">{r.mark.note}</p>}
         {r.headline && <p className="mt-1 text-pretty">{r.headline}</p>}
-        <p className="tabular mt-1 text-ink-2">整个赛道每月约{fmtUsd(r.total.usd)}{r.total.prev !== null && <>，比三周前<Trend now={r.total.usd} prev={r.total.prev} /></>}，{r.total.newUsd ? `新人拿走${fmtUsd(r.total.newUsd)}` : "现在没有新人在榜上"}</p>
+        <p className="tabular mt-1 text-ink-2">整个赛道每月约{fmtUsd(r.total.usd)}{r.total.prev !== null && <>，<Trend now={r.total.usd} prev={r.total.prev} /></>}，{r.total.newUsd ? `新人拿走${fmtUsd(r.total.newUsd)}` : "现在没有新人在榜上"}</p>
         <div className="mt-3"><Flow {...r.daily!} height={130} /></div>
       </div>
       <ul className="self-center">

@@ -6,11 +6,11 @@ import { triedOf } from "../../_lib/tried.ts";
 import type { MarketPlayer, MarketQuote, MarketResp } from "../../_lib/types.ts";
 
 const Q = z.object({ id: z.coerce.number().int().positive(), rivals: z.string().regex(/^[\d,]*$/).default("") });
-/** 商店页资料带给前端的：赚得最多的 12 个，赚得最多的 16 个新人，最近掉出畅销榜的 8 个新人 */
-const LEADERS = 12, FRESH = 16, GONE = 8;
+/** 商店页资料带给前端的：赚得最多的 12 个，新人（和首页的个数对得上），最近掉出畅销榜的 12 个新人 */
+const LEADERS = 12, FRESH = 80, GONE = 12;
 
-/** 掉出去的新人按三周前赚多少排 */
-const peak = (a: MarketApp) => Object.values(a.by).reduce((n, x) => n + (x.prev ?? 0), 0);
+/** 掉出去的新人按最高一天赚多少排 */
+const peak = (a: MarketApp) => Math.max(...Object.values(a.by).map((x) => x.peak ?? 0));
 
 export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
   const [m] = await db.execute<{ id: number; name: string; kind: string; desc: string | null; as_of: string; data: MarketData; brief: Brief | null; brief_at: string | null; mark: "follow" | "drop" | null; note: string | null; rival: boolean }>(sql`
@@ -47,8 +47,12 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
     where k.kind = 'consumer' and k.merged_into is null and (s.data->'total'->'second'->>'usd')::float8 < ${m.data.total.second?.usd ?? 0}
       and not exists (select 1 from market_marks d where d.market_id = k.id and d.mark = 'drop')
     order by (s.data->'total'->'second'->>'usd')::float8 desc limit 1`);
+  const known = new Set([...apps.map((a) => a.id), ...m.data.trying.map((t) => t.id)]);
+  const unseen = m.rival ? (await db.execute<MarketResp["unseen"][number]>(sql`
+    select distinct on (x.app_id) x.app_id::float8 id, a.country cc, coalesce(x.brand, a.name) "name", a.icon_url icon, x.about, a.release_date::date::text released, coalesce(a.rating_count, 0)::int ratings
+    from app_markets x join apps a on a.app_id = x.app_id where x.market_id = ${m.id} and x.app_id = any(${`{${q.rivals}}`}::bigint[]) order by x.app_id, a.rating_count desc nulls last`)).filter((r) => !known.has(r.id)) : [];
   return {
-    id: m.id, name: m.name, kind: m.kind, desc: m.desc, asOf: m.as_of, data: m.data, players,
+    unseen, id: m.id, name: m.name, kind: m.kind, desc: m.desc, asOf: m.as_of, data: m.data, players,
     tried: triedOf(supply.map((s) => ({ cc: s.cc, ids: s.data.newIds, capped: s.data.capped }))),
     supply: Object.fromEntries(supply.map((s) => [s.cc, { ...s.data, newIds: [], checkedOn: s.on }])),
     brief: m.brief, briefAt: m.brief_at, quotes: [...quotes], mark: m.mark ? { mark: m.mark, note: m.note } : null, rival: m.rival, opps: [...opps], next: next ?? null,

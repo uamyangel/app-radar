@@ -21,5 +21,14 @@ export const onRequestGet = api(Q, async (q, db): Promise<SearchResp> => {
     select m.id::float8 id, m.name, (s.data->'total'->>'usd')::float8 usd from markets m join market_stats s on s.market_id = m.id
     where m.merged_into is null and m.kind not in ('company', 'other') and (m.name ilike ${like} or m.description ilike ${like})
     order by (m.name ilike ${like}) desc, 3 desc limit 5`);
+  // 名字里没有这个词的赛道，看搜到的 App 多数在哪：搜「减肥」要能找到卡路里
+  if (markets.length < 5 && apps.length) {
+    const more = await db.execute<SearchResp["markets"][number] & { n: number }>(sql`
+      select m.id::float8 id, m.name, (s.data->'total'->>'usd')::float8 usd, count(*)::int n from app_markets x join markets m on m.id = x.market_id join market_stats s on s.market_id = m.id
+      where x.app_id in (select app_id from apps where name ilike ${like} or subtitle ilike ${like}) and m.merged_into is null and m.kind not in ('company', 'other')
+      group by 1, 2, 3 having count(*) >= 2 order by n desc, 3 desc limit 5`);
+    const has = new Set(markets.map((m) => m.id));
+    markets.push(...more.filter((m) => !has.has(m.id)).slice(0, 5 - markets.length).map(({ id, name, usd }) => ({ id, name, usd })));
+  }
   return { markets: [...markets], apps: [...apps] };
 });

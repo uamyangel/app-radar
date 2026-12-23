@@ -1,4 +1,4 @@
-import { baits, EARN, type Brief, type Cc, type MarketApp, type MarketData, type MarketSide, type Trying } from "@app-radar/shared/markets";
+import { baits, EARN, type Brief, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Trying } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api } from "../../_lib/api.ts";
@@ -58,5 +58,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
       daily: r.daily && r.days ? { days: r.days, ...r.daily } : null, gone: mine ? goneOf(quiet) : [],
     };
   });
-  return { asOf: rows[0]?.as_of ?? null, since: d?.since ?? null, totals, rows: out };
+  const [t] = await db.execute<{ items: Change[] | null }>(sql`select value->'items' items from insight_cache where key = 'market-today'`);
+  const shown = new Set(out.filter((r) => r.kind === "consumer" && r.mark?.mark !== "drop").map((r) => r.id));
+  return { asOf: rows[0]?.as_of ?? null, since: d?.since ?? null, totals, today: (t?.items ?? []).filter((c) => shown.has(c.market)), rows: out };
 }, { cache: false });

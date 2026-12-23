@@ -14,8 +14,11 @@ export type Supply = {
 /** 扣费投诉集中：近 120 天至少 4 条一两星评论在说被扣费、被骗，并且占全部评论两成以上。这种 App 靠诱导订阅赚钱，不算进新人 */
 export const baits = (r: { n: number; charged: number } | undefined) => !!r && r.charged >= 4 && r.charged / r.n >= 0.2;
 
-/** 这周刚冒出第二家：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45% */
-export const justTwo = (x: Second | null | undefined) => !!x && x.usd >= 5000 && x.week <= x.usd * 0.45;
+/** 评分低于 3 星（至少 5 个评分）：钱是赚到了，用户不认，不能拿它说明路走得通 */
+export const poor = (r: { stars?: number | null; ratings: number }) => r.stars != null && r.stars > 0 && r.stars < 3 && r.ratings >= 5;
+
+/** 这周刚冒出第二家：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45%；两家今天都还在榜，第二家至少上榜 3 天 */
+export const justTwo = (x: Second | null | undefined) => !!x && x.usd >= 5000 && x.days >= 3 && x.week <= x.usd * 0.45;
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */
 export function usdText(n: number): string {
@@ -50,6 +53,8 @@ export type Spot = {
   usd: number;
   /** 三周前的，那时不在榜是 null */
   prev: number | null;
+  /** 一周前的：和三周前比是涨、这一周却在跌的，要看得出来 */
+  week: number;
   /** 近 30 天有几天看得见收入：在畅销榜前 100，或者在付费榜前 100 */
   days: number;
   /** 最近一次看得见的日期 */
@@ -78,6 +83,9 @@ export type MarketApp = {
   usdSum: number;
   by: Partial<Record<Cc, Spot>>;
   ratings: number;
+  /** 赚得最多的那一国的平均星级和评分个数 */
+  stars: number | null;
+  starsN: number;
   price: number | null;
   currency: string | null;
   /** fresh：一年内上架；indie：开发者没有别的大收入 App、不是大公司 */
@@ -95,13 +103,19 @@ export function spotOf(by: MarketApp["by"], scope: Cc | "all"): Spot | null {
   if (!xs.length) return null;
   const main = xs.reduce((a, b) => (b.usd > a.usd || (b.usd === a.usd && b.last > a.last) ? b : a));
   return {
-    usd: xs.reduce((n, x) => n + x.usd, 0), prev: xs.some((x) => x.prev !== null) ? xs.reduce((n, x) => n + (x.prev ?? 0), 0) : null,
+    usd: xs.reduce((n, x) => n + x.usd, 0), prev: xs.some((x) => x.prev !== null) ? xs.reduce((n, x) => n + (x.prev ?? 0), 0) : null, week: xs.reduce((n, x) => n + x.week, 0),
     days: main.days, last: main.last, rank: main.rank, ...(main.paid ? { paid: main.paid } : {}), ...(main.peak ? { peak: main.peak } : {}),
   };
 }
 
-/** 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了。上榜满 THIN_DAYS 天的优先，凑不够两个才看刚上榜的 */
-export type Second = { cc: Cc; id: number; usd: number; prev: number | null; days: number; /** 一周前第二名的月收入 */ week: number };
+/**
+ * 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了。
+ * solid：两家都上榜满 THIN_DAYS 天、评分不低于 3 星；凑不够两个才看其余的，solid 是 false
+ */
+export type Second = { cc: Cc; id: number; usd: number; prev: number | null; days: number; /** 一周前第二名的月收入 */ week: number; solid: boolean; stars: number | null; ratings: number; /** 最近 35 天每天折成的月收入 */ line: number[] };
+
+/** 一天里的变化：谁第一次上榜，谁掉了出去，哪个赛道的第二名换了人 */
+export type Change = { kind: "in" | "out" | "second"; market: number; cc: Cc; id: number; name: string; icon: string | null; about: string | null; usd: number; /** 换下来的那个；原来没有第二名就没有 */ was?: { id: number; name: string; usd: number } };
 
 export type MarketSide = {
   usd: number;
@@ -143,6 +157,8 @@ export type MarketData = {
   daily: Record<Cc | "all", { usd: number[]; newUsd: (number | null)[] }>;
   days: string[];
   trying: Trying[];
+  /** 新人每天折成的月收入，和 days 对齐；赚得最多的和最近掉出去的才有 */
+  lines: Record<string, Partial<Record<Cc, number[]>>>;
   /** 每一国看得见的最低收入（见 MarketSide.floor）；这个赛道在那里一个 App 都看不见时，按它最常在的品类算 */
   floors: Partial<Record<Cc, number>>;
 };

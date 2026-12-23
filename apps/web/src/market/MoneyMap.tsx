@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { MarketRow, MarketSide } from "../../functions/_lib/types.ts";
-import { CC_ZH, fmtUsd, thin } from "../lib/money.ts";
+import { CC_ZH, fmtUsd } from "../lib/money.ts";
 import { navigate } from "../lib/router.ts";
 import { clip, iconAt, placeLabels, spread, usdTicks, useWidth, type Scope } from "./bits.tsx";
 
@@ -21,7 +21,7 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
   const g = useMemo(() => {
     if (!w) return null;
     const val = (x: { s: MarketSide }) => x.s.second?.usd ?? 0, isMine = (r: MarketRow) => r.rival || r.mark?.mark === "follow";
-    const any = rows.filter((x) => val(x) >= 1000), all = any.filter((x) => !thin(x.s.second!.days)).sort((a, b) => val(b) - val(a));
+    const any = rows.filter((x) => val(x) >= 1000), all = any.filter((x) => x.s.second!.solid).sort((a, b) => val(b) - val(a));
     const xs = [...new Set([...all.filter((x) => isMine(x.r)), ...all.slice(0, narrow ? 26 : 72)])];
     if (xs.length < 2) return null;
     const topOf = (r: MarketRow) => (scope === "all" ? r.fresh[0] : [...r.fresh].sort((a, b) => (b.usd[scope] ?? 0) - (a.usd[scope] ?? 0))[0]);
@@ -99,7 +99,7 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
             <dt>新人一共</dt><dd className="text-right text-ink">{fmtUsd(cur.s.newUsd)}</dd>
             <dt>整个赛道</dt><dd className="text-right text-ink">{fmtUsd(cur.s.usd)}</dd>
           </dl>
-          {thin(cur.s.second!.days) ? <p className="mt-1.5 text-ink-3">第二名只上榜{cur.s.second!.days}天</p> : cur.icon && <p className="mt-1.5 truncate text-ink-3">图标是第一名新人{clip(cur.app, 12)}</p>}
+          {!cur.s.second!.solid ? <p className="mt-1.5 text-ink-3">第二名还没站住：上榜{cur.s.second!.days}天{cur.s.second!.stars ? `，${cur.s.second!.stars.toFixed(1)}星` : ""}</p> : cur.icon && <p className="mt-1.5 truncate text-ink-3">图标是第一名新人{clip(cur.app, 12)}</p>}
           {narrow && <p className="text-ink-3">再点一下打开</p>}
         </div>
       )}

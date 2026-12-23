@@ -4,10 +4,12 @@ import { dailyUsd, fitMoney, floorUsd, monthlyUsd, nowUsd, offChart, OVERALL, pa
 
 const model: MoneyModel = { curves: { "us:6023": { usd10: 100_000, beta: 1, cut: 80, links: 5, jitter: null }, "us:6008": { usd10: 90_000_000, beta: 1, cut: 200, links: 5, jitter: null } } };
 
-test("名次换收入：在总榜上按总榜，品类榜尾凑数的名次算 0，不会高过总榜第 100 名", () => {
+test("名次换收入：在总榜上按总榜，小品类榜尾接着往下掉、掉得更陡、不断崖，不会高过总榜第 100 名", () => {
   assert.equal(monthlyUsd(model, "us", 6023, 10, null), 100_000);
   assert.equal(monthlyUsd(model, "us", 6023, 20, null), 50_000);
-  assert.equal(monthlyUsd(model, "us", 6023, 81, null), 0);
+  const at = (r: number) => monthlyUsd(model, "us", 6023, r, null);
+  assert.ok(at(81) < at(80) && at(81) > at(80) * 0.95);
+  assert.ok(at(100) / at(80) < at(80) / at(64));
   assert.equal(monthlyUsd(model, "us", 6023, 3, 100), OVERALL.us.usd100);
   assert.equal(monthlyUsd(model, "us", 6008, 50, null), OVERALL.us.usd100);
   assert.equal(monthlyUsd(model, "us", 9999, 1, null), 0);

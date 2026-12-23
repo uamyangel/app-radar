@@ -3,8 +3,7 @@ import { EARN, spotOf, type Spot } from "@app-radar/shared/markets";
 import type { Cc, Newcomer, NewcomersResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
-import { ageOf, CC_ZH, chartNote, fmtUsd, thin } from "../lib/money.ts";
-import { fmtCount } from "../lib/format.ts";
+import { ageOf, CC_ZH, chartNote, fmtUsd, starText, thin } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { baitText } from "../market/AgeChart.tsx";
 import { Phrases, ScopeTabs, scopeOf, setParam, Shots, Spark, Trend, type Scope } from "../market/bits.tsx";
@@ -68,12 +67,12 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
         </a>
         <span className="tabular shrink-0 text-right">
           <span className={`block text-[17px] font-semibold ${thin(spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(spot.usd)}</span>
-          <span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} /></span>
+          <span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} week={spot.week} /></span>
         </span>
       </div>
       <div className="tabular mt-2 flex items-end justify-between gap-3 text-sm">
         <span className="min-w-0">
-          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), a.ratings ? `${fmtCount(a.ratings)}个评分` : "还没有评分", a.price].filter(Boolean).join("，")} /></span>
+          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), starText(a.stars, a.starsN), a.price].filter(Boolean).join("，")} /></span>
           {(note || a.bait) && <span className="block text-ink-3 lg:truncate">{[a.bait && baitText(a.bait), note].filter(Boolean).join("，")}</span>}
           <span className="block truncate">
             {a.market && a.market.kind !== "other" && <a href={`/m/${a.market.id}`} onClick={onLinkClick} className="underline decoration-line underline-offset-4 hover:decoration-ink">{a.market.name}</a>}
