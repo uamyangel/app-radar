@@ -166,6 +166,20 @@ async function anyKnown(ctx: Ctx, ids: string[]): Promise<boolean> {
  * 2026-12-11 起每日范围从前 50 缩到前 20：机会卡片只用事件 App 和同场景 App 的评论，网页接口能翻到全部历史，
  * 需要时随时能补；省下的 apps.apple.com 限流额度给 store 阶段。
  */
+/**
+ * 在赚钱、还没回填过评论的新人。名次和品类圈出来的范围会漏掉它们：社交、购物、娱乐类不回填，名次靠后的要等长尾轮到；
+ * 而「差评集中骂扣费」和简报都要看它们的评论。回填一次就从这里出去，之后照长尾的节奏抓
+ */
+async function earningIds(ctx: Ctx, cc: Country): Promise<number[]> {
+  if (!ctx.db) return [];
+  const rows = await ctx.db.execute<{ id: number }>(sql`
+    select m.app_id::float8 id from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id
+    where m.country = ${cc} and m.newcomer and m.usd >= 2000 and k.kind = 'consumer'
+      and not exists (select 1 from review_crawl_state s where s.app_id = m.app_id and s.country = ${cc} and s.backfilled_at is not null)
+    order by m.usd desc`);
+  return rows.map((r) => r.id);
+}
+
 async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const rc = ctx.cfg.reviews;
   const include = new Set(ctx.cfg.insights.include_genres);
@@ -178,8 +192,9 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
     // 追踪名单和机会相关的 App 在最前，每日范围按名次排序在后；长尾最后，时间不够时先截掉的是长尾
     const watched = new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc))]);
     const fullHistory = new Set(fullHistoryIds(ctx.cfg, cc));
-    const { daily, tail } = reviewLists(
-      [...watched],
+    const earning = new Set(ctx.ids ?? (await earningIds(ctx, cc)));
+    const { daily, tail } = ctx.ids ? { daily: ctx.ids, tail: [] } : reviewLists(
+      [...watched, ...earning],
       (scope.get(cc) ?? []).map(([id]) => id),
       snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds),
       (id) => onRotation(id, ctx.date, ctx.cfg.insights.long_tail_rotation_days),
@@ -207,8 +222,8 @@ async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
       const analyze = d === "analyze";
       if (!analyze) s.fetch_only++; // 白名单外品类、品牌、内容、平台：照抓，AI 不处理
       const longTail = !dailySet.has(appId);
-      // 追踪名单和机会相关的 App 不管在不在 AI 分析范围内都回填（排在最前，先占名额）
-      const backfill = ctx.db !== null && (analyze || watched.has(appId)) && !backfilled.has(appId) && budget > 0;
+      // 追踪名单、机会相关的和刚开始赚钱的新人，不管在不在 AI 分析范围内都回填（排在最前，先占名额）
+      const backfill = ctx.db !== null && (analyze || watched.has(appId) || earning.has(appId)) && !backfilled.has(appId) && budget > 0;
       if (backfill) budget--;
       if (longTail) s.long_tail++;
       if (watched.has(appId)) s.watched++;

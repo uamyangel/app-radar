@@ -31,6 +31,7 @@ const SYSTEM = `你在给 App Store 的 App 归「赛道」。赛道 = 用户会
 给你赛道目录（编号 名称：界定）和一批 App（编号 | 品类 | 名称 — 副标题 | 开发者 | 简介开头）。
 每个 App：
 - m：主赛道编号。按用户装它最主要是为了做什么来选，不按它顺带有的功能选，也不按品类选。名称和副标题里堆的关键词可能是蹭搜索的，以简介写的主功能为准。
+- 借着做菜、健身、学外语、练面试的名义，实际卖的是和陌生人视频通话的（日本常见，商店名里写着「ビデオ通話」「見せ合い」），归到陌生人聊天，不归到它借名的那个赛道。
 - m2：它同时也认真在做的另一个赛道（一半左右的用户会为这个来装），没有就 null。大多数 App 是 null。
 - 企业给自己的客户、会员、员工用的 App，归到「……附属」那几个赛道。
 - 「其他：……」是兜底，只有目录里确实没有合适的才用。
@@ -114,17 +115,17 @@ export async function relabel(ctx: RunCtx, wrong: Map<number, string>): Promise<
 
 const Dup = z.object({
   merge: z.array(z.object({ from: z.coerce.number(), into: z.coerce.number() })),
-  kinds: z.array(z.object({ id: z.coerce.number(), kind: z.enum(["developer", "religion"]) })).catch([]),
+  kinds: z.array(z.object({ id: z.coerce.number(), kind: z.enum(["developer", "religion", "content"]) })).catch([]),
 });
 const DUP_SYSTEM = `你在维护一份 App 赛道目录。赛道 = 用户会在里面的 App 之间二选一的一组。几批同时归类时会各自新建意思一样的赛道，你来找出来。
 
 给你整份目录和新建的几个。对每个新建的，看目录里有没有另一个和它是同一件事（名字不同、范围基本一样，或者它整个装得进那一个，用户会放在一起选）。有就合并进去，优先并进先有的、范围更完整的那个。只是相近、用户不会二选一的不合并（汉语词典和日语词典、看直播和看长视频）。拿不准就不合并。
 
-再挑出新建的里面，专门给程序员、运维用的（kind=developer：写代码、调接口、管服务器、监控自己的 App），和宗教用的（kind=religion：祷告、读经、敬拜）。其余不用列。
+再挑出新建的里面，专门给程序员、运维用的（kind=developer：写代码、调接口、管服务器、监控自己的 App），宗教用的（kind=religion：祷告、读经、敬拜），和靠版权内容或者人与人的网络才转得起来的（kind=content：短剧影视、直播、在线音乐、连载小说漫画、新闻、交友、陌生人聊天、社区、网游、综合商城；AI 生成内容的、给这些平台打下手的工具不算）。其余不用列。
 
 只输出 JSON：{"merge":[{"from":新建的 id,"into":并进去的 id}],"kinds":[{"id":新建的 id,"kind":"developer"}]}，没有就给空数组。`;
 
-/** 新建的赛道：和已有的重复就合并，顺便标出你不做的两类（开发者、宗教）。只动新建的那几个 */
+/** 新建的赛道：和已有的重复就合并，顺便标出不排名的三类（开发者、宗教、内容和社交平台）。只动新建的那几个 */
 export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
   if (!fresh.length || ctx.stopped) return 0;
   const catalog = await ctx.db.execute<{ id: number; name: string; description: string | null; n: number }>(sql`
@@ -137,7 +138,12 @@ export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
     while (into.has(to)) to = into.get(to)!; // 要并进去的那个自己也并走了，就跟着走
     if (isNew.has(m.from) && known.has(to) && to !== m.from) into.set(m.from, to);
   }
-  for (const [from, to] of into) await ctx.db.execute(sql`update markets set merged_into = ${to} where id = ${from} or merged_into = ${from}`);
+  for (const [from, to] of into) {
+    await ctx.db.execute(sql`update markets set merged_into = ${to} where id = ${from} or merged_into = ${from}`);
+    // App 一起改过去：只靠 merged_into 找，漏掉一处，同一个 App 在两页就归在不同的赛道
+    await ctx.db.execute(sql`update app_markets set market_id = ${to} where market_id = ${from}`);
+    await ctx.db.execute(sql`update app_markets set second_id = nullif(${to}::bigint, market_id) where second_id = ${from}`);
+  }
   for (const k of out?.kinds ?? []) if (isNew.has(k.id)) await ctx.db.execute(sql`update markets set kind = ${k.kind} where id = ${k.id}`);
   const name = (id: number) => catalog.find((c) => c.id === id)?.name;
   if (into.size) log("label", `合并重复的赛道：${[...into].map(([a, b]) => `${name(a)}→${name(b)}`).join("，")}`);

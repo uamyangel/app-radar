@@ -123,7 +123,7 @@ function Name({ r, scope, icons }: { r: MarketRow; scope: Scope; icons: MarketRo
         <span className="truncate text-[17px] font-semibold">{r.name}</span>
         {r.rival && <span className="shrink-0 rounded bg-ink px-1.5 text-xs leading-5 text-surface">你的赛道</span>}
         {r.mark?.mark === "follow" && <span className="shrink-0 text-xs text-ink-3">已关注</span>}
-        {r.kind !== "consumer" && <span className="shrink-0 text-xs text-ink-3">{r.kind === "developer" ? "开发者" : "宗教"}</span>}
+        {r.kind !== "consumer" && <span className="shrink-0 text-xs text-ink-3">{r.kind === "developer" ? "开发者" : r.kind === "religion" ? "宗教" : "内容和社交平台"}</span>}
         <span className="ml-1 flex shrink-0 gap-1">{icons.map((a, i) => <span key={a.id} className={i > 1 ? "hidden sm:block" : ""}><AppIcon url={a.icon} size={22} alt={a.name} /></span>)}</span>
       </span>
       <span className="mt-0.5 line-clamp-2 text-sm text-pretty text-ink-2 lg:pr-4">{line ?? r.desc}</span>
@@ -250,7 +250,7 @@ function Method({ since, asOf }: { since: string | null; asOf: string | null }) 
         <p>掉出去的日子按门槛的三成到八成补，平时上榜越少补得越低，一周里逐日减到0；连着7天看不见，就算没有收入，退出排名。近30天上榜不到8天的，数最不准，都标出了天数；评分不到3星的，赚到了钱但用户不认。这两种都不拿来当第二名，除非没有别的新人。</p>
         <p>美国和49个公开过收入的App核对，典型误差1.6倍。日本和中国公开的数字只有4个，误差可能到3倍：同一国里比高低可以信，绝对数只当量级看。</p>
         <p>新人是上架不到一年、开发者名下老产品每月不到$5万的App。差评集中骂扣费，指近4个月至少4条一两星评论在说被扣费、被骗或要退款，并且占全部评论两成以上；这类App靠诱导订阅赚钱，不算进新人。</p>
-        <p>第二名新人说的是做成了能赚多少，榜上的新人有几个说的是进不进得去，两列都能点着排。拿11月29日、12月4日、12月8日之前的数据各排一次，看之后冒出来的新人落在哪：按第二名排的前30个赛道，接住了他们收入的34%到37%，每个新人的中位数是$1.1万到1.5万；按有几个新人排，接住39%到48%，中位数约$8,700；按整个赛道的钱排是21%到28%，随便挑30个是5%。能验证的时间只有一个月，折算方法改一点，这些数也会动几个点，还不算定论。</p>
+        <p>第二名新人说的是做成了能赚多少，榜上的新人有几个说的是进不进得去，两列都能点着排。拿11月29日、12月4日、12月8日之前的数据各排一次，看之后冒出来的新人落在哪：按第二名排的前30个赛道，接住了他们收入的45%到48%，每个新人的中位数是$1.3万到1.9万；按有几个新人排，接住45%到54%，中位数约$9,800；按整个赛道的钱排是39%到42%，随便挑30个是5%。能验证的时间只有一个月，几种排法差得不多，还不算定论。</p>
       </div>
     </details>
   );

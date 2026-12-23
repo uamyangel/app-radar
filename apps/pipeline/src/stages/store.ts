@@ -46,7 +46,7 @@ export async function runStore(ctx: Ctx) {
   ctx.http.setHostInterval("apps.apple.com", ctx.cfg.reviews.web_min_interval_ms);
   const s = { apps: 0, fetched: 0, skipped_today: 0, not_found: 0, failed: 0, changed: 0, with_iap: 0 };
   for (const cc of ctx.countries) {
-    const ids = [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc)), ...(await pairIds(ctx, cc)), ...(await marketIds(ctx, cc))])];
+    const ids = ctx.ids ?? [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc)), ...(await pairIds(ctx, cc)), ...(await marketIds(ctx, cc))])];
     const done = ctx.db ? new Set((await ctx.db.execute<{ id: number }>(sql`
       select app_id::float8 id from apps where country = ${cc} and store_checked_on = ${ctx.date}::date`)).map((r) => r.id)) : new Set<number>();
     const todo = ids.filter((id) => !done.has(id)).slice(0, ctx.limit ?? Infinity);

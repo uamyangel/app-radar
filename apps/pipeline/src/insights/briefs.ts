@@ -84,6 +84,7 @@ const tryingOf = (d: MarketData) => [...Map.groupBy(d.trying, (t) => t.id).value
   .map((xs) => ({ id: xs[0]!.id, name: xs[0]!.name, released: xs[0]!.released, about: xs[0]!.about, ratings: xs[0]!.ratings, charts: xs.map((t) => `${t.cc} ${t.chart === "free" ? "免费榜" : "付费榜"}最好第 ${t.best} 名`) }));
 /** 几成：四舍五入到整成 */
 const tenths = (x: number) => (x < 0.05 ? "不到半成" : x < 0.1 ? "不到一成" : x >= 0.95 ? "几乎全部" : `约${"一二三四五六七八九"[Math.min(9, Math.max(1, Math.round(x * 10))) - 1]}成`);
+const shareOf = (d: MarketData) => (d.total.usd ? d.total.newUsd / d.total.usd : 0);
 const monthsAgo = (d: string) => Math.max(0, Math.round((Date.now() - Date.parse(d)) / 86_400_000 / 30.4));
 function factsOf(d: MarketData) {
   const top = freshOf(d).slice(0, 5), t = d.total;
@@ -102,10 +103,12 @@ export const briefTargets = (limit: number, rivals: number[] = []) => sql`
     where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop' and (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1 or b.market_id is not null))
   select * from r where rn <= ${limit} or version is not null order by rn`;
 
-type Target = { live: boolean; id: number; name: string; description: string | null; data: MarketData; version: string | null; basis: { fresh: number[] } | null; created_at: string | Date | null };
+type Target = { live: boolean; id: number; name: string; description: string | null; data: MarketData; version: string | null; basis: { fresh: number[]; /** 写的时候新人占几成 */ share?: number } | null; created_at: string | Date | null };
 export function needsBrief(t: Pick<Target, "data" | "version" | "basis" | "created_at">): boolean {
   if (t.version !== BRIEF_VERSION || !t.basis) return true;
-  const top = freshOf(t.data).slice(0, 5).map((a) => a.id);
+  const top = freshOf(t.data).slice(0, 5).map((a) => a.id), was = t.basis.share, now = shareOf(t.data);
+  // 结论里常写「新人合计不到半成」：份额变了、说法也跟着变了，旧话就和旁边的数字对不上
+  if (was !== undefined && tenths(was) !== tenths(now) && Math.abs(was - now) >= (Math.min(was, now) < 0.1 ? 0.03 : 0.08)) return true;
   return top.filter((id) => !t.basis!.fresh.includes(id)).length >= 2 || Date.now() - new Date(t.created_at!).getTime() > MAX_AGE_DAYS * 86_400_000;
 }
 
@@ -209,7 +212,7 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     newcomers: out.newcomers.filter((n) => fresh.some((a) => a.id === n.id)),
     gap: gaps(out.gap, quotes),
   };
-  const v = { version: BRIEF_VERSION, brief, basis: { fresh: freshOf(t.data).slice(0, 5).map((a) => a.id) }, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
+  const v = { version: BRIEF_VERSION, brief, basis: { fresh: freshOf(t.data).slice(0, 5).map((a) => a.id), share: Math.round(shareOf(t.data) * 1000) / 1000 }, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
   await ctx.db.insert(marketBriefs).values({ marketId: t.id, ...v }).onConflictDoUpdate({ target: marketBriefs.marketId, set: v });
   return brief;
 }

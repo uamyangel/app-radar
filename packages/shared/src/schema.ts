@@ -647,7 +647,7 @@ export const seen = pgTable(
 export const markets = pgTable("markets", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   name: text("name").notNull(),
-  kind: text("kind").notNull(), // consumer；company：企业给自己客户用的附属 App；developer、religion：你不做的领域；other：兜底的「其他」
+  kind: text("kind").notNull(), // consumer；company：企业给自己客户用的附属 App；developer、religion：你不做的领域；content：靠版权内容或人际网络的平台，小团队照做不了；other：兜底的「其他」
   description: text("description"),
   mergedInto: id64("merged_into"),
   provider: text("provider").notNull(),

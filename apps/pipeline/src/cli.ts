@@ -1,7 +1,7 @@
 /**
  * 用法：
  *   pnpm pipeline run [--stage charts|apps|store|reviews|signals|classify|summaries|briefs|collect|ai|daily] [--country us,jp] [--genre 0,6007]
- *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--allow-peak] [--skip-if-done]
+ *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--ids 1,2] [--allow-peak] [--skip-if-done]
  *   --skip-if-done：这些国家今天（北京时间）已经采完（signals 已写入）就直接退出。给一天触发多次的定时任务用
  *   pnpm pipeline report      打印各表行数、体积和最近的 job_runs
  */
@@ -49,6 +49,7 @@ async function main() {
       "dry-run": { type: "boolean", default: false },
       "max-minutes": { type: "string", default: "330" },
       limit: { type: "string" },
+      ids: { type: "string" },
       "allow-peak": { type: "boolean", default: false },
       "skip-if-done": { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
@@ -88,6 +89,7 @@ async function main() {
     dryRun,
     deadline: Date.now() + Number(values["max-minutes"]) * 60_000,
     limit: values.limit ? Number(values.limit) : null,
+    ids: values.ids ? values.ids.split(",").map(Number) : null,
     allowPeak: values["allow-peak"],
     mem: {},
   };

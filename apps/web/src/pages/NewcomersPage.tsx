@@ -24,7 +24,7 @@ export function NewcomersPage({ search }: { search: string }) {
   const rows = useMemo(() => {
     if (!asOf) return [];
     const ago = (d: number) => new Date(Date.parse(asOf) - d * 86_400_000).toISOString().slice(0, 10);
-    return res.data!.rows.flatMap((a): Item[] => { const spot = spotOf(a.by, scope); return spot && spot.usd >= EARN && a.market?.kind !== "developer" && a.market?.kind !== "religion" ? [{ a, spot }] : []; })
+    return res.data!.rows.flatMap((a): Item[] => { const spot = spotOf(a.by, scope); return spot && spot.usd >= EARN && (!a.market || a.market.kind === "consumer") ? [{ a, spot }] : []; })
       .filter(({ a }) => (when === "bait") === !!a.bait)
       .filter(({ a }) => when === "all" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
       .sort((x, y) => y.spot.usd - x.spot.usd);
