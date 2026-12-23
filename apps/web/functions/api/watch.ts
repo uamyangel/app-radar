@@ -29,7 +29,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       r.rank "bestRank", r.genre_id "bestGenreId", r.chart_type "bestChart",
       r7.rank "rank7d", r7.snapshot_date is not null "had7d",
       (select count(*)::int from reviews v where v.app_id = a.app_id and v.country = a.country and v.reviewed_at > now() - interval '7 days') "reviews7d",
-      mo.usd, mo.usd_prev prev, mo.days, mo.last_on::text last
+      mo.usd, mo.usd_prev prev, mo.days, mo.last_on::text last, mo.paid_rank paid
     from apps a cross join d
     left join app_markets am on am.app_id = a.app_id
     left join app_money mo on mo.app_id = a.app_id and mo.country = a.country

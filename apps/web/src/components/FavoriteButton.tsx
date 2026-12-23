@@ -33,7 +33,7 @@ export function FavoriteButton({ appId, country }: { appId: number; country: str
   if (res.error) return <span className="text-xs text-down">收藏状态加载失败</span>;
   const on = !!fav;
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={on ? "flex w-full flex-wrap items-center gap-2" : ""}>
       <div className="flex items-center gap-2">
         <button
           disabled={saving || res.loading}
@@ -47,7 +47,7 @@ export function FavoriteButton({ appId, country }: { appId: number; country: str
       </div>
       {on && <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note.trim() !== (fav.note ?? "")) void save(true, note.trim()); }}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} placeholder="记一句为什么" aria-label="备注" maxLength={500}
-        className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm placeholder:text-ink-3 sm:w-64" />}
+        className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm placeholder:text-ink-3 sm:w-80" />}
     </div>
   );
 }

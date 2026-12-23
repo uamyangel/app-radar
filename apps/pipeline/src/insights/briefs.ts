@@ -5,14 +5,14 @@
  * 重写条件：写法版本变了；赚得最多的 5 个新人换了 2 个以上；写了超过 45 天。
  */
 import { marketBriefs } from "@app-radar/shared";
-import { baits, type Brief, type Cc, type MarketApp, type MarketData } from "@app-radar/shared/markets";
+import { baits, EARN, type Brief, type Cc, type MarketApp, type MarketData } from "@app-radar/shared/markets";
 import { priceLine, type IapItem } from "@app-radar/shared/price";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { unknownNumbers } from "./opps.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-export const BRIEF_VERSION = "market-brief-v3";
+export const BRIEF_VERSION = "market-brief-v4";
 const OLD = 7, NEW = 10, BAIT = 3, MAX_AGE_DAYS = 45;
 
 const Quotes = z.array(z.object({ id: z.coerce.string(), zh: z.string().nullish() })).catch([]);
@@ -26,16 +26,16 @@ const Out = z.object({
 
 const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在自己做 App，在找下一个能做的赛道。他打开这个赛道的页面，先看你写的一句话，再决定要不要往下看。页面上已经有每个国家的收入、每个 App 的收入和名次、价格图、截图，你不用复述；你要写的是数字背后的原因：钱为什么在这些人手里，新人为什么进得来。
 
-输入：赛道（market）、老产品（old：赚得最多的）、新人（new：一年内上架、已经在赚钱的小团队 App，只列收入最高的几个；new_total 是一共有多少个）、扣费投诉集中的新 App（bait：近 4 个月两成以上评论在骂扣费、骗人，页面上单独列，不算进新人）、最近掉出畅销榜的新人（gone，last_on_chart 是最后一次在榜的日子），每个 App 有简介、价格、各国月收入的量级；评论（reviews，注明 App、国家、星级）。
+输入：赛道（market）、老产品（old：赚得最多的）、新人（new：一年内上架、已经在赚钱的小团队 App，只列收入最高的几个；new_total 是一共有多少个）、扣费投诉集中的新 App（bait：近 4 个月两成以上评论在骂扣费、骗人，页面上单独列，不算进新人）、最近掉出榜的新人（gone：在哪国、30 天里上榜几天、最后一次在榜的日子、最高时的收入量级）、在下载榜上但看不到收入的新人（trying：哪国、免费榜还是付费榜、最好第几名）。new_facts 是算好的事实：新人占这个赛道的收入几成、收入最高的几个新人各是什么时候上架的。floor 是每个国家看得见的最低月收入：赚得比它少的 App 不会出现在畅销榜前 100 名里，这份输入里就没有它的收入。每个 App 有简介、价格、各国月收入的量级；评论（reviews，注明 App、国家、星级）。
 
 只输出 JSON（简体中文）：
 {
-  "headline": "一句话，40 字以内：这个赛道最值得知道的一件事，多半是新人为什么进得来，或者为什么进不来。例：「老相机卖滤镜数量，新人每个只卖一种胶片味道，照样有人买断」「搜家人定位的人都很急，新 App 靠这份急收周费」「四个新人做的是同一件事：把菜谱视频变成购物清单」。几十个赛道的这句话会排成一列，不要写成「大头在某某手里，新人靠某某挤进来」这种谁都能套的句式。说用户怎么想、从哪来，必须有评论这么说过",
+  "headline": "一句话，40 字以内。老板读完要知道：新人现在进不进得来，凭什么。写一件具体的事实，说的是收入最高的那几个新人共同做对的事，或者他们都卡在哪；一个排名靠后的 App 的轶事、一句用户的牢骚，都答不了这个问题。可以用 new_facts 里的几成、几个、上架多久。例：「老相机卖滤镜数量，新人每个只卖一种胶片味道，照样有人买断」「搜家人定位的人都很急，新 App 靠这份急收周费」「收入前四的新人做的是同一件事：把菜谱视频变成购物清单」「新人拿走六成，都是半年内上架的，靠的是比老产品多认得一种卡」。几十个赛道的这句话会排成一列，不要写成「大头在某某手里，新人靠某某挤进来」这种谁都能套的句式。说用户怎么想、从哪来，必须有评论这么说过",
   "by": {"us": "只看美国时的那一句，30 字以内，只说在美国有收入的 App；new 里没有在美国有收入的就给 null", "jp": "同上，日本", "cn": "同上，中国"},
   "payer": "谁在付钱、在什么时刻付、付了换来什么。1–2 句，写具体的人和场景，不写「有需求的用户」",
   "newcomers": [{"id": 新人的 id, "angle": "它和老产品不一样的那一点，30 字左右：做窄了什么、换了什么人群、省了哪一步、怎么收钱。看不出不一样，就直说「和老产品没有明显差别」"}],
   "source": 新人的用户从哪来，1–2 句，点名是哪几个 App、哪个渠道（TikTok 广告、小红书博主、商店搜索……），只写评论里有人说过的，并附评论：{"text": "……", "quotes": [1–2 条，格式同下]}；没有一条评论说过就给 null,
-  "gap": [2–4 条，{"text": "老产品或新人的用户反复抱怨的一件事，写清是哪几个 App。只写做得不好、缺了什么，收费抱怨只有特别集中时才写", "quotes": [1–3 条最能说明这件事的评论，{"id": "评论 id", "zh": "原文不是中文时，译成通顺的中文，不增不减；原文是中文就给 null"}]}],
+  "gap": [1–4 条，{"text": "老产品或新人的用户反复抱怨的一件事，写清是哪几个 App。只写做得不好、缺了什么，收费抱怨只有特别集中时才写", "quotes": [2–3 条最能说明这件事的评论；只找得到一条的，text 里写明「有一位用户说」，并排在后面。同一条评论全篇只能引一次。{"id": "评论 id", "zh": "原文不是中文时，译成通顺的中文，不增不减；原文是中文就给 null"}]}],
   "pricing": "收费方式里值得注意的差别：谁敢收贵的、新人比老产品便宜还是贵、按周收还是买断。1–2 句",
   "risks": ["1–4 条这个赛道特有的风险：门槛在哪、可能是买量堆出来的、苹果或大模型自带了、节日性、要什么小团队没有的资源。写依据"],
   "check": "动手前最该弄清的一件事，以及怎么弄清。直接写那件事，例：「拉来一个付费用户要花多少钱：用只带扫描的简版在日本投一小笔」。不以「先弄清」「最该先」开头"
@@ -49,8 +49,10 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - new 里的每个 App 都要写 angle（bait 里的不写），从简介和评论里看它具体做了什么，不照抄它的宣传语。
 - bait 不为空，或几个新人名字、描述几乎一样，在 risks 里直说这个赛道有人靠投放和诱导订阅赚钱，写清是哪几个；它们占大头时写进 headline。「评论集中骂扣费」只能用来说 bait 里的；别的 App 有人抱怨扣费，写「有人说」。
 - 有的 AI App 被夸「没限制」「什么都不拒绝」：这是放松了内容管控，不是可以照着做的卖点。不写进 headline、by、angle；在 risks 里点名写清，说明苹果可能因此下架它、收入不能当成正常需求。评论里提到它能改真人照片的衣服、或者绕过未成年人限制的，直接写出来，但不引用那条评论。
-- gone 不为空时，看看是不是有好几个在差不多同一天掉出去，或者掉出去的比留下的还多：是的话写进 risks，点名、写日期。原因不知道就说不知道。
-- new 为空时，headline 写新人为什么留不住或者进不来，newcomers 给空数组。
+- 看不到收入不等于没赚到钱。floor 是万美元级以上的国家，低于它的 App 赚多少谁也不知道：不能写「没人赚到钱」「新人进不来」「没有人付费」，只能写「没有新人进过畅销榜前 100 名」「还没有新人站上去」。trying 里的 App 正在有人下载，要当成在场的人来写。
+- gone 里 30 天只上榜几天的，是露过一面，写「没站稳过」，不写「掉队」「站不住」「流失」；上榜二十天以上又掉的，才算站住过又掉了。写到它们时带上国家和最高时的量级之外的事实（哪国、几天、哪天掉的）。有好几个差不多同一天掉出去，或者掉的比留下的还多，写进 risks。原因不知道就说不知道；简介里写着能解释它为什么起来的事（作者自己有几十万粉丝、是某个网红做的），一定写出来。
+- new 为空时，newcomers 给空数组，headline 写 gone 和 trying 里的人做到了哪一步。
+- 价格里写了几档的，买断价只认 price 里标「买断」的那个。
 - new_total 比 new 里的多时，不能写成「新人都……」「五个新人都……」，要写明说的是收入最高的几个。
 - gap 和 source 里点名的每个 App，都要有它自己的一条评论撑着；引的评论必须真的在说这件事，说的是别的就换一条，找不到就不点它的名。
 - 读者看不到这份输入，正文里不提「输入里」「资料里」「没有数据」。查不到的事就不写；真要紧的，写成事实（「商店页没标价」「评论里没人提到收费」）。
@@ -58,15 +60,33 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - 只依据输入；你确知的平台背景只能写在 risks 里，单独成一条，以「背景：」开头（页面会把它们和有依据的分开放）。引用的数字必须是输入里的原数。id 只能用输入里出现过的，正文里不出现 id。
 - 汉字和数字、字母之间不加空格；英文产品名内部的空格保留（Camera Coach、Pixel 10）。`;
 
+type Gap = { text: string; quotes: { id: string; zh?: string | null }[] };
+/** 同一条评论只留第一处；一条都不剩的抱怨去掉；只有一个人说的排在后面 */
+export function gaps(xs: Gap[], known: (q: Gap["quotes"]) => Gap["quotes"]): Gap[] {
+  const used = new Set<string>();
+  return xs.map((g) => ({ ...g, quotes: known(g.quotes).filter((q) => !used.has(q.id) && used.add(q.id)) })).filter((g) => g.quotes.length).sort((a, b) => Number(b.quotes.length > 1) - Number(a.quotes.length > 1));
+}
+
 /** 把放松内容管控说成优点的写法 */
 const LAX = /(?:没|无|少|不)[^，。、；]{0,4}(?:限制|审查|拒绝)|尺度大/;
 /** 在说从哪看到这个 App 的评论：买量还是自然来的，只有评论里看得出一点 */
 const FOUND = "(saw|seen|see) (an? |the |this |your |their )?(ads?|advert|commercial)|(from|on) (an? )?(ad|advertisement|tiktok|instagram|reddit|youtube)( |[.]|,|$)|刷到|广告里|看.{0,4}广告.{0,6}(下载|来的|装)|(抖音|小红书|微博|b站).{0,8}(看到|推荐|来的)|広告(で|を)見|広告から|(TikTok|インスタ|Twitter).{0,6}(見|知)";
 
 const freshOf = (d: MarketData): MarketApp[] => d.apps.filter((a) => a.indie && a.usdSum > 0 && !baits(a.reviews));
-/** 最近掉出畅销榜的新人，按三周前赚多少排 */
-const goneOf = (d: MarketData) => d.apps.filter((a) => a.indie && !a.usdSum).map((a) => ({ name: a.name, was: Object.values(a.by).reduce((n, x) => n + (x.prev ?? 0), 0), last_on_chart: Object.values(a.by).map((x) => x.last).sort().at(-1)! }))
-  .sort((a, b) => b.was - a.was).slice(0, 5).map((x) => ({ name: x.name, last_on_chart: x.last_on_chart, ...(x.was ? { income_3_weeks_ago: lv(x.was) } : {}) }));
+/** 最近掉出榜的新人，按最高时赚多少排 */
+const goneOf = (d: MarketData) => d.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((x) => (x.peak ?? 0) >= EARN))
+  .map((a) => ({ a, by: Object.entries(a.by).filter(([, x]) => (x.peak ?? 0) >= EARN) })).sort((x, y) => Math.max(...y.by.map(([, v]) => v.peak!)) - Math.max(...x.by.map(([, v]) => v.peak!))).slice(0, 5)
+  .map(({ a, by }) => ({ id: a.id, name: a.name, released: a.released, about: a.about, charts: by.map(([cc, x]) => ({ country: cc, days_on_chart_in_30: x.days, last_on_chart: x.last, peak: lv(x.peak!) })) }));
+/** 在下载榜上、看不到收入的新人，一个 App 一条 */
+const tryingOf = (d: MarketData) => [...Map.groupBy(d.trying, (t) => t.id).values()].sort((x, y) => Math.min(...x.map((t) => t.best)) - Math.min(...y.map((t) => t.best))).slice(0, 8)
+  .map((xs) => ({ id: xs[0]!.id, name: xs[0]!.name, released: xs[0]!.released, about: xs[0]!.about, ratings: xs[0]!.ratings, charts: xs.map((t) => `${t.cc} ${t.chart === "free" ? "免费榜" : "付费榜"}最好第 ${t.best} 名`) }));
+/** 几成：四舍五入到整成 */
+const tenths = (x: number) => (x < 0.05 ? "不到半成" : x < 0.1 ? "不到一成" : x >= 0.95 ? "几乎全部" : `约${"一二三四五六七八九"[Math.min(9, Math.max(1, Math.round(x * 10))) - 1]}成`);
+const monthsAgo = (d: string) => Math.max(0, Math.round((Date.now() - Date.parse(d)) / 86_400_000 / 30.4));
+function factsOf(d: MarketData) {
+  const top = freshOf(d).slice(0, 5), t = d.total;
+  return { share: t.usd ? `新人的收入占整个赛道${tenths(t.newUsd / t.usd)}` : null, top: top.map((a) => `${a.name}：${monthsAgo(a.released!) ? `上架 ${monthsAgo(a.released!)} 个月` : "上架不到一个月"}`) };
+}
 const lv = (n: number) => (n >= 1e6 ? "百万美元级" : n >= 1e5 ? "十万美元级" : n >= 1e4 ? "万美元级" : "千美元级");
 
 /** 要写的赛道：竞品所在的、关注的一定写，其余按第二名新人赚多少，不做的不写 */
@@ -110,7 +130,8 @@ export async function runBriefs(ctx: RunCtx, opts: { markets: number; only?: num
 
 async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
   const old = t.data.apps.filter((a) => !a.indie).slice(0, OLD), fresh = freshOf(t.data).slice(0, NEW), bait = t.data.apps.filter((a) => a.indie && baits(a.reviews)).slice(0, BAIT);
-  const ids = [...old, ...fresh, ...bait].map((a) => a.id);
+  const gone = goneOf(t.data), trying = tryingOf(t.data);
+  const ids = [...new Set([...old, ...fresh, ...bait, ...gone, ...trying].map((a) => a.id))];
   const arr = sql`${`{${ids.join(",")}}`}::bigint[]`;
   const info = await ctx.db.execute<{ id: number; cc: Cc; name: string; subtitle: string | null; about: string | null; iap: IapItem[] | null; price: number | null; currency: string | null }>(sql`
     select app_id::float8 id, country cc, name, subtitle, left(description, 700) about, iap, price::float8 price, currency from apps where app_id = any(${arr})`);
@@ -131,10 +152,13 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
       price: priceLine({ iap: store?.iap, iapCc: store?.cc ?? null, price: i?.price ?? null, currency: i?.currency ?? null }) || "商店页没有价格", price_country: store?.cc ?? i?.cc, about: i?.about,
     };
   };
+  const nameOf = new Map<number, string>([...trying, ...gone, ...t.data.apps].map((a) => [a.id, a.name]));
+  // 掉榜的、在下载榜上的，附商店简介的开头：作者是谁、有多少粉丝常写在第一句
+  const store = (id: number) => { const i = info.find((x) => x.id === id && x.about); return { subtitle: i?.subtitle ?? undefined, store_intro: i?.about?.slice(0, 220) }; };
   const user = JSON.stringify({
     today: new Date().toISOString().slice(0, 10), market: { name: t.name, scope: t.description },
-    old: old.map(row), new_total: t.data.total.newEarn, new: fresh.map(row), bait: bait.map((a) => ({ ...row(a), complaints: `近 4 个月 ${a.reviews!.n} 条评论，${a.reviews!.charged} 条说被扣费或被骗` })), gone: goneOf(t.data),
-    reviews: reviews.map((r) => ({ id: r.id, app: t.data.apps.find((a) => a.id === r.app)?.name, country: r.cc, stars: r.stars, text: r.text })),
+    floor: Object.fromEntries(Object.entries(t.data.floors).map(([cc, f]) => [cc, lv(f)])), old: old.map(row), new_total: t.data.total.newEarn, new_facts: factsOf(t.data), new: fresh.map(row), bait: bait.map((a) => ({ ...row(a), complaints: `近 4 个月 ${a.reviews!.n} 条评论，${a.reviews!.charged} 条说被扣费或被骗` })), gone: gone.map((g) => ({ ...g, ...store(g.id) })), trying: trying.map((g) => ({ ...g, ...store(g.id) })),
+    reviews: reviews.map((r) => ({ id: r.id, app: nameOf.get(r.app), country: r.cc, stars: r.stars, text: r.text })),
   });
   const texts = (o: z.infer<typeof Out>) => [o.headline, ...Object.values(o.by).filter((x): x is string => !!x), o.source?.text ?? "", o.payer, o.pricing, o.check, ...o.risks, ...o.gap.map((g) => g.text), ...o.newcomers.map((n) => n.angle)];
   const issues = (o: z.infer<typeof Out>) => {
@@ -158,6 +182,11 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
       const away = x ? [...old, ...fresh].filter((a) => a.name.length >= 3 && x.includes(a.name) && !a.usd[cc as Cc]) : [];
       if (away.length) bad.push(`by.${cc} 提到的 ${away.map((a) => a.name).join("、")} 在那里没有收入`);
     }
+    // 同一条评论只引一次
+    const used = [...o.gap, ...(o.source ? [o.source] : [])].flatMap((g) => g.quotes.map((q) => q.id)), twice = used.filter((id, i) => used.indexOf(id) !== i);
+    if (twice.length) bad.push(`评论 ${[...new Set(twice)].join("、")} 引了不止一次：换一条，或者去掉那处`);
+    if (fresh.length && [o.headline, ...Object.values(o.by)].some((x) => x && /(进不来|进不去|没人赚|没有人赚|赚不到钱)/.test(x))) bad.push("有新人在赚钱，不能说进不来、没人赚到钱");
+    if (!fresh.length && [o.headline, ...o.risks].some((x) => /(进不来|进不去|没人赚|没有人赚|赚不到钱|站不住)/.test(x))) bad.push("看不到收入不等于没赚到钱：写「没有新人进过畅销榜前 100 名」这类看得见的事实");
     const missing = fresh.filter((a) => !o.newcomers.some((n) => n.id === a.id));
     if (missing.length) bad.push(`漏写了新人：${missing.map((a) => a.name).join("、")}`);
     return bad;
@@ -176,7 +205,7 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     by: Object.fromEntries(Object.entries(out.by).filter(([cc, x]) => x && fresh.some((a) => a.usd[cc as Cc]))) as Brief["by"],
     source: out.source && quotes(out.source.quotes).length ? { text: out.source.text, quotes: quotes(out.source.quotes) } : null,
     newcomers: out.newcomers.filter((n) => fresh.some((a) => a.id === n.id)),
-    gap: out.gap.map((g) => ({ ...g, quotes: quotes(g.quotes) })),
+    gap: gaps(out.gap, quotes),
   };
   const v = { version: BRIEF_VERSION, brief, basis: { fresh: freshOf(t.data).slice(0, 5).map((a) => a.id) }, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
   await ctx.db.insert(marketBriefs).values({ marketId: t.id, ...v }).onConflictDoUpdate({ target: marketBriefs.marketId, set: v });

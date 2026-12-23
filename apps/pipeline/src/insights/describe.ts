@@ -10,7 +10,7 @@ import { z } from "zod";
 import { relabel, RELABELED } from "./label.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-const BATCH = 30;
+const BATCH = 30, RETRY = 8;
 
 const Out = z.object({
   apps: z.array(z.object({ id: z.coerce.number(), brand: z.string().nullable().catch(null), about: z.string().nullable().catch(null), fits: z.boolean().catch(true) })),
@@ -47,10 +47,10 @@ export async function runDescribe(ctx: RunCtx) {
   const s = { apps: rows.length, described: 0, no_brand: 0, misfits: 0 };
   log("describe", `待整理的 App：${rows.length}`);
   let next = 0, done = 0;
-  const wrong = new Map<number, string>();
+  const wrong = new Map<number, string>(), retry: Row[] = [], again = new Set<number>();
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, Math.max(1, batches.length)) }, async () => {
-    while (!ctx.stopped && next < batches.length) {
-      const batch = batches[next++]!, by = new Map(batch.map((b) => [b.id, b]));
+    while (!ctx.stopped && (next < batches.length || retry.length)) {
+      const batch = next < batches.length ? batches[next++]! : retry.splice(0, RETRY), by = new Map(batch.map((b) => [b.id, b]));
       const out = await ask(ctx, Out, SYSTEM, JSON.stringify(batch.map((b) => ({
         id: b.id, market: `${b.market}${b.scope ? `：${b.scope}` : ""}`,
         names: [...new Set(b.names.map((n) => `${n.cc} ${n.name}${n.subtitle ? ` — ${n.subtitle}` : ""}`))], developer: b.developer, about: b.about,
@@ -64,13 +64,15 @@ export async function runDescribe(ctx: RunCtx) {
           // 品牌名必须在原文里出现过，不然就是编的
           const brand = o.brand?.trim() ?? "", hay = norm([...b.names.flatMap((n) => [n.name, n.subtitle ?? ""]), b.developer ?? "", b.about ?? ""].join(" "));
           const good = brand.length >= 2 && brand.length <= 30 && hay.includes(norm(brand)) ? brand : null;
+          // 名字对不上原文，多半是模型把一批里的两个 App 串了行，那一句说明也不能信：先不写，换一批再问一次；还不行就只用商店名
+          if (!good && !again.has(b.id)) { again.add(b.id); retry.push(b); continue; }
           if (!good) s.no_brand++;
           s.described++;
           if (!o.fits && !b.relabeled) { s.misfits++; wrong.set(b.id, b.market); }
-          await tx.execute(sql`update app_markets set brand = ${good ?? shortName(b.names[0]!.name)}, about = ${o.about?.trim().replace(/[。.]$/, "") || null}, described_at = ${wrong.has(b.id) ? sql`null` : sql`now()`} where app_id = ${b.id}`);
+          await tx.execute(sql`update app_markets set brand = ${good ?? shortName(b.names[0]!.name)}, about = ${good ? o.about?.trim().replace(/[。.]$/, "") || null : null}, described_at = ${wrong.has(b.id) ? sql`null` : sql`now()`} where app_id = ${b.id}`);
         }
       });
-      if (done % 5 === 0 || done === batches.length) log("describe", `${done}/${batches.length} 批，写了 ${s.described} 个，赛道不对的 ${s.misfits} 个（调用 ${ctx.calls}）`);
+      if (done % 5 === 0 || done >= batches.length) log("describe", `${done}/${batches.length} 批，写了 ${s.described} 个，赛道不对的 ${s.misfits} 个（调用 ${ctx.calls}）`);
     }
   }));
   // 重归没做完（额度停了）的，described_at 还空着，下次再来

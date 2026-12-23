@@ -17,7 +17,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<AppResp> => {
   const { bundleId: _b, updatedAt: _u, ...app } = a;
 
   const money = await db.execute<AppResp["money"][number]>(sql`
-    select country cc, usd, usd_prev prev, series, seen, days, last_on::text last, as_of::text "asOf", newcomer from app_money where app_id = ${q.id} order by usd desc`);
+    select country cc, usd, usd_prev prev, series, seen, days, last_on::text last, as_of::text "asOf", newcomer, paid_rank paid, floor from app_money where app_id = ${q.id} order by usd desc`);
   const [m] = await db.execute<{ id: number; name: string; kind: string; brand: string | null; about: string | null; angle: Brief["newcomers"] | null; said: { n: number; charged: number } | null }>(sql`
     select m.id::float8 id, m.name, m.kind, x.brand, x.about, b.brief->'newcomers' angle,
            (select a->'reviews' from market_stats s, jsonb_array_elements(s.data->'apps') a where s.market_id = m.id and (a->>'id')::bigint = ${q.id}) said

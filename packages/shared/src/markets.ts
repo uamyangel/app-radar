@@ -15,7 +15,7 @@ export type Supply = {
 export const baits = (r: { n: number; charged: number } | undefined) => !!r && r.charged >= 4 && r.charged / r.n >= 0.2;
 
 /** 这周刚冒出第二家：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45% */
-export const justTwo = (s: Pick<MarketSide, "second"> | undefined) => !!s?.second && s.second.usd >= 5000 && s.second.week <= s.second.usd * 0.45;
+export const justTwo = (x: Second | null | undefined) => !!x && x.usd >= 5000 && x.week <= x.usd * 0.45;
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */
 export function usdText(n: number): string {
@@ -50,12 +50,16 @@ export type Spot = {
   usd: number;
   /** 三周前的，那时不在榜是 null */
   prev: number | null;
-  /** 近 30 天有几天在畅销榜前 100 */
+  /** 近 30 天有几天看得见收入：在畅销榜前 100，或者在付费榜前 100 */
   days: number;
-  /** 最近一次在榜的日期 */
+  /** 最近一次看得见的日期 */
   last: string;
   /** 今天的品类畅销榜名次 */
   rank: number | null;
+  /** 今天的品类付费榜名次；不在畅销榜、收入是按下载价算出来的时候才有 */
+  paid?: number;
+  /** 已经看不见收入的才有：最近 35 天里最高的一天，折成一个月 */
+  peak?: number;
 };
 
 /** 赛道里的一个 App */
@@ -92,11 +96,11 @@ export function spotOf(by: MarketApp["by"], scope: Cc | "all"): Spot | null {
   const main = xs.reduce((a, b) => (b.usd > a.usd || (b.usd === a.usd && b.last > a.last) ? b : a));
   return {
     usd: xs.reduce((n, x) => n + x.usd, 0), prev: xs.some((x) => x.prev !== null) ? xs.reduce((n, x) => n + (x.prev ?? 0), 0) : null,
-    days: main.days, last: main.last, rank: main.rank,
+    days: main.days, last: main.last, rank: main.rank, ...(main.paid ? { paid: main.paid } : {}), ...(main.peak ? { peak: main.peak } : {}),
   };
 }
 
-/** 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了 */
+/** 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了。上榜满 THIN_DAYS 天的优先，凑不够两个才看刚上榜的 */
 export type Second = { cc: Cc; id: number; usd: number; prev: number | null; days: number; /** 一周前第二名的月收入 */ week: number };
 
 export type MarketSide = {
@@ -114,10 +118,20 @@ export type MarketSide = {
   /** 第一名新人的月收入；第二名用来排序。三国合计时取第二名最高的那一国 */
   first: number;
   second: Second | null;
+  /** 看得见的最低收入：品类畅销榜第 100 名一个月多少。赚得比这少的，多半看不到 */
+  floor: number;
+  /** 第一次冒出第二家：不管上榜几天，现在的第二名和一周前比 */
+  just: Second | null;
   /** 第 1、3、10 名的月收入 */
   top: number;
   p3: number | null;
   p10: number | null;
+};
+
+/** 在一个国家的下载榜（免费榜、付费榜）上、但收入还看不见的新人 */
+export type Trying = {
+  id: number; cc: Cc; name: string; about: string | null; icon: string | null; developer: string | null; released: string | null; ratings: number;
+  chart: "free" | "paid"; /** 最近 14 天里最好的品类名次，最近一次在榜的名次和日期 */ best: number; rank: number; last: string;
 };
 
 export type MarketData = {
@@ -125,8 +139,12 @@ export type MarketData = {
   by: Partial<Record<Cc, MarketSide>>;
   /** 按月收入从高到低，最多 80 个，新人一定在里面；最近掉出畅销榜的排在后面 */
   apps: MarketApp[];
-  /** 每天的月化收入（三国合计）：全部、新人 */
-  daily: { d: string; usd: number; newUsd: number }[];
+  /** 每天的月化收入：三国合计和每一国，整个赛道、新人。那天一个新人都看不见，新人是 null */
+  daily: Record<Cc | "all", { usd: number[]; newUsd: (number | null)[] }>;
+  days: string[];
+  trying: Trying[];
+  /** 每一国看得见的最低收入（见 MarketSide.floor）；这个赛道在那里一个 App 都看不见时，按它最常在的品类算 */
+  floors: Partial<Record<Cc, number>>;
 };
 
 /** 赛道简报（briefs 步骤写，Claude）。只写看到的事实和它们之间的关系，怎么做由你定 */

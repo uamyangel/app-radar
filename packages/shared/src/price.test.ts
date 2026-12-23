@@ -40,3 +40,15 @@ test("一行写清怎么收费：下载价、各周期、认不出周期的最�
   assert.equal(priceLine({ iap: null, iapCc: null, price: 15, currency: "CNY" }), "下载¥15");
   assert.equal(priceLine({ iap: null, iapCc: null, price: 0, currency: "USD" }), "");
 });
+
+test("补差价不是标价；有正常标价时不看特价；同价的不写两遍", () => {
+  const x = (name: string, price: number) => ({ name, price, priceText: "" });
+  // 拼豆大王、美人支招、自律石头：便宜的那个是给已经订阅的人补差价用的
+  assert.equal(ladder([x("终身专业版", 38), x("终身专业版·年费升级", 10)]).lifetime?.price, 38);
+  assert.equal(ladder([x("终身会员", 888), x("年卡升级终身会员", 99)]).lifetime?.price, 888);
+  assert.equal(ladder([x("永久版", 98), x("月订升级终身会员", 49)]).lifetime?.price, 98);
+  assert.equal(ladder([x("年卡升级终身会员", 99)]).lifetime, undefined);
+  assert.equal(ladder([x("终身会员 · 老用户专属", 88), x("终身会员", 199)]).lifetime?.price, 199);
+  assert.equal(ladder([x("限时优惠 足迹终身会员", 98)]).lifetime?.price, 98);
+  assert.equal(priceLine({ iap: [x("周会员", 12), x("Premium", 12)], iapCc: "cn", price: 0, currency: "CNY" }), "周¥12");
+});

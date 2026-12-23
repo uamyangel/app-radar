@@ -13,21 +13,23 @@ export function SearchBox() {
   const [res, setRes] = useState<Hit[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const term = q.trim();
-    if (!term) { setRes([]); return; }
+    if (!term) { setRes([]); setBusy(false); return; }
     let alive = true;
+    setBusy(true); setOpen(true);
     const t = setTimeout(() => {
       getJson<SearchResp>(`/api/search?${qs({ q: term })}`).then(
         (r) => {
           if (!alive) return;
           setRes([...r.markets.map((m): Hit => ({ to: `/m/${m.id}`, key: `m${m.id}`, name: m.name, sub: "赛道", usd: m.usd, icon: undefined })),
             ...r.apps.map((a): Hit => ({ to: `/app/${a.id}?country=${a.cc}`, key: `a${a.id}`, name: a.name, sub: a.about ?? a.developer ?? "", usd: a.usd, icon: a.icon }))]);
-          setActive(0); setOpen(true);
+          setActive(0); setBusy(false);
         },
-        () => alive && setRes([]),
+        () => { if (alive) { setRes([]); setBusy(false); } },
       );
     }, 250);
     return () => { alive = false; clearTimeout(t); };
@@ -60,7 +62,7 @@ export function SearchBox() {
       />
       {open && q.trim() && (
         <ul className="absolute right-0 z-30 mt-1 max-h-[70vh] w-full min-w-80 overflow-auto rounded-xl border border-line bg-surface py-1 shadow-lg" role="listbox">
-          {res.length === 0 && <li className="px-3 py-2 text-sm text-ink-3">没有找到。App只能搜到进过榜单的</li>}
+          {res.length === 0 && <li className="px-3 py-2 text-sm text-ink-3">{busy ? "正在搜…" : "没有找到。App只能搜到进过榜单的"}</li>}
           {res.map((r, i) => (
             <li key={r.key} role="option" aria-selected={i === active}>
               <button onMouseEnter={() => setActive(i)} onClick={() => go(r)}

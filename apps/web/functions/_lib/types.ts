@@ -46,7 +46,7 @@ export type AppResp = {
     subtitle: string | null; iap: Iap[] | null; storeCheckedOn: string | null;
   };
   /** 每个国家估算的月收入；series 是最近 35 天，每天一个数，-1 是那天没采到；seen 是那天在不在榜 */
-  money: { cc: Cc; usd: number; prev: number | null; series: number[]; seen: boolean[]; days: number; last: string; asOf: string; newcomer: boolean }[];
+  money: { cc: Cc; usd: number; prev: number | null; series: number[]; seen: boolean[]; days: number; last: string; asOf: string; newcomer: boolean; paid: number | null; /** 看得见的最低收入 */ floor: number }[];
   market: { id: number; name: string; kind: string } | null;
   /** 赛道简报里写的：它和老产品不一样在哪 */
   angle: string | null;
@@ -129,7 +129,7 @@ export type WatchApp = {
   /** 评分增量和实际相隔天数（基准是 7 天前，没有就用最早有记录的一天） */
   ratingsAdded: number | null; addedDays: number | null;
   bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; had7d: boolean; reviews7d: number;
-  about: string | null; usd: number | null; prev: number | null; days: number | null; last: string | null;
+  about: string | null; usd: number | null; prev: number | null; days: number | null; last: string | null; paid: number | null;
 };
 export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
@@ -144,21 +144,26 @@ export type MarketMark = { mark: MarkKind; note: string | null } | null;
 export type MiniApp = { id: number; name: string; icon: string | null; usd: Partial<Record<Cc, number>>; usdSum: number };
 /** 近一年上架的同类有多少个（商店搜索数出来的） */
 export type Tried = Partial<Record<Cc | "all", { n: number; capped: boolean }>>;
+/** 试过的新人：看见过收入的带 usd 和天数；只在下载榜上的带榜单和 14 天里最好的名次 */
+export type Tries = { n: number; top: { id: number; name: string; icon: string | null; usd: number; last: string; days?: number; chart?: "free" | "paid"; best?: number }[] };
 export type MarketRow = {
   id: number; name: string; kind: string; desc: string | null; headline: string | null; /** 只说一个国家的那句 */ heads: NonNullable<Brief["by"]>;
   total: MarketSide; by: Partial<Record<Cc, MarketSide>>;
   /** 赚得最多的几个新人，不含扣费投诉集中的 */
   fresh: MiniApp[];
   tried: Tried;
+  /** 别国有第二家做成、这一国还没有的：在这里试过的新人 */
+  tries: Partial<Record<Cc, Tries>>;
   mark: MarketMark; rival: boolean;
-  /** 整个赛道每天折成的月收入，只有关注的和竞品所在的赛道才带 */
-  daily: MarketData["daily"] | null;
+  /** 三国合计每天折成的月收入，只有关注的和竞品所在的赛道才带 */
+  daily: ({ days: string[] } & MarketData["daily"]["all"]) | null;
   /** 最近掉出畅销榜的新人，同样只有这几个赛道才带 */
   gone: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; prev: number | null; days: number; last: string }[];
 };
 export type MarketsResp = {
   asOf: string | null; since: string | null;
-  totals: Record<Cc | "all", { newUsd: number; newEarn: number; baitUsd: number }>;
+  /** 每月赚到 EARN 以上的新人有几个，不含你不做的 */
+  totals: Record<Cc | "all", number>;
   rows: MarketRow[];
 };
 export type MarketPlayer = MApp & {
@@ -177,7 +182,7 @@ export type Newcomer = {
   id: number; cc: Cc; name: string; icon: string | null; developer: string | null; about: string | null; released: string | null;
   usdSum: number; by: Partial<Record<Cc, Spot & { first: string; series: number[]; seen: boolean[] }>>;
   /** 近 120 天的评论里，在说被扣费、被骗的；够多才有 */
-  bait: { n: number; charged: number } | null;
-  market: { id: number; name: string; kind: string } | null; shots: string[]; iap: Iap[] | null; iapCc: Cc | null; price: number | null; currency: string | null;
+  bait: { n: number; charged: number } | null; ratings: number;
+  market: { id: number; name: string; kind: string } | null; shots: string[]; /** 一行写清怎么收费 */ price: string;
 };
 export type NewcomersResp = { asOf: string | null; since: string | null; rows: Newcomer[] };

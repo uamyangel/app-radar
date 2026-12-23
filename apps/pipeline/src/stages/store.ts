@@ -23,8 +23,21 @@ async function marketIds(ctx: Ctx, cc: Country): Promise<number[]> {
   return rows.map((r) => r.id);
 }
 
+/** 标定付费榜要用的：同时在付费榜和畅销榜上、还没查过有没有内购的。没有内购，畅销榜折出来的收入就全是下载费，能反推付费榜的名次一天卖多少份 */
+const PAIRS_PER_DAY = 120;
+async function pairIds(ctx: Ctx, cc: Country): Promise<number[]> {
+  if (!ctx.db) return [];
+  const rows = await ctx.db.execute<{ id: number }>(sql`
+    with on_chart as (
+      select c.chart_type t, u.id from chart_snapshots c, unnest(c.app_ids) u(id)
+      where c.country = ${cc} and c.chart_type in ('paid', 'grossing') and c.genre_id > 0 and c.genre_id <> 6014 and c.snapshot_date > ${ctx.date}::date - 35)
+    select a.app_id::float8 id from (select id from on_chart group by id having count(distinct t) = 2) p join apps a on a.app_id = p.id and a.country = ${cc}
+    where a.price > 0 and a.store_checked_on is null order by a.rating_count desc nulls last limit ${ctx.limit ?? PAIRS_PER_DAY}`);
+  return rows.map((r) => r.id);
+}
+
 /**
- * 商店页阶段：机会相关的 App（事件 App、卡片里的老大）和追踪名单，每天抓一次商店页的副标题和内购价格表；赛道成员每周轮一遍。
+ * 商店页阶段：机会相关的 App（事件 App、卡片里的老大）和追踪名单，每天抓一次商店页的副标题和内购价格表；赛道成员每周轮一遍；标定付费榜用的只抓一次。
  * 这是「变现」那一问的直接证据（周、年、终身各卖多少），也是以后补不回来的历史：定位和价格一变，就在 app_store_changes 记一行。
  * 和评论共用 apps.apple.com 的限流间隔；放在评论之前，评论阶段超时也不会挤掉它。今天已经抓过的跳过（可重复运行）。
  */
@@ -33,7 +46,7 @@ export async function runStore(ctx: Ctx) {
   ctx.http.setHostInterval("apps.apple.com", ctx.cfg.reviews.web_min_interval_ms);
   const s = { apps: 0, fetched: 0, skipped_today: 0, not_found: 0, failed: 0, changed: 0, with_iap: 0 };
   for (const cc of ctx.countries) {
-    const ids = [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc)), ...(await marketIds(ctx, cc))])];
+    const ids = [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc)), ...(await pairIds(ctx, cc)), ...(await marketIds(ctx, cc))])];
     const done = ctx.db ? new Set((await ctx.db.execute<{ id: number }>(sql`
       select app_id::float8 id from apps where country = ${cc} and store_checked_on = ${ctx.date}::date`)).map((r) => r.id)) : new Set<number>();
     const todo = ids.filter((id) => !done.has(id)).slice(0, ctx.limit ?? Infinity);

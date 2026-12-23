@@ -5,6 +5,7 @@
  *   1. 接总榜：同一天同时在总榜和品类榜上的 App，收入只有一个，两条线在那里相交。只覆盖品类头部
  *   2. 名次抖动：一天只卖出几单的 App，多一单少一单名次就大变；卖几千单的名次很稳。
  *      抖动的方差 = 需求本身的波动 + 常数 ÷ 收入（泊松噪声），常数由接得上总榜的品类拟合。覆盖品类中段和尾部
+ *   3. 付费榜：没有内购的 App 收入就是下载费。总付费榜的名次换成一天卖几份，乘单价，和它在品类畅销榜上折出的收入应该相等。覆盖中段和尾部
  * 绝对值（每国总榜第 100 名一个月多少钱）用公开披露过收入的 App 定，见 OVERALL。
  * 小品类榜尾是凑数的：没有销售，苹果按固定顺序排，相邻两个 App 天天挨在一起。查出来的名次之后一律算 0。
  */
@@ -20,7 +21,9 @@ export type Curve = {
   links: number;
   jitter: number | null;
 };
-export type MoneyModel = { curves: Record<string, Curve> };
+/** 付费榜一条线：第 10 名一天卖几份；links：接总付费榜用到几个 App */
+export type PaidCurve = { units10: number; links: number };
+export type MoneyModel = { curves: Record<string, Curve>; paid?: Record<string, PaidCurve> };
 export type Snapshot = { country: Cc; genreId: number; date: string; appIds: number[] };
 
 /**
@@ -39,8 +42,8 @@ export const OVERALL: Record<Cc, { usd100: number; alpha: number }> = {
 const US_GENRE: Record<number, number> = { 6013: 2, 6017: 1.8, 6002: 1.5, 6012: 1.2, 6000: 1.1, 6018: 0.95, 6015: 0.85, 6024: 0.8, 6023: 0.7, 6009: 0.6 };
 /** 和公开数字核对的结果（2026-12-23）：留一验证的典型误差倍数和点数。页面上照实写 */
 export const MONEY_ERROR = { us: { x: 1.6, n: 49 }, jp: { x: 3, n: 3 }, cn: { x: 3, n: 1 } } as const;
-/** 品类内幂指数的先验 */
-const BETA = { mean: 1.15, sd: 0.15 };
+/** 品类内幂指数的先验。美国收得紧，用公开收入核对过；日区、中区没核对过，让观测多说了算 */
+const BETA = { mean: 1.15, sd: { us: 0.15, jp: 0.25, cn: 0.25 } as Record<Cc, number> };
 
 export const usdAtOverall = (cc: Cc, rank: number) => OVERALL[cc].usd100 * (100 / rank) ** OVERALL[cc].alpha;
 export const usdAtRank = (c: Curve, rank: number) => (rank > c.cut ? 0 : c.usd10 * (10 / rank) ** c.beta);
@@ -51,6 +54,18 @@ export function monthlyUsd(m: MoneyModel, cc: Cc, genre: number, rank: number | 
   const c = rank === null ? undefined : m.curves[`${cc}:${genre}`];
   return c ? Math.min(usdAtRank(c, rank!), OVERALL[cc].usd100) : 0;
 }
+
+/** 付费榜的幂指数：公开研究对 iPhone 付费榜估出来的（Garg & Telang 2013），三国、各品类共用 */
+const PAID_BETA = 0.944;
+/** 1 单位当地货币合多少美元（2026-12） */
+export const FX: Record<Cc, number> = { us: 1, jp: 1 / 155, cn: 1 / 7.1 };
+/** 付费榜名次 → 每月的下载收入（美元）。price 是当地货币的单价 */
+export const paidUsd = (m: MoneyModel, cc: Cc, genre: number, rank: number, price: number) => {
+  const c = m.paid?.[`${cc}:${genre}`];
+  return c ? c.units10 * (10 / rank) ** PAID_BETA * 30 * price * FX[cc] : 0;
+};
+/** 看得见的最低收入：品类畅销榜第 100 名（或者真实销售到头的那一名）一个月多少。赚得比这少的，畅销榜上看不到 */
+export const floorUsd = (m: MoneyModel, cc: Cc, genre: number) => { const c = m.curves[`${cc}:${genre}`]; return c ? monthlyUsd(m, cc, genre, Math.min(100, c.cut), null) : 0; };
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2) : NaN; };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -118,10 +133,10 @@ export function factsOf(snaps: Snapshot[]): CatFacts[] {
 }
 
 /** 品类线的加权最小二乘：log 收入 = a − β·log 名次，β 带先验 */
-function fitLine(obs: { lr: number; lusd: number; sd: number }[]): { a: number; beta: number } | null {
+function fitLine(obs: { lr: number; lusd: number; sd: number }[], cc: Cc): { a: number; beta: number } | null {
   if (!obs.length) return null;
   // 先验写成对 β 的一个观测；两个未知数的正规方程
-  let sw = 0, sx = 0, sy = 0, sxx = 1 / BETA.sd ** 2, sxy = -BETA.mean / BETA.sd ** 2;
+  let sw = 0, sx = 0, sy = 0, sxx = 1 / BETA.sd[cc] ** 2, sxy = -BETA.mean / BETA.sd[cc] ** 2;
   for (const o of obs) { const w = 1 / o.sd ** 2; sw += w; sx += w * o.lr; sy += w * o.lusd; sxx += w * o.lr ** 2; sxy += w * o.lr * o.lusd; }
   const det = sw * sxx - sx * sx;
   const a = (sy * sxx - sx * sxy) / det;
@@ -134,33 +149,91 @@ const linkObs = (f: CatFacts) => f.links.map((l) => ({ lr: l.lr, lusd: l.lusd, s
 /** 抖动里需求本身的波动（s0）和泊松项的常数（A，方差 = s0 + A ÷ 月收入），用接得上 3 个以上 App 的品类拟合 */
 export function fitJitter(facts: CatFacts[]): { s0: number; A: number; n: number } {
   const pts = facts.filter((f) => f.links.length >= 3 && f.jitter[1] !== null && f.cut === 100).map((f) => {
-    const l = fitLine(linkObs(f))!;
+    const l = fitLine(linkObs(f), f.cc)!;
     return { v: f.jitter[1]!, x: Math.exp(-(l.a - l.beta * Math.log(BANDS[1].at))) }; // x = 1 ÷ 第 45 名的月收入
   });
   const s0 = Math.min(...pts.map((p) => p.v)) * 0.9;
   return { s0, A: median(pts.filter((p) => p.v > s0 * 1.5).map((p) => (p.v - s0) / p.x)), n: pts.length };
 }
 
-export function fitMoney(snaps: Snapshot[]): MoneyModel & { jitter: { s0: number; A: number; n: number } } {
+type Anchor = { lr: number; lusd: number };
+/**
+ * 付费榜：先把品类付费榜接到总付费榜（同一天同时在两张榜上的 App），再用没有内购的 App 定一天卖几份。
+ * pure：`国家:id` → 单价（美元），只收商店页查过、确实没有内购的。
+ * 返回每个品类付费榜的线，和给品类畅销榜用的观测（名次的对数、下载收入的对数）。
+ */
+export function fitPaid(paid: Snapshot[], gross: Snapshot[], m: MoneyModel, pure: Map<string, number>): { paid: Record<string, PaidCurve>; anchors: Map<string, Anchor[]> } {
+  const index = (xs: Snapshot[]) => new Map(xs.map((s) => [`${s.country}:${s.genreId}:${s.date}`, new Map(s.appIds.map((id, i) => [id, i + 1]))]));
+  const G = index(gross), P = index(paid);
+  type Seen = { off: number[]; units: number[]; lr: number[] };
+  const seen = new Map<string, Map<number, Seen>>();
+  for (const s of paid) {
+    if (s.genreId === 0) continue;
+    const k = `${s.country}:${s.genreId}`, day = `${k}:${s.date}`, all = P.get(`${s.country}:0:${s.date}`), g = G.get(day), o = G.get(`${s.country}:0:${s.date}`);
+    const e = seen.get(k) ?? new Map<number, Seen>();
+    seen.set(k, e);
+    s.appIds.forEach((id, i) => {
+      const x = e.get(id) ?? { off: [], units: [], lr: [] }, lr = Math.log(i + 1), r0 = all?.get(id);
+      e.set(id, x);
+      if (r0 !== undefined) x.off.push(PAID_BETA * (lr - Math.log(r0))); // 品类线比总榜线低多少
+      const price = pure.get(`${s.country}:${id}`), rg = g?.get(id);
+      if (!price || rg === undefined) return;
+      const usd = monthlyUsd(m, s.country, s.genreId, rg, o?.get(id) ?? null);
+      if (usd > 0) { x.units.push(Math.log(usd / 30 / price) + PAID_BETA * lr); x.lr.push(Math.log(rg)); }
+    });
+  }
+  const out: Record<string, PaidCurve> = {}, anchors = new Map<string, Anchor[]>();
+  for (const cc of CCS) {
+    const keys = [...seen.keys()].filter((k) => k.startsWith(cc));
+    const off = new Map(keys.flatMap((k) => { const xs = [...seen.get(k)!.values()].filter((x) => x.off.length).map((x) => mean(x.off)); return xs.length ? [[k, { at: median(xs), n: xs.length }] as const] : []; }));
+    // 没有一个 App 上得了总付费榜的品类，比上得了的里面最小的还小
+    const low = Math.min(...[...off.values()].map((x) => x.at));
+    const offOf = (k: string) => off.get(k)?.at ?? low;
+    // 总付费榜第 1 名一天卖几份：每个没有内购的 App 给一票，取中位数。个别品类的畅销榜线偏了，不影响它
+    const votes = keys.flatMap((k) => [...seen.get(k)!.values()].filter((x) => x.units.length).map((x) => mean(x.units) - offOf(k)));
+    if (votes.length < 5) continue;
+    const top = median(votes);
+    for (const k of keys) {
+      out[k] = { units10: Math.round(10 * Math.exp(top + offOf(k)) / 10 ** PAID_BETA) / 10, links: off.get(k)?.n ?? 0 };
+      if (off.has(k)) anchors.set(k, [...seen.get(k)!.values()].filter((x) => x.units.length).map((x) => {
+        const lr = mean(x.lr), c = m.curves[k]!, implied = mean(x.units) - (top + offOf(k)); // 畅销榜折出来的比付费榜折出来的高多少
+        return { lr, lusd: Math.log(usdAtRank(c, Math.exp(lr))) - implied };
+      }));
+    }
+  }
+  return { paid: out, anchors };
+}
+
+export function fitMoney(snaps: Snapshot[], paid?: { snaps: Snapshot[]; pure: Map<string, number> }): MoneyModel & { jitter: { s0: number; A: number; n: number } } {
   const facts = factsOf(snaps);
   const jit = fitJitter(facts);
-  const curves: Record<string, Curve> = {};
-  for (const f of facts) {
-    const obs = linkObs(f);
-    BANDS.forEach((b, i) => {
-      const v = f.jitter[i];
-      if (v == null || b.at > f.cut) return;
-      // 抖动接近需求本身的波动时，几乎不含收入信息：误差放大
-      const signal = v - jit.s0;
-      if (signal < jit.s0 * 0.25) return;
-      obs.push({ lr: Math.log(b.at), lusd: Math.log(jit.A / signal), sd: 0.45 * (1 + jit.s0 / signal) });
-    });
-    const l = fitLine(obs);
-    if (!l) continue;
-    const fix = f.cc === "us" ? US_GENRE[Number(f.key.slice(3))] ?? 1 : 1;
-    curves[f.key] = { usd10: Math.round(fix * Math.exp(l.a - l.beta * Math.log(10))), beta: Math.round(l.beta * 100) / 100, cut: f.cut, links: f.links.length, jitter: f.jitter[1] ?? null };
-  }
-  return { curves, jitter: jit };
+  const fit = (anchors: Map<string, Anchor[]>) => {
+    const curves: Record<string, Curve> = {};
+    for (const f of facts) {
+      const obs = linkObs(f);
+      BANDS.forEach((b, i) => {
+        const v = f.jitter[i];
+        if (v == null || b.at > f.cut) return;
+        // 抖动接近需求本身的波动时，几乎不含收入信息：误差放大
+        const signal = v - jit.s0;
+        if (!(jit.A > 0) || signal <= 0 || signal < jit.s0 * 0.25) return;
+        obs.push({ lr: Math.log(b.at), lusd: Math.log(jit.A / signal), sd: 0.45 * (1 + jit.s0 / signal) });
+      });
+      // 同品类几个 App 共用一条付费榜的线，误差不独立，也给一个共同的下限
+      const xs = anchors.get(f.key) ?? [], fix = f.cc === "us" ? US_GENRE[Number(f.key.slice(3))] ?? 1 : 1;
+      for (const x of xs) obs.push({ lr: x.lr, lusd: x.lusd - Math.log(fix), sd: Math.sqrt(0.7 ** 2 + 0.6 ** 2 * xs.length) });
+      const l = fitLine(obs, f.cc);
+      if (!l) continue;
+      curves[f.key] = { usd10: Math.round(fix * Math.exp(l.a - l.beta * Math.log(10))), beta: Math.round(l.beta * 100) / 100, cut: f.cut, links: f.links.length, jitter: f.jitter[1] ?? null };
+    }
+    return curves;
+  };
+  let curves = fit(new Map());
+  if (!paid) return { curves, jitter: jit };
+  // 两条线互相校准，来回三遍就不动了
+  let p = fitPaid(paid.snaps, snaps, { curves }, paid.pure);
+  for (let i = 0; i < 3; i++) { curves = fit(p.anchors); p = fitPaid(paid.snaps, snaps, { curves }, paid.pure); }
+  return { curves, paid: p.paid, jitter: jit };
 }
 export { CCS };
 
@@ -198,13 +271,23 @@ const apart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) 
 export const FADE_DAYS = 7;
 
 /**
+ * 看不见的那天按多大比例补。前后都看得见、中间断了不到 7 天的，是在第 100 名上下进出，全补；
+ * 掉出去以后没再回来的，越久越不像还在赚（隔 1 天还有 63% 会回来，隔 7 天只剩 31%），一周里逐日减到 0
+ */
+function fade(d: string, days: string[]): number {
+  let before = Infinity, after = Infinity;
+  for (const x of days) if (x < d) before = Math.min(before, apart(x, d)); else after = Math.min(after, apart(x, d));
+  return before + after <= FADE_DAYS ? 1 : Math.max(0, 1 - Math.min(before, after) / FADE_DAYS);
+}
+
+/**
  * 一个 App 在一个国家每天的月化收入。全站的收入、排名、走势都从这一条线算，不另立口径。
- * live：上架以后采到了榜单的日子（升序）；at：在榜那些天的收入；floor：品类榜第 100 名的收入。
- * 第一次上榜之前算 0（那时赚多少看不到）；上榜之后掉出去的日子，离在榜的日子不到 7 天的按 offChart 补，更远的算 0。
+ * live：上架以后采到了榜单的日子（升序）；at：看得见收入的日子（在畅销榜，或者在付费榜）各是多少；floor：品类畅销榜第 100 名的收入。
+ * 第一次看见之前算 0（那时赚多少看不到）；看见之后又看不见的日子，按 offChart × fade 补。
  */
 export function dailyUsd(live: string[], at: Map<string, number>, floor: number): number[] {
   const on = live.map((d) => at.has(d)), first = on.indexOf(true), mult = offChart(on), days = live.filter((d) => at.has(d));
-  const raw = live.map((d, i) => at.get(d) ?? (i > first && first >= 0 && days.some((x) => apart(x, d) < FADE_DAYS) ? floor * mult[i]! : 0));
+  const raw = live.map((d, i) => at.get(d) ?? (i > first && first >= 0 ? floor * mult[i]! * fade(d, days) : 0));
   const s = steady(raw);
   return s.map((x, i) => (i < first ? 0 : raw[i] === 0 ? 0 : x));
 }

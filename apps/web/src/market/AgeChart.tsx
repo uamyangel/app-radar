@@ -53,6 +53,8 @@ export function AgeChart({ apps, scope, asOf }: { apps: MarketApp[]; scope: Scop
                   onPointerEnter={(e) => { if (e.pointerType === "mouse") setSel(p.a.id); }}
                   onClick={(e) => { e.stopPropagation(); if ((e.nativeEvent as PointerEvent).pointerType === "mouse" || on) open(p.a, scope); else setSel(p.a.id); }}>
                   <rect x={p.x - half - 2} y={p.y - half - 2} width={p.size + 4} height={p.size + 4} rx={p.size * 0.27} fill="var(--surface)" strokeWidth={p.kind === "old" ? 1 : 2} stroke={p.kind === "new" ? "var(--new)" : p.kind === "bait" ? "var(--ink-3)" : "var(--line)"} strokeDasharray={p.kind === "bait" ? "3 2.5" : undefined} />
+                  {/* 图标没加载出来之前先看得到名字的第一个字 */}
+                  <text x={p.x} y={p.y + 4.5} textAnchor="middle" fontSize={13} fontWeight={600} fill="var(--ink-3)">{[...p.a.name][0]}</text>
                   {p.a.icon && <g opacity={weak ? 0.38 : 1}><clipPath id={`a${p.a.id}`}><rect x={p.x - half} y={p.y - half} width={p.size} height={p.size} rx={p.size * 0.23} /></clipPath>
                     <image href={iconAt(p.a.icon, 32)} x={p.x - half} y={p.y - half} width={p.size} height={p.size} clipPath={`url(#a${p.a.id})`} /></g>}
                 </g>

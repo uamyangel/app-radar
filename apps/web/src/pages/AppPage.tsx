@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { includeGenres } from "virtual:app-config";
 import type { AppResp, MetaResp, RanksResp } from "../../functions/_lib/types.ts";
 import { FavoriteButton } from "../components/FavoriteButton.tsx";
 import { LineChart, type Series } from "../components/LineChart.tsx";
@@ -83,17 +84,19 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   }));
   const ratingSeries: Series[] = [{
     key: "rating", label: "平均评分", color: SERIES_COLORS[0]!,
-    points: (ranks.data?.ratings ?? []).filter((r) => r.ratingAvg !== null).map((r) => ({ date: r.date, value: r.ratingAvg! })),
+    points: (ranks.data?.ratings ?? []).filter((r) => !!r.ratingAvg).map((r) => ({ date: r.date, value: r.ratingAvg! })),
   }];
   const ratingVals = ratingSeries[0]!.points.map((p) => p.value);
   const mine = money.find((m) => m.cc === country), rest = money.filter((m) => m.cc !== country && m.usd >= 500);
   const moneySeries: Series[] = mine ? [{
     key: "usd", label: "一个月赚", color: mine.newcomer && !bait ? "var(--new)" : "var(--ink)",
-    points: mine.series.map((v, i) => ({ date: new Date(Date.parse(mine.asOf) + (i - mine.series.length + 1) * 86_400_000).toISOString().slice(0, 10), value: v, est: !mine.seen[i] && v > 0 })).filter((x) => x.value >= 0),
+    points: mine.series.map((v, i) => ({ date: new Date(Date.parse(mine.asOf) + (i - mine.series.length + 1) * 86_400_000).toISOString().slice(0, 10), value: v, est: !mine.seen[i] })).filter((x) => x.value > 0 || (x.value === 0 && !x.est)),
   }] : [];
   // 收入和名次用同一条时间轴，上下对得上：哪天掉出去的一眼看到
   const end = mine?.asOf ?? positionsDate ?? meta.dates[0] ?? null;
   const range = (n: number): [string, string] | undefined => (end ? [new Date(Date.parse(end) - (n - 1) * 86_400_000).toISOString().slice(0, 10), end] : undefined);
+  // 看不见的部分：掉出榜单的日子只知道它低于这条线
+  const hidden = !!mine && !mine.paid && mine.floor > 0 && mine.seen.slice(mine.seen.indexOf(true)).includes(false);
   const top = Math.max(...(moneySeries[0]?.points.map((x) => x.value) ?? [0]));
   const price = priceLine({ iap: a.iap, iapCc: country as "us" | "jp" | "cn", price: a.price, currency: a.currency }) || (a.price === 0 ? "免费" : fmtPrice(a.price, a.currency));
   const name = brand ?? a.name, note = chartNote(mine, mine?.asOf ?? "");
@@ -121,12 +124,13 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-2">
         <FavoriteButton appId={appId} country={country} />
-        <span className="tabular">{a.ratingAvg ? `${a.ratingAvg.toFixed(1)}星，` : ""}{fmtCount(a.ratingCount)}个评分</span>
+        <span className="tabular">{a.ratingAvg ? `${a.ratingAvg.toFixed(1)}星，${fmtCount(a.ratingCount)}个评分` : "还没有评分"}</span>
         <span className="tabular">{price}</span>
         <span className="tabular">{fmtDate(a.releaseDate)}首发，{fmtDate(a.versionDate)}更新到{a.version}</span>
         {a.storeUrl && <a className="text-accent hover:underline" href={a.storeUrl} target="_blank" rel="noreferrer">App Store</a>}
       </div>
 
+      {!market && a.primaryGenreId !== null && !includeGenres.includes(a.primaryGenreId) && <p className="mt-4 text-sm text-ink-3">{genreName(a.primaryGenreId)}不在跟踪的品类里，这类App没有归赛道，说明是商店原文。</p>}
       {(market || angle || bait) && (
         <div className="mt-4 rounded-xl bg-surface-2 p-4">
           {market && <a href={`/m/${market.id}`} onClick={onLinkClick} className="font-semibold underline decoration-ink-3/50 underline-offset-4 hover:decoration-ink">{market.name}</a>}
@@ -140,8 +144,9 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
       {a.screenshotUrls && a.screenshotUrls.length > 0 && <div className="mt-5"><Shots urls={a.screenshotUrls} name={name} h={380} /></div>}
 
       {mine && moneySeries[0]!.points.length > 1 && (
-        <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} range={range(35)} />
-          {moneySeries[0]!.points.some((x) => x.est) && <p className="mt-1 text-sm text-ink-3">虚线是不在畅销榜前100名的日子，收入是估的。</p>}</Section>
+        <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} range={range(35)} blind={hidden ? mine.floor : undefined} />
+          {hidden && <p className="mt-1 text-sm text-ink-3">灰底是看不见的部分：每月不到约{fmtUsd(mine.floor)}，就进不了{countryName(country)}{genreName(a.primaryGenreId)}畅销榜前100名。断开的日子只知道它低于这个数，虚线是刚掉出去那几天，估的。</p>}
+          {!!mine.paid && <p className="mt-1 text-sm text-ink-3">不在畅销榜的日子，收入按付费榜名次一天能卖几份、乘下载价估，内购不算在里面。</p>}</Section>
       )}
 
       <Section title="排名走势" extra={
@@ -167,7 +172,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
         </Section>
       )}
 
-      {ratingVals.length > 1 && (
+      {ratingVals.filter((v) => v > 0).length > 1 && (
         <Section title="评分走势">
           <LineChart series={ratingSeries} height={150} yDomain={[Math.max(1, Math.min(...ratingVals) - 0.2), Math.min(5, Math.max(...ratingVals) + 0.2)]} format={(v) => v.toFixed(2)} />
         </Section>

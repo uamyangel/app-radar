@@ -183,6 +183,13 @@
       "when": 1798034587532,
       "tag": "0025_markets",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798038862541,
+      "tag": "0026_market_floor",
+      "breakpoints": true
     }
   ]
 }

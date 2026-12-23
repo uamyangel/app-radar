@@ -1,17 +1,17 @@
 import { useMemo } from "react";
-import { spotOf, type Spot } from "@app-radar/shared/markets";
-import { priceLine } from "@app-radar/shared/price";
+import { EARN, spotOf, type Spot } from "@app-radar/shared/markets";
 import type { Cc, Newcomer, NewcomersResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
 import { ageOf, CC_ZH, chartNote, fmtUsd, thin } from "../lib/money.ts";
+import { fmtCount } from "../lib/format.ts";
 import { onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { baitText } from "../market/AgeChart.tsx";
 import { Phrases, ScopeTabs, scopeOf, setParam, Shots, Spark, Trend, type Scope } from "../market/bits.tsx";
 
 const PAGE = 24;
 type When = "all" | "week" | "m1" | "m3" | "bait";
-const WHEN: { key: When; text: string }[] = [{ key: "all", text: "全部" }, { key: "week", text: "这周第一次进畅销榜" }, { key: "m1", text: "上架一个月内" }, { key: "m3", text: "上架三个月内" }, { key: "bait", text: "差评集中骂扣费的" }];
+const WHEN: { key: When; text: string }[] = [{ key: "all", text: "全部" }, { key: "week", text: "这周第一次上榜" }, { key: "m1", text: "上架一个月内" }, { key: "m3", text: "上架三个月内" }, { key: "bait", text: "差评集中骂扣费的" }];
 type Item = { a: Newcomer; spot: Spot };
 
 /** 新人：一年内上架、已经在赚钱的小团队 App，看它们长什么样、收多少钱 */
@@ -25,7 +25,7 @@ export function NewcomersPage({ search }: { search: string }) {
   const rows = useMemo(() => {
     if (!asOf) return [];
     const ago = (d: number) => new Date(Date.parse(asOf) - d * 86_400_000).toISOString().slice(0, 10);
-    return res.data!.rows.flatMap((a): Item[] => { const spot = spotOf(a.by, scope); return spot && spot.usd > 0 && a.market?.kind !== "developer" && a.market?.kind !== "religion" ? [{ a, spot }] : []; })
+    return res.data!.rows.flatMap((a): Item[] => { const spot = spotOf(a.by, scope); return spot && spot.usd >= EARN && a.market?.kind !== "developer" && a.market?.kind !== "religion" ? [{ a, spot }] : []; })
       .filter(({ a }) => (when === "bait") === !!a.bait)
       .filter(({ a }) => when === "all" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
       .sort((x, y) => y.spot.usd - x.spot.usd);
@@ -37,7 +37,7 @@ export function NewcomersPage({ search }: { search: string }) {
         <ScopeTabs value={scope} />
       </div>
       <div className="strip -mx-4 mt-3 flex gap-5 px-4 text-sm whitespace-nowrap" role="radiogroup" aria-label="看哪些">
-        {WHEN.map((w) => <button key={w.key} role="radio" aria-checked={when === w.key} onClick={() => setParam("when", w.key === "all" ? null : w.key)} className={`py-1 ${when === w.key ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"}`}>{w.text}</button>)}
+        {WHEN.map((w) => <button key={w.key} role="radio" aria-checked={when === w.key} onClick={() => setParam("when", w.key === "all" ? null : w.key)} className={`tabular py-1 ${when === w.key ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"}`}>{w.text}{when === w.key && res.data && ` ${rows.length}`}</button>)}
       </div>
       {res.error && <div className="mt-4"><ErrorBox msg={res.error} /></div>}
       {!res.data && !res.error && <div className="mt-6 h-96 animate-pulse rounded-xl bg-surface-2" />}
@@ -55,7 +55,7 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
   const split = by.filter(([, v]) => v.usd >= 500).sort((x, y) => y[1].usd - x[1].usd);
   const len = by[0]![1].series.length;
   const spark = Array.from({ length: len }, (_, i) => by.reduce((n, [, v]) => n + v.series[i]!, 0)), seen = Array.from({ length: len }, (_, i) => by.some(([, v]) => v.seen[i]));
-  const note = chartNote(spot, asOf), price = priceLine({ iap: a.iap, iapCc: a.iapCc, price: a.price, currency: a.currency });
+  const note = chartNote(spot, asOf);
   return (
     <li className="min-w-0">
       <div className="flex items-start gap-3">
@@ -73,7 +73,7 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
       </div>
       <div className="tabular mt-2 flex items-end justify-between gap-3 text-sm">
         <span className="min-w-0">
-          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), price].filter(Boolean).join("，")} /></span>
+          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), a.ratings ? `${fmtCount(a.ratings)}个评分` : "还没有评分", a.price].filter(Boolean).join("，")} /></span>
           {(note || a.bait) && <span className="block text-ink-3 lg:truncate">{[a.bait && baitText(a.bait), note].filter(Boolean).join("，")}</span>}
           <span className="block truncate">
             {a.market && a.market.kind !== "other" && <a href={`/m/${a.market.id}`} onClick={onLinkClick} className="underline decoration-line underline-offset-4 hover:decoration-ink">{a.market.name}</a>}

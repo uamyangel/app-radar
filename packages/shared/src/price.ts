@@ -24,11 +24,20 @@ export function periodOf(raw: string): Period | null {
   return y ? null : RULES.find(([, re]) => re.test(name))?.[0] ?? null;
 }
 
-/** 每个周期一个价：同一周期有好几档时取中间那档（最低价常是老用户挽留价，最高价常是试错价） */
+/** 补差价：从一档换到另一档的价，不是谁都能买的标价（「年卡升级终身会员 ¥99」，终身其实是 ¥888） */
+const TOPUP = /补差|差价|差額|(?:月|年|周|季|订阅|訂閱|用户|会员|pro|vip)[^升]{0,4}(?:升级|升級)(?:至|到|为)?[^包]*(?:终身|永久|会员|svip|ultra)|upgrade on renewal|from .+ to /i;
+/** 升级价、老用户价、挽留价：同一档里有正常标价时不看它 */
+const SPECIAL = /升级|升級|upgrade|アップグレード|优惠|特惠|折扣|限时|老用户|挽留|回归|discount|offer|special|promo|legacy|割引|特別/i;
+const listed = (iap: IapItem[] | null | undefined) => (iap ?? []).filter((x) => x.price > 0 && !TOPUP.test(x.name));
+
+/** 每个周期一个价：先去掉补差价和特价，剩下好几档时取中间那档（最低价常是老用户挽留价，最高价常是试错价） */
 export function ladder(iap: IapItem[] | null | undefined): Partial<Record<Period, { price: number; text: string }>> {
   const by = new Map<Period, IapItem[]>();
-  for (const x of iap ?? []) { const p = x.price > 0 ? periodOf(x.name) : null; if (p) by.set(p, [...(by.get(p) ?? []), x]); }
-  return Object.fromEntries([...by].map(([p, xs]) => { const s = xs.sort((a, b) => a.price - b.price); const m = s[Math.floor((s.length - 1) / 2)]!; return [p, { price: m.price, text: m.priceText }]; }));
+  for (const x of listed(iap)) { const p = periodOf(x.name); if (p) by.set(p, [...(by.get(p) ?? []), x]); }
+  return Object.fromEntries([...by].map(([p, all]) => {
+    const plain = all.filter((x) => !SPECIAL.test(x.name)), s = (plain.length ? plain : all).sort((a, b) => a.price - b.price), m = s[Math.floor((s.length - 1) / 2)]!;
+    return [p, { price: m.price, text: m.priceText }];
+  }));
 }
 
 /** 价格写法：人民币 ¥8，日元 1,100日元（两种都写 ¥ 会看混），美元 $9.99。整数不带 .00 */
@@ -46,7 +55,8 @@ export function priceLine(x: { iap: IapItem[] | null | undefined; iapCc: keyof t
   const cur = x.iapCc ? CURRENCY[x.iapCc] : x.currency, l = ladder(x.iap), parts: string[] = [];
   if (x.price) parts.push(`下载${money(x.price, x.currency)}`);
   for (const p of ["week", "month", "quarter", "half", "year", "lifetime"] as Period[]) if (l[p]) parts.push(`${PERIOD_ZH[p]}${money(l[p]!.price, cur)}`);
-  const other = (x.iap ?? []).filter((i) => i.price > 0 && !periodOf(i.name)).map((i) => i.price);
+  // 和上面某一档同价的，是同一样东西的另一个名字
+  const known = new Set(Object.values(l).map((v) => v.price)), other = [...new Set(listed(x.iap).filter((i) => !periodOf(i.name) && !known.has(i.price)).map((i) => i.price))];
   if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${money(Math.min(...other), cur)}${other.length > 1 ? "起" : ""}`);
   return parts.join("，");
 }

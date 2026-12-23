@@ -25,6 +25,6 @@ test("上架多久、上榜天数", () => {
   assert.equal(ageOf("2026-06-12", "2026-12-23"), "上架6个月");
   assert.equal(ageOf("2016-12-23", "2026-12-23"), "上架10年");
   assert.equal(chartNote({ days: 2, last: "2026-12-23" }, "2026-12-23"), "近30天只上榜2天");
-  assert.equal(chartNote({ days: 20, last: "2026-12-09" }, "2026-12-23"), "12-10起不在畅销榜");
+  assert.equal(chartNote({ days: 20, last: "2026-12-09" }, "2026-12-23"), "12-10起不在榜");
   assert.equal(chartNote({ days: 20, last: "2026-12-23" }, "2026-12-23"), "");
 });

@@ -19,7 +19,7 @@ export function ChartTable({ rows, country, historyDays }: { rows: Row[]; countr
       <ol className="tabular divide-y divide-line">
         {rows.map((r) => (
           <li key={r.appId} className={`grid ${COLS} items-center py-2 hover:bg-surface-2`}>
-            <span className="text-right text-ink-2">{r.rank}</span>
+            <span className="text-right text-ink-2">{r.rank}{/* 窄屏放不下两列名次变化，写在名次下面，和昨天比 */}<span className="block text-xs lg:hidden"><Delta now={r.rank} prev={r.prevRank} hasHistory={historyDays > 0} /></span></span>
             <span className="hidden text-right text-sm lg:block"><Delta now={r.rank} prev={r.prevRank} hasHistory={historyDays > 0} /></span>
             <span className="hidden text-right text-sm lg:block"><Delta now={r.rank} prev={r.rank7d} hasHistory={historyDays >= 7} /></span>
             <a href={`/app/${r.appId}?country=${country}`} onClick={onLinkClick} className="flex min-w-0 items-center gap-3 lg:pl-3">

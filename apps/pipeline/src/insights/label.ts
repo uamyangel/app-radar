@@ -58,6 +58,9 @@ export const marketUniverse = (cfg: RunCtx["cfg"]) => sql`
   where a.primary_genre_id = any(${`{${cfg.insights.include_genres.join(",")}}`}::int[])
     and (coalesce(d.type, 'normal') in ('normal', 'major') and (t.gd >= 3 or t.pd >= 3 or (t.nd >= 3 and a.release_date > now() - interval '365 days'))
       or d.type in ('platform', 'content') and t.gd >= 3)
+  -- 只在付费榜上、名次不到前 10，但单价高，一样能赚到钱的
+  union select m.app_id from app_money m join apps b on b.app_id = m.app_id and b.country = m.country
+    where m.usd >= 1000 and b.primary_genre_id = any(${`{${cfg.insights.include_genres.join(",")}}`}::int[])
   union select app_id from opportunity_events
   union select unnest(${`{${cfg.watch.map((w) => w.id).join(",")}}`}::bigint[])
   union select app_id from favorites

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dailyUsd, monthlyUsd, nowUsd, offChart, OVERALL, steady, type MoneyModel } from "./money.ts";
+import { dailyUsd, fitMoney, floorUsd, monthlyUsd, nowUsd, offChart, OVERALL, paidUsd, steady, type MoneyModel, type Snapshot } from "./money.ts";
 
 const model: MoneyModel = { curves: { "us:6023": { usd10: 100_000, beta: 1, cut: 80, links: 5, jitter: null }, "us:6008": { usd10: 90_000_000, beta: 1, cut: 200, links: 5, jitter: null } } };
 
@@ -49,4 +49,27 @@ test("收入和走势在同一天归零：正好七天不在榜，两边都是 0
   const seven = line([...Array(23).keys()]), six = line([...Array(24).keys()]);
   assert.deepEqual([seven.now, seven.usd[29]], [0, 0]);
   assert.ok(six.now > 0 && six.usd[29]! > 0);
+});
+
+test("付费榜：没有内购的 App 反推一天卖几份；畅销榜线偏高的品类被拉回来", () => {
+  const D = Array.from({ length: 33 }, (_, i) => new Date(Date.parse("2026-11-20") + i * 86_400_000).toISOString().slice(0, 10));
+  // 总畅销榜和 A、B 两个品类：头部 8 个同时在总榜，名次每天一样
+  // 隔一天把相邻两个对调：天天一模一样的榜尾会被当成凑数的
+  const g = (genreId: number, ids: number[]): Snapshot[] => D.map((date, d) => ({ country: "us", genreId, date, appIds: ids.map((_, i) => ids[d % 2 ? Math.min(ids.length - 1, i ^ 1) : i]!) }));
+  const list = (from: number, n = 100) => Array.from({ length: n }, (_, i) => from + i);
+  const gross = [...g(0, [...list(1000, 5), ...list(2000, 5), ...list(9000, 90)]), ...g(6008, list(1000)), ...g(6016, list(2000))];
+  // 付费榜：每个品类 6 个没有内购的 App，在品类畅销榜第 40–90 名，也在总付费榜上
+  const pureA = [1040, 1050, 1060, 1070, 1080, 1090], pureB = [2040, 2050, 2060, 2070, 2080, 2090];
+  const paid = [...g(0, [...pureA, ...pureB]), ...g(6008, [...pureA, ...list(3000, 90)]), ...g(6016, [...pureB, ...list(4000, 90)])];
+  const pure = new Map([...pureA.map((id) => [`us:${id}`, 2] as const), ...pureB.map((id) => [`us:${id}`, 2] as const)]);
+  const m = fitMoney(gross, { snaps: paid, pure });
+  assert.ok(m.paid!["us:6008"]!.units10 > 0);
+  // 名次越靠后卖得越少，单价翻倍收入翻倍
+  assert.ok(paidUsd(m, "us", 6008, 5, 2) > paidUsd(m, "us", 6008, 50, 2));
+  assert.equal(Math.round(paidUsd(m, "us", 6008, 5, 4)), Math.round(2 * paidUsd(m, "us", 6008, 5, 2)));
+  assert.equal(paidUsd(m, "us", 6000, 5, 2), 0);
+  // B 里的 App 单价便宜十倍：同样的付费名次，畅销榜折出来的收入就偏高，加进付费榜以后要降下来
+  const cheap = new Map([...pureA.map((id) => [`us:${id}`, 2] as const), ...pureB.map((id) => [`us:${id}`, 0.1] as const)]);
+  const c = fitMoney(gross, { snaps: paid, pure: cheap });
+  assert.ok(floorUsd(c, "us", 6016) < floorUsd(m, "us", 6016));
 });

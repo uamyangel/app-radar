@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { sideOf, totalOf } from "./markets.ts";
 
 const flat = (v: number) => Array(35).fill(v) as number[];
-const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, cc: "us" as const, usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, ...o });
+const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, cc: "us" as const, usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, floor: 1_000, ...o });
 
 test("第二名新人只在一个国家里排，扣费投诉集中的和老产品不算", () => {
   const us = sideOf([row(1, 50_000), row(2, 9_000, { bait: true }), row(3, 80_000, { newcomer: false })]);
@@ -28,3 +28,17 @@ test("一周前的第二名按那一周的收入排，已经掉出去的也算",
 });
 
 test("上榜没几天的新人的钱单独记", () => assert.equal(sideOf([row(1, 5_000, { days: 3 }), row(2, 4_000)]).thinUsd, 5_000));
+
+test("上榜满 8 天的凑得够两个，就在它们里面排第二名；刚露头的只记在 just 里", () => {
+  const s = sideOf([row(1, 90_000, { days: 3, series: [...Array(32).fill(0), ...Array(3).fill(90_000)] }), row(2, 50_000), row(3, 20_000)]);
+  assert.equal(s.first, 50_000);
+  assert.equal(s.second!.id, 3);
+  assert.equal(s.just!.id, 2);
+  // 只有一个站住的：第二名只好看刚上榜的
+  assert.equal(sideOf([row(1, 90_000), row(2, 50_000, { days: 3 })]).second!.id, 2);
+});
+
+test("合计里站住的第二名排在刚露头的前面，哪怕赚得少", () => {
+  const us = sideOf([row(1, 90_000), row(2, 80_000, { days: 2 })]), jp = sideOf([row(3, 9_000, { cc: "jp" }), row(4, 5_000, { cc: "jp" })]);
+  assert.equal(totalOf({ us, jp }, []).second!.id, 4);
+});

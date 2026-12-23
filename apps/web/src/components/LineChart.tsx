@@ -12,6 +12,8 @@ type Props = {
   emptyText?: string;
   /** 时间轴从哪天到哪天：上下两张图要对得上时给同一个范围 */
   range?: [string, string];
+  /** 看不见的部分：0 到这个数之间画成灰底 */
+  blind?: number;
 };
 
 const M = { top: 10, right: 20, bottom: 24, left: 54 };
@@ -47,7 +49,7 @@ function runs(seg: number[], est: (i: number) => boolean): { est: boolean; at: n
   return out;
 }
 
-export function LineChart({ series, invert = false, yDomain, format = String, height = 220, emptyText = "暂无数据", range }: Props) {
+export function LineChart({ series, invert = false, yDomain, format = String, height = 220, emptyText = "暂无数据", range, blind }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
@@ -117,6 +119,7 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
       )}
       <div ref={wrap} className="relative">
         <svg width={width} height={height} role="img" aria-label={series.map((s) => s.label).join("、")} className="block">
+          {!!blind && <rect x={M.left} width={iw} y={y(Math.min(blind, hi))} height={Math.max(0, M.top + ih - y(Math.min(blind, hi)))} fill="var(--surface-2)" />}
           {ticks.map((t) => (
             <g key={t}>
               <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} />
