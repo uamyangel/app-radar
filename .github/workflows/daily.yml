@@ -102,4 +102,4 @@ jobs:
       - name: money and markets
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: pnpm insights run --steps money,markets --provider cursor
+        run: pnpm insights run --steps money,presence,markets --provider cursor

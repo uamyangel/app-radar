@@ -156,8 +156,20 @@ export const developers = pgTable("developers", {
   name: text("name"),
   type: text("type").notNull(), // platform / brand / content / major / normal
   source: text("source").notNull(), // manual / ai
+  /** 开发者名是不是个人的姓名（苹果的个人账号显示本人姓名）；没判断过是 null */
+  person: boolean("person"),
   updatedAt: ts("updated_at").notNull(),
 });
+
+/** 掉出榜单的新人还在不在商店：没人付钱了和被下架是两回事（insights 的 presence 步骤写） */
+export const storePresence = pgTable("store_presence", {
+  appId: id64("app_id").notNull(),
+  country: text("country").notNull(),
+  alive: boolean("alive").notNull(),
+  checkedOn: date("checked_on").notNull(),
+  /** 第一次查到不在了的日期 */
+  goneOn: date("gone_on"),
+}, (t) => [primaryKey({ columns: [t.appId, t.country] })]);
 
 /**
  * 版本历史：apps 表只存当前版本，这里每出现一个新版本记一行（2026-12-05 起，之前只有当时的当前版本）。

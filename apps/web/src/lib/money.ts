@@ -1,4 +1,4 @@
-import { THIN_DAYS } from "@app-radar/shared/markets";
+import { THIN_DAYS, usdText, type Why } from "@app-radar/shared/markets";
 import type { Cc } from "../../functions/_lib/types.ts";
 
 export { shortName, usdText as fmtUsd } from "@app-radar/shared/markets";
@@ -38,8 +38,18 @@ export const dayAfter = (d: string) => new Date(Date.parse(d) + 86_400_000).toIS
 export const starText = (stars: number | null | undefined, n: number) => (!n || !stars ? "还没有评分" : `${stars.toFixed(1)}星，${n < 1000 ? n : n < 10_000 ? `${(n / 1000).toFixed(1)}千` : `${Math.round(n / 10_000)}万`}个评分`);
 
 /** 收入靠不靠得住，要说的才说：哪天起看不见；不在畅销榜、按付费榜估的；近 30 天没上榜几天 */
-export function chartNote(s: { days: number; last: string; paid?: number | null } | null | undefined, asOf: string): string {
+export function chartNote(s: { days: number; last: string; paid?: number | null; gone?: boolean } | null | undefined, asOf: string): string {
   if (!s) return "";
-  const off = s.last < asOf ? `${dayAfter(s.last)}起不在榜` : s.paid ? `今天不在畅销榜，按付费榜第${s.paid}估` : "";
+  const off = s.last < asOf ? `${dayAfter(s.last)}起不在榜${s.gone === undefined ? "" : s.gone ? "，已下架" : "，还在架"}` : s.paid ? `今天不在畅销榜，按付费榜第${s.paid}估` : "";
   return [off, s.days > 0 && thin(s.days) ? `近30天只上榜${s.days}天` : ""].filter(Boolean).join("，");
+}
+
+/** 没站稳的原因，说给人看的话。同一个 App 在哪都是这一句 */
+export function whyText(why: Why | "same" | null | undefined, x: { usd: number; days: number; stars: number | null; ratings: number }): string {
+  if (why === "days") return `只上榜${x.days}天`;
+  if (why === "off") return "已经掉榜";
+  if (why === "stars") return `评分${x.stars?.toFixed(1)}星`;
+  if (why === "odd") return `每月${usdText(x.usd)}却只有${x.ratings}个评分`;
+  if (why === "usd") return "每月不到$2,000";
+  return why === "same" ? "和前面的是同一家做的" : "";
 }

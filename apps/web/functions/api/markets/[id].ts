@@ -44,9 +44,9 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
     where o.card->>'verdict' in ('follow', 'watch') and o.card->>'title' is not null group by o.id having count(*) filter (where x.market_id = ${m.id}) * 2 >= count(*) order by 1 desc limit 6`);
   const [next] = await db.execute<{ id: number; name: string }>(sql`
     select k.id::float8 id, k.name from market_stats s join markets k on k.id = s.market_id
-    where k.kind = 'consumer' and k.merged_into is null and (s.data->'total'->'second'->>'usd')::float8 < ${m.data.total.second?.usd ?? 0}
+    where k.kind = 'consumer' and k.merged_into is null and ((s.data->'total'->>'steady')::int, coalesce((s.data->'total'->'second'->>'usd')::float8, 0)) < (${m.data.total.steady}::int, ${m.data.total.second?.usd ?? 0}::float8)
       and not exists (select 1 from market_marks d where d.market_id = k.id and d.mark = 'drop')
-    order by (s.data->'total'->'second'->>'usd')::float8 desc limit 1`);
+    order by (s.data->'total'->>'steady')::int desc, coalesce((s.data->'total'->'second'->>'usd')::float8, 0) desc limit 1`);
   const known = new Set([...apps.map((a) => a.id), ...m.data.trying.map((t) => t.id)]);
   const unseen = m.rival ? (await db.execute<MarketResp["unseen"][number]>(sql`
     select distinct on (x.app_id) x.app_id::float8 id, a.country cc, coalesce(x.brand, a.name) "name", a.icon_url icon, x.about, a.release_date::date::text released, coalesce(a.rating_count, 0)::int ratings

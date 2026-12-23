@@ -291,8 +291,10 @@ function fade(d: string, days: string[]): number {
 export function dailyUsd(live: string[], at: Map<string, number>, floor: number): number[] {
   const on = live.map((d) => at.has(d)), first = on.indexOf(true), mult = offChart(on), days = live.filter((d) => at.has(d));
   const raw = live.map((d, i) => at.get(d) ?? (i > first && first >= 0 ? floor * mult[i]! * fade(d, days) : 0));
-  const s = steady(raw);
-  return s.map((x, i) => (i < first ? 0 : raw[i] === 0 ? 0 : x));
+  // 从第一次看见的那天起才平滑：把之前的 0 算进去，今天刚上榜的会被减掉一半
+  if (first < 0) return raw;
+  const s = steady(raw.slice(first));
+  return raw.map((r, i) => (i < first || r === 0 ? 0 : s[i - first]!));
 }
 
 /** 现在一个月赚多少：最近 7 天里、第一次上榜以后的平均；这 7 天一天都没上榜就是 0（已经掉出去了） */

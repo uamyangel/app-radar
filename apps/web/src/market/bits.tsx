@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Cc, MarketMark, MarketSide } from "../../functions/_lib/types.ts";
 import { Lightbox } from "../components/Lightbox.tsx";
 import { clearCache, postJson } from "../lib/api.ts";
@@ -16,7 +16,12 @@ export function setParam(key: string, value: string | null) {
 export const scopeOf = (search: string): Scope => { const v = new URLSearchParams(search).get("cc") as Scope; return SCOPES.includes(v) ? v : "all"; };
 
 /** 逗号隔开的一串短语：只在逗号后面折行，「季」和「¥128」不拆开 */
-export const Phrases = ({ text }: { text: string }) => <>{text.split(/(?<=，)/).map((x, i) => <span key={i} className="whitespace-nowrap">{x}</span>)}</>;
+export const Phrases = ({ text }: { text: string }) => <>{text.split(/(?<=，)/).map((x, i) => <span key={i} className={x.length > 22 ? "" : "whitespace-nowrap"}>{x}</span>)}</>;
+
+/** 开关：按下去的变实心 */
+export const Toggle = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) => (
+  <button aria-pressed={on} onClick={onClick} className={`h-8 shrink-0 rounded-lg border px-3 text-sm ${on ? "border-ink bg-ink text-surface" : "border-line text-ink-2 hover:border-ink-3"}`}>{children}</button>
+);
 
 /** 看三国合计还是某一国 */
 export function ScopeTabs({ value, available }: { value: Scope; available?: Scope[] }) {
@@ -50,7 +55,7 @@ export const BarLegend = ({ className = "" }: { className?: string }) => (
 /** 看得见的还不到一家上榜门槛：真正多大看不出来，只能说至少 */
 export const atLeast = (s: MarketSide) => s.usd > 0 && s.usd < s.floor;
 /** 这个国家没有一个 App 在畅销榜时的数 */
-export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, steady: 0, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
+export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, steady: 0, solo: 0, leader: null, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
 /** 上架过多少同类、几个赚到钱：没查过、搜到的还没有在赚的多，或者搜满了却数不出几个（新品被老产品挤在后面），就不说 */
 export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(tried.capped ? 20 : 5, earn) ? tried : null);
 export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };
@@ -116,7 +121,7 @@ export function MarkButtons({ marketId, initial, onChange }: { marketId: number;
 
 const sized = (u: string, w: number) => u.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${w}x0w.$1`);
 /** 商店截图：横着滑，点开放大 */
-export function Shots({ urls, h = 220, name }: { urls: string[]; h?: number; name: string }) {
+export function Shots({ urls, h = 220, name, small = false }: { urls: string[]; h?: number; name: string; /** 列表里一屏好几个 App，窄屏放矮一点 */ small?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   if (!urls.length) return null;
   return (
@@ -124,7 +129,7 @@ export function Shots({ urls, h = 220, name }: { urls: string[]; h?: number; nam
       <div className="strip flex gap-2">
         {urls.map((u, i) => (
           <button key={u} onClick={() => setOpen(i)} className="shrink-0 cursor-zoom-in" aria-label={`放大${name}的第${i + 1}张截图`}>
-            <img src={sized(u, 300)} alt="" loading="lazy" style={{ height: h }} className="w-auto min-w-20 rounded-xl border border-line bg-surface-2 object-cover" />
+            <img src={sized(u, 300)} alt="" loading="lazy" style={{ "--h": `${h}px` } as CSSProperties} className={`${small ? "h-[150px] sm:h-(--h)" : "h-(--h)"} w-auto min-w-16 rounded-xl border border-line bg-surface-2 object-cover`} />
           </button>
         ))}
       </div>

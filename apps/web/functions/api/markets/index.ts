@@ -13,7 +13,7 @@ const CCS: Cc[] = ["us", "jp", "cn"];
 
 /** 全部赛道的数：流水线算好的一行一个，这里只从里面挑列表和图要用的字段（在数据库里就挑好，不把整份明细搬过来）。带你的标注，所以不缓存 */
 export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
-  const rows = await db.execute<{ id: number; name: string; kind: string; local: boolean; desc: string | null; as_of: string; total: MarketSide; by: MarketData["by"]; fresh: Fresh[] | null; quiet: Quiet[] | null; trying: Pick<Trying, "id" | "cc" | "name" | "icon" | "chart" | "best" | "rank" | "last">[] | null; daily: MarketData["daily"]["all"] | null; days: string[] | null; headline: string | null; heads: Brief["by"] | null; supply: Parameters<typeof triedOf>[0] | null; mark: "follow" | "drop" | null; note: string | null; rival: boolean }>(sql`
+  const rows = await db.execute<{ id: number; name: string; kind: string; local: boolean; desc: string | null; as_of: string; total: MarketSide; by: MarketData["by"]; fresh: Fresh[] | null; quiet: Quiet[] | null; trying: Pick<Trying, "id" | "cc" | "name" | "icon" | "chart" | "best" | "rank" | "last">[] | null; daily: MarketData["daily"]["all"] | null; days: string[] | null; headline: string | null; heads: Brief["by"] | null; caution: { cc: Cc[]; text: string } | null; outside: Cc[] | null; supply: Parameters<typeof triedOf>[0] | null; mark: "follow" | "drop" | null; note: string | null; rival: boolean }>(sql`
     select m.id::float8 id, m.name, m.kind, coalesce(m.local, false) local, m.description "desc", s.as_of::text as_of, s.data->'total' total, s.data->'by' "by",
            (select jsonb_agg(jsonb_build_object('id', a->'id', 'name', a->'name', 'icon', a->'icon', 'usd', a->'usd', 'usdSum', a->'usdSum', 'reviews', a->'reviews'))
             from jsonb_array_elements(s.data->'apps') a where a->'indie' = 'true'::jsonb and (a->>'usdSum')::float8 > 0) fresh,
@@ -21,7 +21,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
             from jsonb_array_elements(s.data->'apps') a where a->'indie' = 'true'::jsonb) quiet,
            (select jsonb_agg(t - 'about' - 'developer' - 'released' - 'ratings') from jsonb_array_elements(s.data->'trying') t) trying,
            case when z.mine then s.data->'daily'->'all' end daily, case when z.mine then s.data->'days' end days,
-           b.brief->>'headline' headline, b.brief->'by' heads,
+           b.brief->>'headline' headline, b.brief->'by' heads, case when jsonb_typeof(b.brief->'caution') = 'object' then b.brief->'caution' end caution, case when b.brief->'outside'->>'most' = 'true' then b.brief->'outside'->'cc' end outside,
            (select jsonb_agg(jsonb_build_object('cc', p.country, 'ids', p.data->'newIds', 'capped', p.data->'capped')) from market_supply p where p.market_id = m.id) supply,
            k.mark, k.note, z.rival
     from market_stats s join markets m on m.id = s.market_id
@@ -52,13 +52,13 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
     // 只有别的国家有第二家做成、这里还没有的才要列谁试过
     const open = CCS.filter((cc) => !r.by[cc]?.newEarn && Object.values(r.by).some((s) => s.second && s.second.cc !== cc && s.second.usd >= EARN));
     return {
-      id: r.id, name: r.name, kind: r.kind, desc: r.desc, headline: r.headline, heads: r.heads ?? {}, total: r.total, by: r.by,
+      id: r.id, name: r.name, kind: r.kind, desc: r.desc, headline: r.headline, heads: r.heads ?? {}, caution: r.caution, outside: r.outside ?? [], total: r.total, by: r.by,
       fresh: heads(fresh), tried: triedOf(r.supply ?? []), tries: Object.fromEntries(open.map((cc) => [cc, triesOf(cc, quiet, r.trying ?? [])])),
       local: r.local, mark: r.mark ? { mark: r.mark, note: r.note } : null, rival: r.rival,
       daily: r.daily && r.days ? { days: r.days, ...r.daily } : null, gone: mine ? goneOf(quiet) : [],
     };
   });
-  const [t] = await db.execute<{ items: Change[] | null }>(sql`select value->'items' items from insight_cache where key = 'market-today'`);
+  const [t] = await db.execute<{ items: Change[] | null }>(sql`select value->'items' items from insight_cache where key = 'market-changes'`);
   const shown = new Set(out.filter((r) => r.kind === "consumer" && r.mark?.mark !== "drop").map((r) => r.id));
-  return { asOf: rows[0]?.as_of ?? null, since: d?.since ?? null, totals, today: (t?.items ?? []).filter((c) => shown.has(c.market)), rows: out };
+  return { asOf: rows[0]?.as_of ?? null, since: d?.since ?? null, totals, changes: (t?.items ?? []).filter((c) => shown.has(c.market)), rows: out };
 }, { cache: false });

@@ -40,7 +40,7 @@ export function ladder(iap: IapItem[] | null | undefined): Partial<Record<Period
   }));
 }
 
-/** 同一个周期卖好几档的（29.99 和 39.99 各一档），最低和最高都写出来：只写一个，抄定价的人会抄错。差到三倍以上的是几种不同的会员，只写最低的「起」 */
+/** 同一个周期卖好几档的（29.99 和 39.99 各一档），最低和最高都写出来：只写一个，抄定价的人会抄错；只写最低的「起」，会藏住真正收钱的那几档 */
 function range(iap: IapItem[] | null | undefined, p: Period): [number, number] | null {
   const all = listed(iap).filter((x) => periodOf(x.name) === p), plain = all.filter((x) => !SPECIAL.test(x.name)), xs = (plain.length ? plain : all).map((x) => x.price);
   return xs.length ? [Math.min(...xs), Math.max(...xs)] : null;
@@ -55,16 +55,19 @@ export function money(price: number, currency: string | null): string {
 const span = (lo: number, hi: number, currency: string | null) => { const a = money(lo, currency), b = money(hi, currency); return currency === "CNY" || currency === "USD" ? `${a}–${b.slice(1)}` : currency === "JPY" ? `${a.replace("日元", "")}–${b}` : `${a}–${b}`; };
 export const CURRENCY = { us: "USD", jp: "JPY", cn: "CNY" } as const;
 
+/** 某个周期的标价，好几档的写区间 */
+export function periodText(iap: IapItem[] | null | undefined, p: Period, currency: string | null): string { const r = range(iap, p); return !r ? "" : r[0] === r[1] ? money(r[0], currency) : span(r[0], r[1], currency); }
+
 /**
- * 一行写清怎么收费：下载价、周月季年买断；认不出周期的内购只写最低的一个。
+ * 一行写清怎么收费：下载价、周月季年买断；认不出周期的内购写最低到最高。
  * 内购常常同时有订阅和加量包，漏了哪样都会看错它靠什么赚钱
  */
 export function priceLine(x: { iap: IapItem[] | null | undefined; iapCc: keyof typeof CURRENCY | null; price: number | null; currency: string | null }): string {
   const cur = x.iapCc ? CURRENCY[x.iapCc] : x.currency, parts: string[] = [];
   if (x.price) parts.push(`下载${money(x.price, x.currency)}`);
-  for (const p of ["week", "month", "quarter", "half", "year", "lifetime"] as Period[]) { const r = range(x.iap, p); if (r) parts.push(`${PERIOD_ZH[p]}${r[0] === r[1] ? money(r[0], cur) : r[1] > r[0] * 3 ? `${money(r[0], cur)}起` : span(r[0], r[1], cur)}`); }
+  for (const p of ["week", "month", "quarter", "half", "year", "lifetime"] as Period[]) { const r = range(x.iap, p); if (r) parts.push(`${PERIOD_ZH[p]}${r[0] === r[1] ? money(r[0], cur) : span(r[0], r[1], cur)}`); }
   // 和上面某一档同价的，是同一样东西的另一个名字
   const known = new Set(listed(x.iap).filter((i) => periodOf(i.name)).map((i) => i.price)), other = [...new Set(listed(x.iap).filter((i) => !periodOf(i.name) && !known.has(i.price)).map((i) => i.price))];
-  if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${money(Math.min(...other), cur)}${other.length > 1 ? "起" : ""}`);
+  if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${other.length > 1 ? span(Math.min(...other), Math.max(...other), cur) : money(other[0]!, cur)}`);
   return parts.join("，");
 }

@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { CURRENCY, ladder, money, PERIOD_ZH, priceLine, type Period } from "@app-radar/shared/price";
-import { baits, EARN, poor, spotOf, steady, type MarketSide, type Spot } from "@app-radar/shared/markets";
+import { CURRENCY, ladder, PERIOD_ZH, periodText, priceLine, type Period } from "@app-radar/shared/price";
+import { baits, EARN, spotOf, steady, whyNot, type MarketSide, type Spot } from "@app-radar/shared/markets";
 import type { Cc, MarketPlayer, MarketQuote, MarketResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
-import { ageOf, CC_ZH, chartNote, fmtUsd, shortName, starText, thin } from "../lib/money.ts";
+import { ageOf, CC_ZH, chartNote, fmtUsd, shortName, starText, thin, whyText } from "../lib/money.ts";
 import { goBack, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { fmtCount } from "../lib/format.ts";
 import { AgeChart, baitText } from "../market/AgeChart.tsx";
@@ -34,6 +34,12 @@ function shareTitle(s: MarketSide | undefined, fresh: number, gone: number, plac
   if (atLeast(s)) return `${place}还没有App稳过上榜门槛`;
   if (s.thinUsd > s.newUsd * 0.5) return fresh === 1 ? "只有一个新人，刚上榜几天" : "新人的钱多半来自刚上榜几天的App";
   return s.newUsd >= s.usd * 0.995 ? `看得见的钱都在新人手里` : `新人拿走了${pct(s.newUsd, s.usd)}`;
+}
+/** 最上面那句：上架了多少个、站稳几个、拿走多少。做不做，先看这个比例 */
+function oddsTitle(tried: { n: number; capped: boolean } | null, s: MarketSide | undefined, share: string, partial: boolean): string {
+  if (!tried) return partial ? "看得见的只是订阅的钱" : share;
+  const head = `近一年上架的${tried.capped ? "至少" : "约"}${tried.n}个同类里，${s?.steady ? `${s.steady}个站稳了` : "还没有一个站稳"}`;
+  return partial || !s?.steady || !/^新人拿走了\d/.test(share) ? head : `${head}，${share.replace("新人拿走了", "新人拿走")}的钱`;
 }
 const CHART = { free: "免费榜", paid: "付费榜" } as const;
 
@@ -70,8 +76,19 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
   const freshN = d.data.apps.filter((a) => a.indie && !baits(a.reviews) && (spotOf(a.by, scope)?.usd ?? 0) > 0).length;
   const risks = d.brief?.risks.filter((x) => !BG.test(x)) ?? [], known = d.brief?.risks.filter((x) => BG.test(x)).map((x) => x.replace(BG, "")) ?? [];
   // 路现在还通不通：站稳的新人里最晚上架的那个
-  const young = has.filter((a) => a.indie && !baits(a.reviews) && a.spot.usd >= EARN && a.released && steady({ days: a.spot.days, stars: a.stars, ratings: a.starsN })).sort((a, b) => b.released!.localeCompare(a.released!))[0];
+  const young = has.filter((a) => a.indie && !baits(a.reviews) && a.released && steady(a.spot, d.asOf)).sort((a, b) => b.released!.localeCompare(a.released!))[0];
   const row = { asOf: d.asOf };
+  const outside = d.brief?.outside && (scope === "all" || d.brief.outside.cc.includes(scope)) ? d.brief.outside.text : null;
+  const share = shareTitle(s, freshN, gone.length, scope === "all" ? "" : CC_ZH[scope], scope === "all" ? d.data.by : undefined);
+  const partial = !!outside && !!d.brief?.outside?.most, title = oddsTitle(tried, s, share, partial), removed = gone.filter((g) => g.spot.gone).length;
+  const doors = CCS.flatMap((cc) => (d.data.doors[cc] && (scope === "all" || cc === scope) ? [[cc, d.data.doors[cc]!] as const] : []));
+  const say = [
+    s && s.newEarn > s.steady && `看得到每月赚$${EARN.toLocaleString("en-US")}以上的新人有${s.newEarn}个，站稳的${s.steady}个`,
+    s && s.solo > 0 && `站稳的里面${s.solo === s.steady ? (s.solo > 1 ? "都" : "") : `${s.solo}个`}是个人开发者`,
+    gone.length > 0 && `${gone.length}个上过榜又掉了出去${removed ? `，其中${removed}个已从商店下架` : ""}`,
+    young && `站稳的里面上架最晚的是${young.name}，${ageOf(young.released, d.asOf)}，每月${fmtUsd(young.spot.usd)}`,
+    title !== share && !title.includes("拿走") && !partial && share,
+  ].filter(Boolean).join("。");
   const floors = CCS.flatMap((cc) => (d.data.floors[cc] && (scope === "all" ? !!d.data.by[cc]?.usd : cc === scope) ? [[cc, d.data.floors[cc]!] as const] : []));
   // 三国合看时，在哪国看得见收入都算看得见；只看一国时写明它在别国赚多少
   const paid = new Map(d.data.apps.filter((a) => a.usdSum >= SOME).map((a) => [a.id, a.by]));
@@ -85,18 +102,21 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
         <MarkButtons marketId={d.id} initial={d.mark} />
       </div>
       <p className="mt-2 max-w-3xl text-lg leading-relaxed text-pretty">{(scope === "all" ? d.brief?.headline : d.brief?.by?.[scope] ?? (abroad.length ? d.brief?.headline : null)) ?? d.desc}</p>
-      {d.brief?.payer && <p className="mt-2 max-w-4xl text-pretty text-ink-2">{d.brief.payer}</p>}
+      {d.brief?.caution && (scope === "all" || d.brief.caution.cc.includes(scope)) && <p className="mt-1 max-w-3xl text-pretty text-down">{d.brief.caution.text}</p>}
+      {d.brief?.payer && <p className="mt-2 max-w-4xl text-pretty text-ink-2">{(scope !== "all" && d.brief.payerBy?.[scope]) || d.brief.payer}</p>}
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">{shareTitle(s, freshN, gone.length, scope === "all" ? "" : CC_ZH[scope], scope === "all" ? d.data.by : undefined)}</h2>
+        <h2 className="min-w-0 flex-1 basis-72 text-xl font-semibold text-pretty">{title}</h2>
         {available.length > 1 && <ScopeTabs value={scope} available={available} />}
       </div>
-      <p className="mt-1 max-w-4xl text-pretty text-ink-2">{tried && `近一年${tried.capped ? "至少有" : "约有"}${tried.n}个同类上架，${s?.newEarn ? `看得到每月赚$${EARN.toLocaleString("en-US")}以上的有${s.newEarn}个${s.steady < s.newEarn ? `，站稳的${s.steady}个` : ""}` : `现在没有一个看得到每月赚$${EARN.toLocaleString("en-US")}以上`}${gone.length ? `，${gone.length}个上过榜又掉了出去` : ""}。`}{young && `站稳的里面上架最晚的是${young.name}，${ageOf(young.released, d.asOf)}，每月${fmtUsd(young.spot.usd)}。`}{floors.length > 0 && `每月不到${floors.map(([cc, f]) => `${fmtUsd(f).replace("不到", "")}${scope === "all" ? `（${CC_ZH[cc]}）` : ""}`).join("、")}的进不了畅销榜前100名${has.length ? "，能看到的那些是从付费榜或者断断续续上榜的日子估的" : ""}。`}</p>
+      {say && <p className="mt-1 max-w-4xl text-pretty text-ink-2">{say}。</p>}
+      {outside && <p className="mt-1 max-w-4xl text-pretty text-ink-2">{outside}</p>}
+      {floors.length > 0 && <p className="mt-1 max-w-4xl text-pretty text-ink-2">{`每月不到${floors.map(([cc, f]) => `${fmtUsd(f).replace("不到", "")}${scope === "all" ? `（${CC_ZH[cc]}）` : ""}`).join("、")}的进不了畅销榜前100名${has.length ? "，能看到的那些是从付费榜或者断断续续上榜的日子估的" : ""}。`}{doors.length > 0 && `同样的App放在别的品类，门槛会低很多：${doors.map(([cc, x]) => `${CC_ZH[cc]}的${x.genre}只要${fmtUsd(x.floor)}`).join("，")}，都已经有新人在里面。`}</p>}
       <div className="mt-3"><AgeChart apps={d.data.apps} scope={scope} asOf={d.asOf} /></div>
       <Countries d={d} />
       {flow.usd.some((x) => x > 0) && <section className="mt-10"><h2 className="mb-3 text-xl font-semibold">最近{d.data.days.length}天</h2><Flow days={d.data.days} {...flow} /></section>}
 
-      <Jump xs={([["fresh", "新人", fresh.length + abroad.length > 0], ["price", "定价", has.some((p) => p.iapCc && PERIODS.some((k) => ladder(p.iap)[k]))], ["gap", "抱怨", !!d.brief?.gap.length], ["risk", "风险", !!d.brief], ["search", "搜索", CCS.some((cc) => d.supply[cc]?.pages[0])], ["old", "老产品", old.length > 0], ["gone", "掉出去的", gone.length > 0], ["down", "下载榜上的", trying.length > 0]] as [string, string, boolean][]).filter((x) => x[2]).map(([a, b]) => [a, b])} />
+      <Jump xs={([["fresh", "新人", fresh.length + abroad.length > 0], ["price", "定价", has.some((p) => p.iapCc && PERIODS.some((k) => ladder(p.iap)[k]))], ["gap", "抱怨", !!d.brief?.gap.length], ["risk", "风险", !!d.brief], ["search", "搜索", CCS.some((cc) => showSearch(d, cc, scope))], ["old", "老产品", old.length > 0], ["gone", "掉出去的", gone.length > 0], ["down", "下载榜上的", trying.length > 0]] as [string, string, boolean][]).filter((x) => x[2]).map(([a, b]) => [a, b])} />
 
       {fresh.length > 0 && (
         <section id="fresh" className={SEC}>
@@ -140,7 +160,7 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
         </section>
       )}
 
-      <SearchFirst d={d} />
+      <SearchFirst d={d} scope={scope} />
 
       {old.length > 0 && (
         <section id="old" className={SEC}>
@@ -185,7 +205,16 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
   );
 }
 
-const Quotes = ({ d, qs }: { d: MarketResp; qs: { id: string; zh?: string | null }[] }) => <>{qs.map(({ id, zh }) => { const q = d.quotes.find((x) => x.id === id); return q && <Quote key={id} q={q} zh={zh} />; })}</>;
+/** 窄屏每处先放一条评论，其余点开看：三条全摊开，手机上要翻十几屏 */
+function Quotes({ d, qs }: { d: MarketResp; qs: { id: string; zh?: string | null }[] }) {
+  const [open, setOpen] = useState(false), xs = qs.flatMap(({ id, zh }) => { const q = d.quotes.find((x) => x.id === id); return q ? [{ q, zh }] : []; });
+  return (
+    <>
+      {xs.map(({ q, zh }, i) => <div key={q.id} className={i && !open ? "hidden sm:block" : ""}><Quote q={q} zh={zh} /></div>)}
+      {xs.length > 1 && !open && <button onClick={() => setOpen(true)} className="mt-2 text-sm text-ink-2 underline decoration-line underline-offset-4 sm:hidden">再看{xs.length - 1}条评论</button>}
+    </>
+  );
+}
 type Line35 = { data: number[]; seen?: boolean[] };
 /** 一个新人每天折成的月收入，和那天看不看得见；三国合看就相加 */
 function lineOf(d: MarketResp, id: number, scope: Cc | "all"): Line35 | undefined {
@@ -194,6 +223,8 @@ function lineOf(d: MarketResp, id: number, scope: Cc | "all"): Line35 | undefine
   return xs.length ? { data: xs[0]!.map((_, i) => xs.reduce((n, x) => n + x[i]!, 0)), seen: xs[0]!.map((_, i) => on.some((o) => o[i] === "1")) } : undefined;
 }
 const ROWS = 10;
+/** 谁做的：个人账号写明 */
+const makerText = (a: MarketPlayer) => (a.developer ? `${a.developer}${a.person ? "（个人）" : ""}` : "");
 const priceOf = (a: MarketPlayer) => priceLine({ iap: a.iap, iapCc: a.iapCc, price: a.price, currency: a.currency });
 
 /** was：已经掉出榜的，写在哪国上过榜，右边写最高一天折成一个月赚多少 */
@@ -207,7 +238,7 @@ function PlayerRows({ apps, sub, asOf, was = false, max = ROWS }: { apps: P[]; s
           <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 hover:bg-surface-2 sm:grid-cols-[auto_minmax(0,1fr)_18rem_7rem]">
             <AppIcon url={a.icon} size={44} alt="" />
             <span className="min-w-0">
-              <span className="block lg:truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), was && Object.keys(a.by).map((c) => CC_ZH[c as Cc]).join("、"), poor({ stars: a.stars, ratings: a.starsN }) && `${a.stars!.toFixed(1)}星`, chartNote(a.spot, asOf)].filter(Boolean).join("，")} /></span></span>
+              <span className="block lg:truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), was && Object.keys(a.by).map((c) => CC_ZH[c as Cc]).join("、"), ["stars", "odd"].includes(whyNot(a.spot, asOf) ?? "") && whyText(whyNot(a.spot, asOf), a.spot), chartNote(a.spot, asOf), a.indie && makerText(a)].filter(Boolean).join("，")} /></span></span>
               <span className="line-clamp-2 text-sm text-ink-2 sm:line-clamp-1">{sub(a)}</span>
             </span>
             <span className="hidden truncate text-sm text-ink-3 sm:block">{priceOf(a)}</span>
@@ -258,15 +289,15 @@ function Countries({ d }: { d: MarketResp }) {
   const rows: Line[] = [
     ["新人一共", (c) => usd(c.s.newUsd)],
     ...(cols.some((c) => c.s.baitUsd) ? [["差评骂扣费的新App", (c) => usd(c.s.baitUsd)] as Line] : []),
-    ...(cols.some((c) => c.s.second) ? [["第二名新人", (c) => (c.s.second && c.s.second.usd >= SOME ? <>{usd(c.s.second.usd)}<span className="block truncate text-xs text-ink-3 sm:text-sm">{c.s.second.name}{!c.s.second.solid && "，没站稳"}</span></> : "–")] as Line] : []),
+    ...(cols.some((c) => c.s.second) ? [["第二名新人", (c) => (c.s.second && c.s.second.usd >= SOME ? <>{usd(c.s.second.usd)}<span className="block truncate text-xs text-ink-3 sm:text-sm">{c.s.second.name}{!c.s.second.solid && `，${whyText(c.s.second.why, c.s.second) || "第一名没站稳"}`}</span></> : "–")] as Line] : []),
     ...(cols.some((c) => c.s.p10) ? [["赛道第10名", (c) => (c.s.p10 && c.s.p10 < c.s.floor ? "不到门槛" : usd(c.s.p10))] as Line] : []),
-    ["站稳的新人", (c) => (c.s.usd ? `${c.s.steady}个` : "–")],
+    ["站稳的新人", (c) => (c.s.usd ? `${c.s.steady}个${c.s.solo ? `，${c.s.solo}个是个人` : ""}` : "–")],
     ["上榜门槛", (c) => usd(d.data.floors[c.cc])],
     ...(cols.some((c) => oddsOf(d.tried[c.cc], c.s.newEarn)) ? [["近一年上架的同类", (c) => { const t = oddsOf(d.tried[c.cc], c.s.newEarn); return t ? `${t.capped ? "至少" : "约"}${t.n}个` : "–"; }] as Line] : []),
   ];
   if (!cols.some((c) => c.s.usd)) return null;
   // 收入更高、但没站稳所以没算第二名的，说出是谁、为什么
-  const skip = [...Map.groupBy(cols.flatMap((c) => (c.s.second?.skipped ?? []).map((x) => ({ ...x, cc: c.cc }))), (x) => x.id).values()].map((xs) => { const x = xs.reduce((a, b) => (b.days > a.days ? b : a)); return `${x.name}（${xs.map((y) => CC_ZH[y.cc]).join("、")}，${thin(x.days) ? `上榜${x.days}天` : `${x.stars?.toFixed(1)}星`}）`; });
+  const skip = [...Map.groupBy(cols.flatMap((c) => (c.s.second?.skipped ?? []).map((x) => ({ ...x, cc: c.cc }))), (x) => x.id).values()].map((xs) => { const x = xs.reduce((a, b) => (b.days > a.days ? b : a)); return `${x.name}（${xs.map((y) => CC_ZH[y.cc]).join("、")}，${whyText(x.why, x)}）`; });
   return (
     <>
     <table className={`tabular mt-10 w-full table-fixed text-right text-[13px] sm:text-[15px] ${["", "max-w-xl", "max-w-3xl", ""][cols.length]}`}>
@@ -297,20 +328,21 @@ function Countries({ d }: { d: MarketResp }) {
 }
 
 function Fresh({ a, angle, asOf, line, where }: { a: P; angle: string | undefined; asOf: string; line?: Line35; /** 在哪几国做成的 */ where?: string }) {
-  const note = chartNote(a.spot, asOf);
+  const why = whyNot(a.spot, asOf), note = [why === "odd" && whyText(why, a.spot), chartNote(a.spot, asOf)].filter(Boolean).join("，");
   return (
     <li className="min-w-0">
       <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="flex items-start gap-3">
         <AppIcon url={a.icon} size={52} alt="" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-semibold hover:underline">{a.name}</span>
+          <span className="block truncate text-sm text-ink-3">{makerText(a)}</span>
           <span className="block text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), where, starText(a.stars, a.starsN), priceOf(a)].filter(Boolean).join("，")} /></span>
-          {note && <span className="block text-sm text-ink-3 lg:truncate">{note}</span>}
+          {note && <span className="block text-sm text-ink-3">{note}</span>}
         </span>
         <span className="tabular shrink-0 text-right"><span className={`block text-[17px] font-semibold ${thin(a.spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(a.spot.usd)}</span><span className="block text-sm"><Trend now={a.spot.usd} prev={a.spot.prev} week={a.spot.week} days={a.spot.days} /></span>{line && <span className="mt-1 flex justify-end"><Spark data={line.data} seen={line.seen} /></span>}</span>
       </a>
       <p className="mt-2">{angle ?? a.about ?? a.subtitle}</p>
-      <div className="mt-3"><Shots urls={a.shots} name={a.name} h={210} /></div>
+      <div className="mt-3"><Shots urls={a.shots} name={a.name} h={210} small /></div>
     </li>
   );
 }
@@ -336,15 +368,16 @@ function Prices({ d, players }: { d: MarketResp; players: P[] }) {
       <h2 className="text-xl font-semibold">大家收多少钱</h2>
       {d.brief?.pricing && <p className="mt-2 max-w-3xl">{d.brief.pricing}</p>}
       {chart ? <div className="mt-4"><PriceStrip players={known} /></div> : (
-        <ul className="tabular mt-3 space-y-1.5">{known.map((p) => <li key={p.id} className="flex items-center gap-2.5"><AppIcon url={p.icon} size={24} /><span className="font-medium">{p.name}</span><span className="text-ink-2">{PERIODS.flatMap((k) => { const v = ladder(p.iap)[k]; return v ? [`${PERIOD_ZH[k]}${money(v.price, CURRENCY[p.iapCc!])}`] : []; }).join("，")}</span></li>)}</ul>
+        <ul className="tabular mt-3 space-y-1.5">{known.map((p) => <li key={p.id} className="flex items-center gap-2.5"><AppIcon url={p.icon} size={24} /><span className="font-medium">{p.name}</span><span className="text-ink-2">{PERIODS.flatMap((k) => { const v = periodText(p.iap, k, CURRENCY[p.iapCc!]); return v ? [`${PERIOD_ZH[k]}${v}`] : []; }).join("，")}</span></li>)}</ul>
       )}
     </section>
   );
 }
 
 /** 商店搜索第一屏：你上架以后要和谁挤在一起 */
-function SearchFirst({ d }: { d: MarketResp }) {
-  const cols = CCS.flatMap((cc) => (d.supply[cc]?.pages[0] ? [{ cc, page: d.supply[cc]!.pages[0]! }] : []));
+const showSearch = (d: MarketResp, cc: Cc, scope: Cc | "all") => (scope === "all" || cc === scope) && !!d.supply[cc]?.pages[0] && !d.brief?.search_off?.includes(cc);
+function SearchFirst({ d, scope }: { d: MarketResp; scope: Cc | "all" }) {
+  const cols = CCS.flatMap((cc) => (showSearch(d, cc, scope) ? [{ cc, page: d.supply[cc]!.pages[0]! }] : []));
   if (!cols.length) return null;
   const yearAgo = new Date(Date.parse(d.asOf) - 365 * 86_400_000).toISOString().slice(0, 10);
   // 缩短以后和正文里另一个 App 重名的，写全名

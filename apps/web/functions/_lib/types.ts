@@ -148,6 +148,8 @@ export type Tried = Partial<Record<Cc | "all", { n: number; capped: boolean }>>;
 export type Tries = { n: number; top: { id: number; name: string; icon: string | null; usd: number; last: string; /** 掉出去的：最高一天折成一个月赚多少 */ peak?: number; chart?: "free" | "paid"; best?: number }[] };
 export type MarketRow = {
   id: number; name: string; kind: string; desc: string | null; headline: string | null; /** 只说一个国家的那句 */ heads: NonNullable<Brief["by"]>;
+  /** 首页就要看到的风险；大头的钱不从苹果走的国家 */
+  caution: { cc: Cc[]; text: string } | null; /** 大部分钱不从苹果走的国家 */ outside: Cc[];
   total: MarketSide; by: Partial<Record<Cc, MarketSide>>;
   /** 赚得最多的几个新人，不含扣费投诉集中的 */
   fresh: MiniApp[];
@@ -166,8 +168,8 @@ export type MarketsResp = {
   asOf: string | null; since: string | null;
   /** 每月赚到 EARN 以上、站稳了的新人有几个，不含你不做的 */
   totals: Record<Cc | "all", number>;
-  /** 和前一天比的变化，只有消费者赛道、没标不做的；赛道名在 rows 里 */
-  today: Change[];
+  /** 最近 7 天的变化，只有消费者赛道、没标不做的；赛道名在 rows 里 */
+  changes: Change[];
   rows: MarketRow[];
 };
 export type MarketPlayer = MApp & {
@@ -185,7 +187,7 @@ export type MarketResp = {
   unseen: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; released: string | null; ratings: number }[];
 };
 export type Newcomer = {
-  id: number; cc: Cc; name: string; icon: string | null; developer: string | null; about: string | null; released: string | null;
+  id: number; cc: Cc; name: string; icon: string | null; developer: string | null; /** 个人账号 */ person: boolean; about: string | null; released: string | null;
   usdSum: number; by: Partial<Record<Cc, Spot & { first: string; series: number[]; seen: boolean[] }>>;
   /** 近 120 天的评论里，在说被扣费、被骗的；够多才有 */
   bait: { n: number; charged: number } | null; ratings: number; /** 赚得最多的那一国的 */ stars: number | null; starsN: number;

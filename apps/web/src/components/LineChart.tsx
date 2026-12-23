@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 /** est：那天的数是补出来的，画成虚线 */
 export type Series = { key: string; label: string; color: string; points: { date: string; value: number; est?: boolean }[] };
@@ -50,17 +50,18 @@ function runs(seg: number[], est: (i: number) => boolean): { est: boolean; at: n
 }
 
 export function LineChart({ series, invert = false, yDomain, format = String, height = 220, emptyText = "暂无数据", range, blind }: Props) {
-  const wrap = useRef<HTMLDivElement>(null);
+  // 数据没到时画的是空状态，图的容器后来才出现：容器出现的那一刻再量宽度
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
 
   useEffect(() => {
-    const el = wrap.current;
+    const el = wrap;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setWidth(Math.max(280, e!.contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [wrap]);
 
   const dates = useMemo(() => dayRange(series, range), [series, range?.[0], range?.[1]]);
   const lookup = useMemo(() => series.map((s) => new Map(s.points.map((p) => [p.date, p.value]))), [series]);
@@ -117,7 +118,7 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
           ))}
         </ul>
       )}
-      <div ref={wrap} className="relative">
+      <div ref={setWrap} className="relative">
         <svg width={width} height={height} role="img" aria-label={series.map((s) => s.label).join("、")} className="block">
           {!!blind && <rect x={M.left} width={iw} y={y(Math.min(blind, hi))} height={Math.max(0, M.top + ih - y(Math.min(blind, hi)))} fill="var(--surface-2)" />}
           {ticks.map((t) => (

@@ -2,7 +2,7 @@
  * 赛道简报（docs/market-method.md 第 6 节）：给排在前面的赛道写判断材料。数字页面上每天更新，简报只写数字背后的原因。
  * 写法沿用 2026-12-06 定稿的机会卡片：结论先行、每句有信息量、引评论原话、不替老板想做什么。
  * 写哪些：排在前面的 N 个，加上已经写过的（掉出前 N 也要跟着数据更新）。
- * 重写条件：写法版本变了；赚得最多的 5 个新人换了 2 个以上；话里说的「收入最高的 N 个」换了人；新人占几成的说法变了；写了超过 45 天。
+ * 重写条件：写法版本变了；掉榜的新人里有刚查到下架的；赚得最多的 5 个新人换了 2 个以上；话里说的「收入最高的 N 个」换了人；新人占几成的说法变了；写了超过 45 天。
  */
 import { marketBriefs } from "@app-radar/shared";
 import { baits, EARN, THIN_DAYS, type Brief, type Cc, type MarketApp, type MarketData } from "@app-radar/shared/markets";
@@ -12,12 +12,14 @@ import { z } from "zod";
 import { unknownNumbers } from "./opps.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-export const BRIEF_VERSION = "market-brief-v5";
+export const BRIEF_VERSION = "market-brief-v6";
 const OLD = 7, NEW = 10, BAIT = 3, MAX_AGE_DAYS = 45;
 
 const Quotes = z.array(z.object({ id: z.coerce.string(), zh: z.string().nullish() })).catch([]);
 const Out = z.object({
   headline: z.string().min(8), by: z.object({ us: z.string().nullish(), jp: z.string().nullish(), cn: z.string().nullish() }).catch({}), payer: z.string().min(4),
+  payer_by: z.object({ us: z.string().nullish(), jp: z.string().nullish(), cn: z.string().nullish() }).nullish().catch(null),
+  caution: z.object({ cc: z.array(z.enum(["us", "jp", "cn"])).min(1), text: z.string().min(6) }).nullish().catch(null), outside: z.object({ cc: z.array(z.enum(["us", "jp", "cn"])).min(1), text: z.string().min(6), most: z.boolean().catch(false) }).nullish().catch(null), search_off: z.array(z.enum(["us", "jp", "cn"])).nullish().catch(null),
   newcomers: z.array(z.object({ id: z.coerce.number(), angle: z.string().min(4) })),
   source: z.object({ text: z.string().min(4), quotes: Quotes }).nullish().catch(null),
   gap: z.array(z.object({ text: z.string().min(4), quotes: Quotes })).transform((x) => x.slice(0, 4)),
@@ -32,7 +34,11 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 {
   "headline": "一句话，40 字以内。老板读完要知道：新人现在进不进得来，凭什么。写一件具体的事实，说的是收入最高的那几个新人共同做对的事，或者他们都卡在哪；一个排名靠后的 App 的轶事、一句用户的牢骚，都答不了这个问题。可以用 new_facts 里的几成、几个、上架多久。例：「老相机卖滤镜数量，新人每个只卖一种胶片味道，照样有人买断」「搜家人定位的人都很急，新 App 靠这份急收周费」「收入前四的新人做的是同一件事：把菜谱视频变成购物清单」「新人拿走六成，都是半年内上架的，靠的是比老产品多认得一种卡」。几十个赛道的这句话会排成一列，不要写成「大头在某某手里，新人靠某某挤进来」这种谁都能套的句式。说用户怎么想、从哪来，必须有评论这么说过",
   "by": {"us": "只看美国时的那一句，30 字以内，只说在美国有收入的 App；new 里没有在美国有收入的就给 null", "jp": "同上，日本", "cn": "同上，中国"},
-  "payer": "谁在付钱、在什么时刻付、付了换来什么。1–2 句，写具体的人和场景，不写「有需求的用户」",
+  "caution": 收入最高的一两个新人，钱靠的是很可能被苹果下架、或者不能当成正常需求的东西（做假凭证、违规内容、仿冒或蹭大牌名字、几个 App 其实是同一家）时才写：{"cc": ["cn"], "text": "30 字以内，写出是谁、怎么回事，例：收入第一的副标题写着微信零钱生成器，可能被下架"}。cc 是它们在赚钱的国家。会放在首页，只写最要紧的一件；骂扣费的、成本高、竞争多都写在 risks 里，这里给 null,
+  "payer": "谁在付钱、在什么时刻付、付了换来什么。1–2 句，写具体的人和场景，不写「有需求的用户」。写几国共通的，不用「在中国，……」开头",
+  "payer_by": 某一国付钱的人或原因明显不同才写：{"us": "只说美国的 1–2 句", "jp": null, "cn": "……"}；都一样就给 null,
+  "outside": 做同一件事的大产品，钱主要不从苹果内购走（佣金、广告、网页上付、线下）：看 search 里评分很多、却不在 old 和 new 里的那些，只写你确知怎么赚钱的。{"cc": ["us"], "text": "一句话写清是哪几个、钱从哪来，例：Fetch、Ibotta和Rakuten靠商家佣金，不走苹果内购", "most": true}。most 只在这件事的大部分钱都不走苹果时写 true（返利、订餐抽成、网购佣金），这时页面不再说新人拿走几成；只是个别产品另有收入的写 false。母公司养着的免费工具（iMovie、Google翻译、系统自带的）、把软件卖给企业的、search 里只是沾边的，都不写；没有就给 null,
+  "search_off": search 里前 10 名大多不是这类产品的国家，例 ["jp"]；都对得上就给 []，
   "newcomers": [{"id": 新人的 id, "angle": "它和老产品不一样的那一点，30 字左右：做窄了什么、换了什么人群、省了哪一步、怎么收钱。看不出不一样，就直说「和老产品没有明显差别」"}],
   "source": 新人的用户从哪来，1–2 句，点名是哪几个 App、哪个渠道（TikTok 广告、小红书博主、商店搜索……），只写评论里有人说过的，并附评论：{"text": "……", "quotes": [1–2 条，格式同下]}；没有一条评论说过就给 null,
   "gap": [1–4 条，{"text": "老产品或新人的用户反复抱怨的一件事，写清是哪几个 App。只写做得不好、缺了什么，收费抱怨只有特别集中时才写", "quotes": [2–3 条最能说明这件事的评论；只找得到一条的，text 里写明「有一位用户说」，并排在后面。同一条评论全篇只能引一次。{"id": "评论 id", "zh": "原文不是中文时，译成通顺的中文，不增不减；原文是中文就给 null"}]}],
@@ -51,9 +57,10 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - 「投放」「买量」「靠广告」只有评论里有人说在广告里看到它才能写，并写明是谁说的；「诱导」只能用来说 bait 里的。榜单看不出钱是怎么来的，没有依据就不猜。「评论集中骂扣费」只能用来说 bait 里的；别的 App 有人抱怨扣费，写「有人说」。
 - 有的 AI App 被夸「没限制」「什么都不拒绝」：这是放松了内容管控，不是可以照着做的卖点。不写进 headline、by、angle；在 risks 里点名写清，说明苹果可能因此下架它、收入不能当成正常需求。评论里提到它能改真人照片的衣服、或者绕过未成年人限制的，直接写出来，但不引用那条评论。
 - 看不到收入不等于没赚到钱。floor 是万美元级以上的国家，低于它的 App 赚多少谁也不知道：不能写「没人赚到钱」「新人进不来」「没有人付费」，只能写「没有新人进过畅销榜前 100 名」「还没有新人站上去」。trying 里的 App 正在有人下载，要当成在场的人来写。
-- 「站稳」在页面上有固定的意思：近 30 天上榜满 8 天。gone 里 days_on_chart_in_30 不到 8 的，写「只上榜几天，没站稳过」；满 8 天的站稳过，写「站稳过，又掉了出去」，不能写没站稳。都不写「掉队」「站不住」「流失」。写到它们时带上国家和最高时的量级之外的事实（哪国、几天、哪天掉的）。有好几个差不多同一天掉出去，或者掉的比留下的还多，写进 risks。原因不知道就说不知道；简介里写着能解释它为什么起来的事（作者自己有几十万粉丝、是某个网红做的），一定写出来。
+- 「站稳」在页面上有固定的意思：近 30 天上榜满 8 天。gone 里 days_on_chart_in_30 不到 8 的，写「只上榜几天，没站稳过」；满 8 天的站稳过，写「站稳过，又掉了出去」，不能写没站稳。都不写「掉队」「站不住」「流失」。写到它们时带上国家和最高时的量级之外的事实（哪国、几天、哪天掉的）。有好几个差不多同一天掉出去，或者掉的比留下的还多，写进 risks。removed_from_store 是 true 的，已经从商店下架，直接写「已经从商店下架」，它在榜时的收入不能当成站得住的例子；是 false 的还在架，掉榜的原因不知道就说不知道；简介里写着能解释它为什么起来的事（作者自己有几十万粉丝、是某个网红做的），一定写出来。
 - new 为空时，newcomers 给空数组，headline 写 gone 和 trying 里的人做到了哪一步。
-- 价格里写了几档的，买断价只认 price 里标「买断」的那个。
+- 价格里写了几档的，买断价只认 price 里标「买断」的那个。同一周期写成区间（年$19.99–99.99）的是好几档，拿来比较时写整个区间，不能只拿其中一档说它便宜或者贵。只写了「内购$2.99–449.99」的，是认不出周期的几档，评论里有人说每周、每月付多少的，写出来。
+- developer 相同的几个 App 是同一家做的：不能当成几家各自做成，也不能拿它们长得像来说明「别人能照搬」。person 是 true 的是个人开发者。
 - 写「收入最高的几个」「前几个」时，先对照 new_facts 里的顺序：点了名的必须真的排在那几个里，说「都」的必须那几个每一个都成立。by 里的那句对照自己国家的顺序。写到带 days_on_chart_in_30 的新人，说明它刚上榜。
 - new_total 比 new 里的多时，不能写成「新人都……」「五个新人都……」，要写明说的是收入最高的几个。
 - gap 和 source 里点名的每个 App，都要有它自己的一条评论撑着；引的评论必须真的在说这件事，说的是别的就换一条，找不到就不点它的名。
@@ -85,7 +92,8 @@ const freshOf = (d: MarketData): MarketApp[] => d.apps.filter((a) => a.indie && 
 /** 最近掉出榜的新人，按最高时赚多少排 */
 const goneOf = (d: MarketData) => d.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((x) => (x.peak ?? 0) >= EARN))
   .map((a) => ({ a, by: Object.entries(a.by).filter(([, x]) => (x.peak ?? 0) >= EARN) })).sort((x, y) => Math.max(...y.by.map(([, v]) => v.peak!)) - Math.max(...x.by.map(([, v]) => v.peak!))).slice(0, 5)
-  .map(({ a, by }) => ({ id: a.id, name: a.name, released: a.released, about: a.about, charts: by.map(([cc, x]) => ({ country: cc, days_on_chart_in_30: x.days, last_on_chart: x.last, peak: lv(x.peak!) })) }));
+  .map(({ a, by }) => ({ id: a.id, name: a.name, released: a.released, about: a.about, charts: by.map(([cc, x]) => ({ country: cc, days_on_chart_in_30: x.days, last_on_chart: x.last, peak: lv(x.peak!), ...(x.gone !== undefined ? { removed_from_store: x.gone } : {}) })) }));
+const removedOf = (d: MarketData) => goneOf(d).filter((g) => g.charts.some((c) => c.removed_from_store)).map((g) => g.id);
 /** 在下载榜上、看不到收入的新人，一个 App 一条 */
 const tryingOf = (d: MarketData) => [...Map.groupBy(d.trying, (t) => t.id).values()].sort((x, y) => Math.min(...x.map((t) => t.best)) - Math.min(...y.map((t) => t.best))).slice(0, 8)
   .map((xs) => ({ id: xs[0]!.id, name: xs[0]!.name, released: xs[0]!.released, about: xs[0]!.about, ratings: xs[0]!.ratings, charts: xs.map((t) => `${t.cc} ${t.chart === "free" ? "免费榜" : "付费榜"}最好第 ${t.best} 名`) }));
@@ -120,18 +128,18 @@ function factsOf(d: MarketData) {
 }
 const lv = (n: number) => (n >= 1e6 ? "百万美元级" : n >= 1e5 ? "十万美元级" : n >= 1e4 ? "万美元级" : "千美元级");
 
-/** 要写的赛道：竞品所在的、关注的一定写，其余按第二名新人赚多少，不做的不写 */
+/** 要写的赛道：竞品所在的、关注的一定写，其余按首页的顺序（站稳了几个新人，再比第二名），不做的不写 */
 export const briefTargets = (limit: number, rivals: number[] = []) => sql`
   with r as (
     select s.market_id::float8 id, m.name, m.description, s.data, k.mark, b.version, b.basis, b.brief, b.created_at,
            (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1) live,
-           row_number() over (order by (mine or coalesce(k.mark, '') = 'follow') desc, coalesce((s.data->'total'->'second'->>'usd')::float8, 0) desc, (s.data->'total'->>'newUsd')::float8 desc) rn
+           row_number() over (order by (mine or coalesce(k.mark, '') = 'follow') desc, coalesce((s.data->'total'->>'steady')::int, 0) desc, coalesce((s.data->'total'->'second'->>'usd')::float8, 0) desc, (s.data->'total'->>'newUsd')::float8 desc) rn
     from market_stats s join markets m on m.id = s.market_id left join market_marks k on k.market_id = m.id left join market_briefs b on b.market_id = m.id
     cross join lateral (select count(*) >= 3 mine from app_markets x where x.market_id = m.id and x.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) q
     where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop' and (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1 or b.market_id is not null))
   select * from r where rn <= ${limit} or version is not null order by rn`;
 
-type Target = { live: boolean; id: number; name: string; description: string | null; data: MarketData; version: string | null; brief?: Brief | null; basis: { fresh: number[]; /** 写的时候新人占几成 */ share?: number; /** 写的时候各国收入最高的几个新人 */ by?: Partial<Record<Cc, number[]>> } | null; created_at: string | Date | null };
+type Target = { live: boolean; id: number; name: string; description: string | null; data: MarketData; version: string | null; brief?: Brief | null; basis: { fresh: number[]; /** 写的时候新人占几成 */ share?: number; /** 写的时候各国收入最高的几个新人 */ by?: Partial<Record<Cc, number[]>>; /** 写的时候已经下架的 */ removed?: number[] } | null; created_at: string | Date | null };
 export function needsBrief(t: Pick<Target, "data" | "version" | "basis" | "created_at" | "brief">): boolean {
   if (t.version !== BRIEF_VERSION || !t.basis) return true;
   const top = freshOf(t.data).slice(0, 5).map((a) => a.id), was = t.basis.share, now = shareOf(t.data);
@@ -140,6 +148,7 @@ export function needsBrief(t: Pick<Target, "data" | "version" | "basis" | "creat
   // 「收入最高的两个都……」：那两个换了人，这句话就不成立了
   if (moved(t.data, "all", topClaim(t.brief?.headline), t.basis.fresh)) return true;
   for (const cc of ["us", "jp", "cn"] as Cc[]) if (moved(t.data, cc, topClaim(t.brief?.by?.[cc]), t.basis.by?.[cc] ?? [])) return true;
+  if (removedOf(t.data).some((id) => !(t.basis!.removed ?? []).includes(id))) return true;
   return top.filter((id) => !t.basis!.fresh.includes(id)).length >= 2 || Date.now() - new Date(t.created_at!).getTime() > MAX_AGE_DAYS * 86_400_000;
 }
 
@@ -184,19 +193,21 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     const cc = (Object.entries(a.by).sort((x, y) => y[1].usd - x[1].usd)[0]?.[0] ?? "us") as Cc;
     const mine = info.filter((i) => i.id === a.id), i = mine.find((x) => x.cc === cc) ?? mine[0], store = i?.iap?.length ? i : mine.find((x) => x.iap?.length);
     return {
-      id: a.id, name: a.name, store_name: i?.name, subtitle: i?.subtitle ?? undefined, released: a.released, ...(a.indie && Math.max(...Object.values(a.by).map((x) => x.days)) < THIN_DAYS ? { days_on_chart_in_30: Math.max(...Object.values(a.by).map((x) => x.days)) } : {}), income: Object.fromEntries(Object.entries(a.usd).map(([k, v]) => [k, lv(v)])),
+      id: a.id, name: a.name, developer: a.developer, ...(a.person ? { person: true } : {}), store_name: i?.name, subtitle: i?.subtitle ?? undefined, released: a.released, ...(a.indie && Math.max(...Object.values(a.by).map((x) => x.days)) < THIN_DAYS ? { days_on_chart_in_30: Math.max(...Object.values(a.by).map((x) => x.days)) } : {}), income: Object.fromEntries(Object.entries(a.usd).map(([k, v]) => [k, lv(v)])),
       price: priceLine({ iap: store?.iap, iapCc: store?.cc ?? null, price: i?.price ?? null, currency: i?.currency ?? null }) || "商店页没有价格", price_country: store?.cc ?? i?.cc, about: i?.about,
     };
   };
   const nameOf = new Map<number, string>([...trying, ...gone, ...t.data.apps].map((a) => [a.id, a.name]));
   // 掉榜的、在下载榜上的，附商店简介的开头：作者是谁、有多少粉丝常写在第一句
   const store = (id: number) => { const i = info.find((x) => x.id === id && x.about); return { subtitle: i?.subtitle ?? undefined, store_intro: i?.about?.slice(0, 220) }; };
+  const supply = await ctx.db.execute<{ cc: Cc; page: { term: string; top: { id: number; name: string; ratings: number }[] } | null }>(sql`select country cc, data->'pages'->0 page from market_supply where market_id = ${t.id}`);
   const user = JSON.stringify({
     today: new Date().toISOString().slice(0, 10), market: { name: t.name, scope: t.description },
     floor: Object.fromEntries(Object.entries(t.data.floors).map(([cc, f]) => [cc, lv(f)])), old: old.map(row), new_total: t.data.total.newEarn, new_facts: factsOf(t.data), new: fresh.map(row), bait: bait.map((a) => ({ ...row(a), complaints: `近 4 个月 ${a.reviews!.n} 条评论，${a.reviews!.charged} 条说被扣费或被骗` })), gone: gone.map((g) => ({ ...g, ...store(g.id) })), trying: trying.map((g) => ({ ...g, ...store(g.id) })),
+    search: supply.flatMap((x) => (x.page ? [{ country: x.cc, term: x.page.term, top: x.page.top.map((a) => `${a.name.slice(0, 50)}（${a.ratings} 个评分）`) }] : [])),
     reviews: reviews.map((r) => ({ id: r.id, app: nameOf.get(r.app), country: r.cc, stars: r.stars, text: r.text })),
   });
-  const texts = (o: z.infer<typeof Out>) => [o.headline, ...Object.values(o.by).filter((x): x is string => !!x), o.source?.text ?? "", o.payer, o.pricing, o.check, ...o.risks, ...o.gap.map((g) => g.text), ...o.newcomers.map((n) => n.angle)];
+  const texts = (o: z.infer<typeof Out>) => [o.headline, o.caution?.text ?? "", o.outside?.text ?? "", ...Object.values(o.payer_by ?? {}).filter((x): x is string => !!x), ...Object.values(o.by).filter((x): x is string => !!x), o.source?.text ?? "", o.payer, o.pricing, o.check, ...o.risks, ...o.gap.map((g) => g.text), ...o.newcomers.map((n) => n.angle)];
   const issues = (o: z.infer<typeof Out>) => {
     const bad = unknownNumbers(texts(o), user).map((n) => `输入里没有的数字 ${n}`);
     for (const w of ["可以做", "建议", "切入点", "机会在于", "竞争激烈"]) if (texts(o).some((x) => x.includes(w))) bad.push(`用了「${w}」`);
@@ -215,6 +226,8 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     if (texts(o).some((x) => /(百万|十万|万|千)美元级/.test(x))) bad.push("写了收入量级，页面上已经有");
     const stood = gone.filter((g) => g.charts.some((c) => c.days_on_chart_in_30 >= THIN_DAYS));
     for (const x of texts(o).flatMap((y) => y.split(/[。；]/)).filter((y) => /没有?站稳|没站住/.test(y))) for (const g of stood) if (x.includes(g.name)) bad.push(`${g.name}上榜满 ${THIN_DAYS} 天，站稳过又掉了，不能写没站稳`);
+    if (o.caution && [...o.caution.text].length > 45) bad.push("caution 太长，30 字以内，只写一件事");
+    if (gone.some((g) => g.charts.some((c) => c.removed_from_store) && texts(o).some((x) => x.includes(g.name)) && !texts(o).some((x) => x.includes(g.name) && x.includes("下架")))) bad.push("removed_from_store 是 true 的，写明已经从商店下架");
     if (/^(先|最该|最先|首先)/.test(o.check)) bad.push("check 不要以「先弄清」「最该先」开头，直接写那件事");
     if (texts(o).filter((x) => !o.risks.includes(x)).some((x) => x.includes("背景："))) bad.push("「背景：」只能写在 risks 里");
     if ([o.headline, ...Object.values(o.by), ...o.newcomers.map((n) => n.angle)].some((x) => x && LAX.test(x))) bad.push("「没限制、不拒绝」说的如果是内容管控，不能写成卖点，移到 risks 里写清");
@@ -249,14 +262,16 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
   const known = new Set(reviews.map((r) => r.id));
   const quotes = (xs: { id: string; zh?: string | null }[]) => xs.filter((q) => known.has(q.id)).slice(0, 3);
   out = hooks(out);
+  const { payer_by, search_off, ...rest } = out;
   const brief: Brief = {
-    ...out,
+    ...rest, caution: out.caution ?? null, outside: out.outside ?? null, search_off: search_off ?? [],
+    payerBy: Object.fromEntries(Object.entries(payer_by ?? {}).filter(([, x]) => x)) as Brief["payerBy"],
     by: Object.fromEntries(Object.entries(out.by).filter(([cc, x]) => x && fresh.some((a) => a.usd[cc as Cc]))) as Brief["by"],
     source: out.source && quotes(out.source.quotes).length ? { text: out.source.text, quotes: quotes(out.source.quotes) } : null,
     newcomers: out.newcomers.filter((n) => fresh.some((a) => a.id === n.id)),
     gap: gaps(out.gap, quotes),
   };
-  const v = { version: BRIEF_VERSION, brief, basis: { fresh: freshOf(t.data).slice(0, 5).map((a) => a.id), share: Math.round(shareOf(t.data) * 1000) / 1000, by: Object.fromEntries((["us", "jp", "cn"] as Cc[]).map((cc) => [cc, topIn(t.data, cc).map((x) => x.a.id)])) }, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
+  const v = { version: BRIEF_VERSION, brief, basis: { fresh: freshOf(t.data).slice(0, 5).map((a) => a.id), share: Math.round(shareOf(t.data) * 1000) / 1000, removed: removedOf(t.data), by: Object.fromEntries((["us", "jp", "cn"] as Cc[]).map((cc) => [cc, topIn(t.data, cc).map((x) => x.a.id)])) }, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
   await ctx.db.insert(marketBriefs).values({ marketId: t.id, ...v }).onConflictDoUpdate({ target: marketBriefs.marketId, set: v });
   return brief;
 }

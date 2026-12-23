@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesOf, makerOf, sideOf, totalOf } from "./markets.ts";
+import { changesOf, makerOf, sideOf as side, totalOf as total } from "./markets.ts";
+
+const DAY = "2026-12-23";
+const sideOf = (rows: Parameters<typeof side>[0]) => side(rows, DAY), totalOf = (by: Parameters<typeof total>[0], apps: Parameters<typeof total>[1]) => total(by, apps, DAY);
 
 const flat = (v: number) => Array(35).fill(v) as number[];
-const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, name: `A${id}`, icon: null, cc: "us" as const, seen: Array(35).fill(true) as boolean[], usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, floor: 1_000, last: "2026-12-23", stars: 4.5, ratings: 100, ...o });
+const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, name: `A${id}`, icon: null, cc: "us" as const, seen: Array(35).fill(true) as boolean[], usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, floor: 1_000, last: DAY, stars: 4.5, ratings: 100, maker: `M${id}`, ...o });
 
 test("第二名新人只在一个国家里排，扣费投诉集中的和老产品不算", () => {
   const us = sideOf([row(1, 50_000), row(2, 9_000, { bait: true }), row(3, 80_000, { newcomer: false })]);
@@ -49,7 +52,7 @@ test("重名时括号里的开发者名：去掉公司后缀，拿邮箱当名�
 });
 
 test("评分不到 3 星的不拿来当第二名，只有两三个评分的不下结论", () => {
-  const s = sideOf([row(1, 90_000), row(2, 50_000, { stars: 2.7, ratings: 7 }), row(3, 20_000, { stars: 1, ratings: 2 })]);
+  const s = sideOf([row(1, 90_000), row(2, 50_000, { stars: 2.7, ratings: 7 }), row(3, 15_000, { stars: 1, ratings: 2 })]);
   assert.equal(s.second!.id, 3);
   assert.equal(s.second!.solid, true);
   assert.equal(sideOf([row(1, 90_000), row(2, 50_000, { stars: 2.7, ratings: 7 })]).second!.solid, false);
@@ -65,18 +68,35 @@ test("刚冒出第二家：两家今天都在榜，第二家至少上榜 3 天�
   assert.equal(just({ series: [...Array(10).fill(55_000), ...Array(20).fill(0), ...Array(5).fill(20_000)] }), undefined); // 早就赚过，跌下去又回来
 });
 
-test("和前一天比：今天第一次上榜、今天掉出去、第二名换了人", () => {
-  const seen = (f: (i: number) => boolean) => Array.from({ length: 35 }, (_, i) => f(i));
-  const at = (id: number, usd: number, o: Partial<Parameters<typeof changesOf>[0][number]> = {}) => ({ ...row(id, usd), market: 1, about: null, seen: seen(() => true), ...o });
+test("同一家的两个 App 占了前两名，第二名看下一家；没有下一家就没有第二名", () => {
+  const two = [row(1, 9_000, { maker: "x" }), row(2, 7_000, { maker: "x" })];
+  const s = sideOf([...two, row(3, 4_000)]);
+  assert.equal(s.second!.id, 3);
+  assert.deepEqual(s.second!.skipped.map((x) => [x.id, x.why]), [[2, "same"]]);
+  assert.equal(sideOf(two).second, null);
+});
+
+test("掉榜三天以上、收入和评分数对不上、每月不到两千的，都不算站稳，写明为什么", () => {
+  const why = (o: object) => sideOf([row(1, 900_000), row(2, 30_000, o)]).second!.why;
+  assert.equal(why({ last: "2026-12-20" }), "off");
+  assert.equal(why({ last: "2026-12-21" }), undefined);
+  assert.equal(why({ ratings: 3 }), "odd");
+  assert.equal(why({ usd: 1_500 }), "usd");
+});
+
+test("第二名带它自己那个品类的门槛", () => assert.equal(sideOf([row(1, 90_000, { floor: 39_000 }), row(2, 5_000, { floor: 900 }), row(3, 1_000, { floor: 39_000 })]).second!.floor, 900));
+
+test("最近 7 天的变化：第一次上榜、掉榜满 3 天、第二名和一周前不是一家", () => {
+  const days = Array.from({ length: 35 }, (_, i) => new Date(Date.parse(DAY) + (i - 34) * 86_400_000).toISOString().slice(0, 10));
+  const seen = (f: (i: number) => boolean) => days.map((_, i) => f(i)), line = (f: (i: number) => number) => days.map((_, i) => f(i));
+  const at = (id: number, usd: number, o: object = {}) => ({ ...row(id, usd), market: 1, about: null, seen: seen(() => true), first: days[0]!, ...o });
   const xs = changesOf([
-    at(1, 90_000), at(2, 30_000, { series: [...Array(34).fill(10_000), 60_000] }), at(3, 20_000),
-    at(4, 8_000, { days: 1, series: [...Array(34).fill(0), 8_000], seen: seen((i) => i === 34) }),
-    at(5, 5_000, { seen: seen((i) => i < 34) }),
-    at(6, 9_000, { newcomer: false, days: 1, seen: seen((i) => i === 34) }),
-  ]);
-  assert.deepEqual(xs.map((x) => [x.kind, x.id, x.was?.id]), [["second", 2, 3], ["in", 4, undefined], ["out", 5, undefined]]);
-  // 换上来的今天不在榜，不算换人
-  assert.deepEqual(changesOf([at(1, 90_000), at(2, 30_000, { series: [...Array(34).fill(10_000), 60_000], seen: seen((i) => i < 34) }), at(3, 20_000)]).map((x) => x.kind), ["out"]);
-  // 今天没采到榜单，就不比
-  assert.deepEqual(changesOf([at(1, 9_000), at(5, 5_000, { series: [...Array(34).fill(5_000), -1], seen: seen((i) => i < 34) })].map((r) => ({ ...r, series: [...r.series.slice(0, 34), -1] }))), []);
+    at(1, 90_000), at(3, 20_000), at(2, 30_000, { series: line((i) => (i >= 31 ? 60_000 : 5_000)) }),
+    at(4, 8_000, { days: 3, first: days[32], series: line((i) => (i >= 32 ? 8_000 : 0)), seen: seen((i) => i >= 32) }),
+    at(5, 0, { series: line((i) => (i < 30 ? 9_000 : 0)), seen: seen((i) => i < 30), last: days[29], gone: true }),
+    at(6, 5_000, { seen: seen((i) => i < 33), last: days[32] }), // 才掉 2 天，还可能回来
+    at(7, 9_000, { newcomer: false, days: 1, first: days[34], seen: seen((i) => i === 34) }),
+  ], days);
+  assert.deepEqual(xs.map((x) => [x.kind, x.id, x.on, x.was?.id, x.since, x.gone]), [
+    ["second", 2, days[32], 3, undefined, undefined], ["out", 5, days[32], undefined, days[30], true], ["in", 4, days[32], undefined, undefined, undefined]]);
 });

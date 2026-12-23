@@ -82,3 +82,8 @@ test("付费榜：没有内购的 App 反推一天卖几份；畅销榜线偏高
     for (const k of Object.values(t.curves)) assert.ok(Number.isFinite(k.usd10) && Number.isFinite(k.beta), `${n} 天`);
   }
 });
+
+test("今天刚上榜的，不和上榜前的 0 取平均", () => {
+  const live = ["2026-12-21", "2026-12-22", "2026-12-23"];
+  assert.deepEqual(dailyUsd(live, new Map([["2026-12-23", 40_000]]), 30_000), [0, 0, 40_000]);
+});

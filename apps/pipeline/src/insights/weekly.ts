@@ -42,7 +42,7 @@ export async function buildWeekly(ctx: RunCtx): Promise<Weekly | null> {
   const mine = ms.filter((m) => m.followed || m.rival).map((m) => {
     const t = m.data.total, news = m.data.apps.filter((a) => first.has(a.id) && a.usdSum > 0).map((a) => a.name);
     // 这周算没了收入的新人：最后一次在榜在 7 到 13 天前
-    const lost = m.data.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((s) => Date.parse(to) - Date.parse(s.last) < 14 * 86_400_000)).map((a) => a.name);
+    const lost = m.data.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((s) => Date.parse(to) - Date.parse(s.last) < 14 * 86_400_000)).map((a) => `${a.name}${Object.values(a.by).some((s) => s.gone) ? "（已下架）" : ""}`);
     return { text: `${m.name}：整个赛道每月约${usdText(t.usd)}${pct(t.usd, t.prev)}，站稳的新人${t.steady}个${news.length ? `，这周新上榜${news.slice(0, 3).join("、")}` : ""}${lost.length ? `，最近看不见收入的有${lost.slice(0, 3).join("、")}` : ""}`, url: `/m/${m.id}` };
   });
   return { from, to, fresh, two, twoN: risen.length, mine };

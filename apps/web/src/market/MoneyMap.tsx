@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { MarketRow, MarketSide } from "../../functions/_lib/types.ts";
-import { CC_ZH, fmtUsd } from "../lib/money.ts";
+import { CC_ZH, fmtUsd, whyText } from "../lib/money.ts";
 import { navigate } from "../lib/router.ts";
 import { iconAt, placeLabels, spread, usdTicks, useWidth, type Scope } from "./bits.tsx";
 
@@ -16,7 +16,7 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
   const [sel, setSel] = useState<number | null>(null);
   const narrow = w < 640;
   const h = narrow ? 440 : 560, size = narrow ? 24 : 30, font = narrow ? 11 : 12.5;
-  const m = { l: narrow ? 40 : 52, r: 10, t: 30, b: 44 };
+  const m = { l: narrow ? 48 : 52, r: 10, t: 30, b: 44 };
 
   const g = useMemo(() => {
     if (!w) return null;
@@ -50,7 +50,7 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
 
   const cur = g && [...g.pts, ...g.dots].find((p) => p.r.id === sel);
   const cc = scope === "all" ? "" : `?cc=${scope}`;
-  if (w > 0 && !g) return <div ref={ref} />;
+  if (w > 0 && !g) return <div ref={ref} className="py-6 text-ink-3">{rows.length ? "剩下的太少，画不成图，看下面的列表。" : "没有符合的赛道。"}</div>;
   return (
     <div ref={ref} className="relative select-none" style={{ minHeight: h }} onPointerLeave={(e) => { if (e.pointerType === "mouse") setSel(null); }}>
       {g && (
@@ -92,11 +92,12 @@ export function MoneyMap({ rows, scope }: { rows: { r: MarketRow; s: MarketSide 
           <div className="text-[15px] font-semibold">{cur.r.name}</div>
           {(scope === "all" ? cur.r.headline : cur.r.heads[scope]) && <p className="mt-0.5 text-pretty">{scope === "all" ? cur.r.headline : cur.r.heads[scope]}</p>}
           <dl className="tabular mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 text-ink-2">
+            <dt>站稳的新人</dt><dd className="text-right text-ink">{cur.s.steady}个</dd>
             <dt className="min-w-0 truncate">第二名{cur.s.second!.name}{scope === "all" && `，${CC_ZH[cur.s.second!.cc]}`}</dt><dd className="text-right text-ink">{fmtUsd(cur.s.second!.usd)}</dd>
             <dt>新人一共</dt><dd className="text-right text-ink">{fmtUsd(cur.s.newUsd)}</dd>
             <dt>整个赛道</dt><dd className="text-right text-ink">{fmtUsd(cur.s.usd)}</dd>
           </dl>
-          {!cur.s.second!.solid && <p className="mt-1.5 text-ink-3">第二名还没站稳：上榜{cur.s.second!.days}天{cur.s.second!.stars ? `，${cur.s.second!.stars.toFixed(1)}星` : ""}</p>}
+          {!cur.s.second!.solid && <p className="mt-1.5 text-ink-3">第二名还没站稳：{whyText(cur.s.second!.why, cur.s.second!) || "第一名没站稳"}</p>}
           {narrow && <p className="text-ink-3">再点一下打开</p>}
         </div>
       )}

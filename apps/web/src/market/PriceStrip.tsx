@@ -1,4 +1,4 @@
-import { CURRENCY, ladder, money, PERIOD_ZH, type Period } from "@app-radar/shared/price";
+import { CURRENCY, ladder, PERIOD_ZH, periodText, type Period } from "@app-radar/shared/price";
 import { baits } from "@app-radar/shared/markets";
 import { useState } from "react";
 import type { Cc, MarketPlayer } from "../../functions/_lib/types.ts";
@@ -15,7 +15,7 @@ export function PriceStrip({ players: all0 }: { players: MarketPlayer[] }) {
   // 传进来的按收入从高到低：都画上就叠成高墙，看不出价格集中在哪
   const players = all0.slice(0, w < 640 ? 12 : 22);
   const [sel, setSel] = useState<string | null>(null);
-  const rows = PERIODS.map((p) => ({ p, xs: players.flatMap((a) => { const v = a.iapCc ? ladder(a.iap)[p] : undefined; return v ? [{ a, usd: v.price / PER_USD[a.iapCc!], text: money(v.price, CURRENCY[a.iapCc!]) }] : []; }) })).filter((r) => r.xs.length >= 3);
+  const rows = PERIODS.map((p) => ({ p, xs: players.flatMap((a) => { const v = a.iapCc ? ladder(a.iap)[p] : undefined; return v ? [{ a, usd: v.price / PER_USD[a.iapCc!], text: periodText(a.iap, p, CURRENCY[a.iapCc!]) }] : []; }) })).filter((r) => r.xs.length >= 3);
   if (rows.reduce((n, r) => n + r.xs.length, 0) < 5) return null;
   const all = rows.flatMap((r) => r.xs.map((x) => x.usd)), lo = Math.min(...all) * 0.8, hi = Math.max(...all) * 1.25;
   const l = 44;
