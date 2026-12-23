@@ -13,13 +13,13 @@ async function marketIds(ctx: Ctx, cc: Country): Promise<number[]> {
       select s.market_id from market_stats s join markets k on k.id = s.market_id where k.kind = 'consumer'
       order by (s.data->'total'->>'newUsd')::float8 desc limit ${MARKETS}),
     ranked as (
-      select m.app_id, m.usd_30, m.newcomer, coalesce(k.merged_into, k.id) in (select market_id from top) hot,
-             row_number() over (partition by coalesce(k.merged_into, k.id) order by m.usd_30 desc) rn
+      select m.app_id, m.usd, m.newcomer, coalesce(k.merged_into, k.id) in (select market_id from top) hot,
+             row_number() over (partition by coalesce(k.merged_into, k.id) order by m.usd desc) rn
       from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id where m.country = ${cc})
     select r.app_id::float8 id from ranked r join apps a on a.app_id = r.app_id and a.country = ${cc}
-    where ((r.newcomer and r.usd_30 >= ${NEWCOMER_USD}) or (r.hot and r.rn <= ${PER_MARKET}))
+    where ((r.newcomer and r.usd >= ${NEWCOMER_USD}) or (r.hot and r.rn <= ${PER_MARKET}))
       and (a.store_checked_on is null or a.store_checked_on <= ${ctx.date}::date - ${MARKET_EVERY_DAYS}::int)
-    order by a.store_checked_on nulls first, r.usd_30 desc limit ${ctx.limit ?? MARKET_PER_DAY}`);
+    order by a.store_checked_on nulls first, r.usd desc limit ${ctx.limit ?? MARKET_PER_DAY}`);
   return rows.map((r) => r.id);
 }
 

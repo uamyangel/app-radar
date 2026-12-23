@@ -44,7 +44,7 @@ export const supplyTargets = (limit: number) => sql`
   from market_stats s join markets m on m.id = s.market_id
   left join market_marks k on k.market_id = m.id
   where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop'
-  order by (k.mark = 'follow') desc nulls last, (s.data->'total'->>'newUsd')::float8 desc, (s.data->'total'->>'usd')::float8 desc
+  order by (k.mark = 'follow') desc nulls last, coalesce((s.data->'total'->'second'->>'usd')::float8, 0) desc, (s.data->'total'->>'newUsd')::float8 desc, (s.data->'total'->>'usd')::float8 desc
   limit ${limit}`;
 
 export async function runSupply(ctx: RunCtx, opts: { maxSearches: number; markets: number }) {

@@ -192,3 +192,26 @@ export function offChart(on: boolean[]): number[] {
  * 品类前几名之间的收入差得很陡，某天从第 3 冲到第 1 又回来，折算出来会跳三倍再跳回去，真实收入不会这样
  */
 export const steady = (xs: number[]): number[] => xs.map((x, i) => (xs.length < 2 ? x : median(xs.slice(Math.max(0, i - 1), i + 2))));
+
+const apart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+/** 连着这些天不在榜，就看不出还赚不赚钱了：不再补，算没有收入 */
+export const FADE_DAYS = 7;
+
+/**
+ * 一个 App 在一个国家每天的月化收入。全站的收入、排名、走势都从这一条线算，不另立口径。
+ * live：上架以后采到了榜单的日子（升序）；at：在榜那些天的收入；floor：品类榜第 100 名的收入。
+ * 第一次上榜之前算 0（那时赚多少看不到）；上榜之后掉出去的日子，离在榜的日子不到 7 天的按 offChart 补，更远的算 0。
+ */
+export function dailyUsd(live: string[], at: Map<string, number>, floor: number): number[] {
+  const on = live.map((d) => at.has(d)), first = on.indexOf(true), mult = offChart(on), days = live.filter((d) => at.has(d));
+  const raw = live.map((d, i) => at.get(d) ?? (i > first && first >= 0 && days.some((x) => apart(x, d) < FADE_DAYS) ? floor * mult[i]! : 0));
+  const s = steady(raw);
+  return s.map((x, i) => (i < first ? 0 : raw[i] === 0 ? 0 : x));
+}
+
+/** 现在一个月赚多少：最近 7 天里、第一次上榜以后的平均；这 7 天一天都没上榜就是 0（已经掉出去了） */
+export function nowUsd(live: string[], at: Map<string, number>, usd: number[], asOf: string): number {
+  const first = live.findIndex((d) => at.has(d)), idx = live.flatMap((d, i) => (i >= first && apart(d, asOf) < FADE_DAYS ? [i] : []));
+  if (first < 0 || !idx.some((i) => at.has(live[i]!))) return 0;
+  return idx.reduce((n, i) => n + usd[i]!, 0) / idx.length;
+}

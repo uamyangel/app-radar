@@ -13,13 +13,13 @@ export const onRequestGet = api(Q, async (q, db): Promise<AppResp> => {
     .from(apps).where(eq(apps.appId, q.id));
   const availableIn = all.map((x) => x.country).sort();
   const [a] = await db.select().from(apps).where(and(eq(apps.appId, q.id), eq(apps.country, q.country)));
-  if (!a) return { availableIn, other: all[0] ?? null, app: null, money: [], market: null, angle: null, bait: null, positions: [], positionsDate: null, reviewCounts: {} };
+  if (!a) return { brand: null, about: null, availableIn, other: all[0] ?? null, app: null, money: [], market: null, angle: null, bait: null, positions: [], positionsDate: null, reviewCounts: {} };
   const { bundleId: _b, updatedAt: _u, ...app } = a;
 
   const money = await db.execute<AppResp["money"][number]>(sql`
-    select country cc, usd_30 usd30, usd now, usd_prev prev, series, days, as_of::text "asOf", newcomer from app_money where app_id = ${q.id} order by usd_30 desc`);
-  const [m] = await db.execute<{ id: number; name: string; kind: string; angle: Brief["newcomers"] | null; said: { n: number; charged: number } | null }>(sql`
-    select m.id::float8 id, m.name, m.kind, b.brief->'newcomers' angle,
+    select country cc, usd, usd_prev prev, series, seen, days, last_on::text last, as_of::text "asOf", newcomer from app_money where app_id = ${q.id} order by usd desc`);
+  const [m] = await db.execute<{ id: number; name: string; kind: string; brand: string | null; about: string | null; angle: Brief["newcomers"] | null; said: { n: number; charged: number } | null }>(sql`
+    select m.id::float8 id, m.name, m.kind, x.brand, x.about, b.brief->'newcomers' angle,
            (select a->'reviews' from market_stats s, jsonb_array_elements(s.data->'apps') a where s.market_id = m.id and (a->>'id')::bigint = ${q.id}) said
     from app_markets x join markets m on m.id = x.market_id left join market_briefs b on b.market_id = m.id where x.app_id = ${q.id}`);
 
@@ -36,6 +36,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<AppResp> => {
     select rating::int, count(*)::int n from reviews where app_id = ${q.id} and country = ${q.country} group by 1`);
 
   return {
+    brand: m?.brand ?? null, about: m?.about ?? null,
     availableIn,
     other: null,
     app: {

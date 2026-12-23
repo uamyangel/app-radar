@@ -4,7 +4,7 @@ import type { MetaResp, WatchApp, WatchFeedItem, WatchResp } from "../../functio
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate } from "../lib/format.ts";
-import { ageOf, fmtUsd, shortName } from "../lib/money.ts";
+import { ageOf, fmtUsd } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore } from "../lib/router.ts";
 import { Trend } from "../market/bits.tsx";
 
@@ -73,12 +73,13 @@ function AppRow({ a, country, rank }: { a: WatchApp; country: string; rank: stri
       <a href={`/app/${a.appId}?country=${country}`} onClick={onLinkClick} className={`tabular grid ${COLS} items-center py-3 hover:bg-surface-2`}>
         <AppIcon url={a.iconUrl} size={44} alt="" />
         <span className="min-w-0">
-          <span className="block truncate font-medium">{shortName(a.name)}</span>
+          <span className="block truncate font-medium">{a.name}</span>
+          <span className="block truncate text-sm text-ink-2">{a.about}</span>
           <span className="block truncate text-sm text-ink-3">{[ageOf(a.releaseDate, new Date().toISOString()), a.ratingCount ? `${a.ratingAvg?.toFixed(1)}星，${fmtCount(a.ratingCount)}个评分` : "没有评分"].filter(Boolean).join("，")}</span>
           <span className="block text-sm text-ink-2 lg:hidden">{[rank ?? "不在榜", added !== "–" && added !== "0" ? `近${a.addedDays}天${added}评分` : ""].filter(Boolean).join("，")}</span>
         </span>
-        <span className="text-right font-medium">{a.usd30 ? fmtUsd(a.usd30) : <span className="font-normal text-ink-3">没进畅销榜</span>}</span>
-        <span className="hidden text-right text-sm lg:block">{a.usd30 ? <Trend now={a.now ?? 0} prev={a.prev} dash /> : ""}</span>
+        <span className="text-right font-medium">{a.usd ? fmtUsd(a.usd) : <span className="text-sm font-normal text-ink-3">{a.last ? `${a.last.slice(5)}以后不在畅销榜` : "没进畅销榜"}</span>}</span>
+        <span className="hidden text-right text-sm lg:block">{a.usd ? <Trend now={a.usd} prev={a.prev} dash /> : ""}</span>
         <span className="hidden text-right text-sm lg:block">{added}</span>
         <span className="hidden text-right text-sm lg:block">{rank ?? <span className="text-ink-3">不在榜</span>}{moved && <span className="block text-ink-3">{moved}</span>}</span>
         <span className="hidden text-right text-sm text-ink-3 lg:block">{fmtDate(a.versionDate)}</span>
@@ -95,7 +96,7 @@ function FeedRow({ x, app, country }: { x: WatchFeedItem; app: WatchApp | undefi
     <li className="py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-3">
         <a href={`/app/${x.appId}?country=${country}`} onClick={onLinkClick} className="flex min-w-0 items-center gap-2 font-medium text-ink hover:underline">
-          <AppIcon url={app?.iconUrl ?? null} size={22} /><span className="truncate">{app ? shortName(app.name) : `App #${x.appId}`}</span>
+          <AppIcon url={app?.iconUrl ?? null} size={22} /><span className="truncate">{app?.name ?? `App #${x.appId}`}</span>
         </a>
         <span className="text-ink-2">{x.kind === "version" ? `新版本${x.version}` : "★".repeat(x.rating ?? 0)}</span>
         <span className="tabular">{fmtDate(x.at)}</span>

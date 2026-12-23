@@ -16,6 +16,7 @@ import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
 import { BRIEF_VERSION } from "./briefs.ts";
+import { undescribed } from "./describe.ts";
 import { unlabeled } from "./label.ts";
 import { log, onProgress } from "./runner.ts";
 import { REFRESH_DAYS, supplyTargets } from "./supply.ts";
@@ -62,7 +63,7 @@ export const SUPPLY_TOP = 150, BRIEFS_TOP = 100;
 /** 有没有待办。每日评分、商店页都由采集写入，采集比上次折算收入新，就把收入、赛道、事件重算一遍 */
 export async function pendingWork(db: Db, cfg: Config) {
   const countries = `{${(cfg.countries as string[]).join(",")}}`;
-  const [x] = await db.execute<{ stale: boolean; unlabeled: number; supply: number; briefs: boolean; checks: number }>(sql`
+  const [x] = await db.execute<{ stale: boolean; unlabeled: number; undescribed: number; supply: number; briefs: boolean; checks: number }>(sql`
     with last as (select max(finished_at) filter (where stage = 'insights:money' and status = 'ok') money_at,
                          max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
                          max(finished_at) filter (where stage = 'insights:markets' and status = 'ok') markets_at,
@@ -70,6 +71,7 @@ export async function pendingWork(db: Db, cfg: Config) {
                          max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
     select coalesce(least(last.money_at, last.events_at) < last.apps_at, true) stale,
            (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
+           (select count(*) from (${undescribed}) u)::int undescribed,
            (select count(*) from (${supplyTargets(SUPPLY_TOP)}) t where exists (select 1 from unnest(${countries}::text[]) cc(cc)
               where not exists (select 1 from market_supply p where p.market_id = t.id and p.country = cc.cc and p.checked_on > current_date - ${REFRESH_DAYS}::int)))::int supply,
            -- 赛道重算之后还没查过简报要不要改，或者写法版本变了
@@ -77,9 +79,9 @@ export async function pendingWork(db: Db, cfg: Config) {
            (select count(*) from opportunity_events ev, unnest(${`{${cfg.insights.events.check_days.join(",")}}`}::int[]) n
              where ev.detected_on <= (select max(snapshot_date) from app_rating_daily) - n and not ev.checks ? n::text)::int checks
     from last`);
-  const w = x ?? { stale: true, unlabeled: 0, supply: 0, briefs: false, checks: 0 };
+  const w = x ?? { stale: true, unlabeled: 0, undescribed: 0, supply: 0, briefs: false, checks: 0 };
   const weekly = (await weeklyDue(db)) !== null;
-  return { ...w, weekly, any: w.stale || w.unlabeled > 0 || w.supply > 0 || w.briefs || w.checks > 0 || weekly };
+  return { ...w, weekly, any: w.stale || w.unlabeled > 0 || w.undescribed > 0 || w.supply > 0 || w.briefs || w.checks > 0 || weekly };
 }
 
 /**

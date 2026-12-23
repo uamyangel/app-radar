@@ -25,13 +25,13 @@ export const onRequestGet = api(Q, async (q, db): Promise<ChartsResp> => {
       from chart_snapshots s, unnest(s.app_ids) with ordinality u(app_id, rank)
       where ${key} and s.snapshot_date between ${date}::date - 7 and ${date}::date - 1
       group by 1)
-    select r.rank, r.app_id::float8 "appId", a.name, a.developer, a.icon_url "iconUrl",
+    select r.rank, r.app_id::float8 "appId", coalesce(x.brand, a.name) "name", a.developer, a.icon_url "iconUrl",
            a.price::float8 price, a.currency, a.rating_avg::float8 "ratingAvg", a.rating_count "ratingCount",
            (select array_position(app_ids, r.app_id) from prev) "prevRank",
            (select array_position(app_ids, r.app_id) from wk) "rank7d",
            h.worst "worst7d",
-           k.id::float8 "marketId", k.name market, mo.usd_30 usd,
-           coalesce(a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) snippet,
+           k.id::float8 "marketId", k.name market, nullif(mo.usd, 0) usd,
+           coalesce(x.about, a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) snippet,
            (select sig.tags from app_signals sig where sig.app_id = r.app_id and sig.country = ${q.country} and sig.snapshot_date = ${date} and sig.in_scope) "signalTags"
     from ranked r
     left join apps a on a.app_id = r.app_id and a.country = ${q.country}

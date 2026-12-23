@@ -7,23 +7,23 @@ import { AppIcon, DetailTop, ErrorBox, Section } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate, fmtPrice } from "../lib/format.ts";
 import { filtersToSearch } from "../lib/filters.ts";
-import { CC_ZH, daysOf, fmtUsd, shortName } from "../lib/money.ts";
+import { priceLine } from "@app-radar/shared/price";
+import { CC_ZH, chartNote, fmtUsd, thin } from "../lib/money.ts";
 import { baitText } from "../market/AgeChart.tsx";
 import { Shots, Trend } from "../market/bits.tsx";
-import { priceLine } from "./NewcomersPage.tsx";
 import { goBack, navigate, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { markSeen } from "../lib/seen.ts";
 
 const SERIES_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"].map((v) => `var(${v})`);
 
 export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; appId: number; country: string; onCountry: (cc: string) => void }) {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState(35);
   const app = useApi<AppResp>(`/api/apps/${appId}?${qs({ country })}`);
   const ranks = useApi<RanksResp>(`/api/apps/${appId}/ranks?${qs({ country, days })}`);
 
   useScrollRestore(!!app.data);
-  const title = app.data?.app?.name ?? app.data?.other?.name;
-  useTitle(title && shortName(title));
+  const title = app.data?.brand ?? app.data?.app?.name ?? app.data?.other?.name;
+  useTitle(title);
   // 点开详情就算看过（线索列表里的这个 App）
   const hasApp = !!app.data?.app;
   useEffect(() => { if (hasApp) markSeen("lead", `${appId}:${country}`, null); }, [hasApp, appId, country]);
@@ -43,7 +43,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   );
   if (app.error) return <main className="mx-auto max-w-4xl px-4">{back}<div className="mt-4"><ErrorBox msg={app.error} /></div></main>;
   if (!app.data) return <main className="mx-auto max-w-4xl px-4">{back}<div className="mt-5 h-32 animate-pulse rounded-lg bg-surface-2" /></main>;
-  const { app: a, money, market, angle, bait, positions, positionsDate, reviewCounts, availableIn, other } = app.data;
+  const { app: a, brand, about, money, market, angle, bait, positions, positionsDate, reviewCounts, availableIn, other } = app.data;
 
   // 这个国家/地区没有该 App 的数据：仍然显示它是什么，并给出有数据的国家
   if (!a) {
@@ -86,13 +86,17 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
     points: (ranks.data?.ratings ?? []).filter((r) => r.ratingAvg !== null).map((r) => ({ date: r.date, value: r.ratingAvg! })),
   }];
   const ratingVals = ratingSeries[0]!.points.map((p) => p.value);
-  const mine = money.find((m) => m.cc === country), rest = money.filter((m) => m.cc !== country && m.usd30 >= 500);
+  const mine = money.find((m) => m.cc === country), rest = money.filter((m) => m.cc !== country && m.usd >= 500);
   const moneySeries: Series[] = mine ? [{
     key: "usd", label: "一个月赚", color: mine.newcomer && !bait ? "var(--new)" : "var(--ink)",
-    points: mine.series.map((v, i) => ({ date: new Date(Date.parse(mine.asOf) + (i - mine.series.length + 1) * 86_400_000).toISOString().slice(0, 10), value: v })).filter((x) => x.value >= 0),
+    points: mine.series.map((v, i) => ({ date: new Date(Date.parse(mine.asOf) + (i - mine.series.length + 1) * 86_400_000).toISOString().slice(0, 10), value: v, est: !mine.seen[i] && v > 0 })).filter((x) => x.value >= 0),
   }] : [];
+  // 收入和名次用同一条时间轴，上下对得上：哪天掉出去的一眼看到
+  const end = mine?.asOf ?? positionsDate ?? meta.dates[0] ?? null;
+  const range = (n: number): [string, string] | undefined => (end ? [new Date(Date.parse(end) - (n - 1) * 86_400_000).toISOString().slice(0, 10), end] : undefined);
   const top = Math.max(...(moneySeries[0]?.points.map((x) => x.value) ?? [0]));
-  const price = priceLine(a.iap, a.price) || (a.price === 0 ? "免费" : fmtPrice(a.price, a.currency));
+  const price = priceLine({ iap: a.iap, iapCc: country as "us" | "jp" | "cn", price: a.price, currency: a.currency }) || (a.price === 0 ? "免费" : fmtPrice(a.price, a.currency));
+  const name = brand ?? a.name, note = chartNote(mine, mine?.asOf ?? "");
 
   return (
     <main className="mx-auto max-w-4xl px-4 pb-16">
@@ -100,16 +104,17 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
       <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-3">
         <AppIcon url={a.iconUrl} size={76} alt="" />
         <div className="min-w-0 flex-1 basis-60">
-          <h1 className="text-[22px] leading-tight font-semibold tracking-tight">{a.name}</h1>
-          {a.subtitle && <p className="mt-1">{a.subtitle}</p>}
-          <p className="mt-1 text-sm text-ink-2">{[a.developer, genreName(a.primaryGenreId)].filter(Boolean).join("，")}</p>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-tight">{name}</h1>
+          {about && <p className="mt-1">{about}</p>}
+          <p className="mt-1 text-sm text-ink-3">{[a.name !== name && a.name, a.subtitle].filter(Boolean).join("，")}</p>
+          <p className="text-sm text-ink-3">{[a.developer, genreName(a.primaryGenreId)].filter(Boolean).join("，")}</p>
         </div>
         {mine && (
           <div className="tabular sm:text-right">
-            <div className="text-[26px] leading-tight font-semibold tracking-tight">{fmtUsd(mine.usd30)}<span className="text-sm font-normal text-ink-3">/月</span></div>
-            <div className="text-sm"><Trend now={mine.now} prev={mine.prev} /></div>
-            {daysOf(mine.days) && <div className="text-sm text-ink-3">{daysOf(mine.days)}</div>}
-            {rest.length > 0 && <div className="text-sm text-ink-3">{rest.map((m) => `${CC_ZH[m.cc]}${fmtUsd(m.usd30)}`).join("，")}</div>}
+            {mine.usd > 0 && <div className={`text-[26px] leading-tight font-semibold tracking-tight ${thin(mine.days) ? "text-ink-3" : ""}`}>{fmtUsd(mine.usd)}<span className="text-sm font-normal text-ink-3">/月</span></div>}
+            <div className="text-sm"><Trend now={mine.usd} prev={mine.prev} /></div>
+            {note && <div className="text-sm text-ink-3">{note}{!mine.usd && !!mine.prev && `，三周前${fmtUsd(mine.prev)}`}</div>}
+            {rest.length > 0 && <div className="text-sm text-ink-3">{rest.map((m) => `${CC_ZH[m.cc]}${fmtUsd(m.usd)}`).join("，")}</div>}
           </div>
         )}
       </div>
@@ -132,14 +137,15 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
 
       {/* 描述放在前面：先知道这个 App 是做什么的 */}
       {a.description && <Description text={a.description} releaseNotes={a.releaseNotes} />}
-      {a.screenshotUrls && a.screenshotUrls.length > 0 && <div className="mt-5"><Shots urls={a.screenshotUrls} name={shortName(a.name)} h={380} /></div>}
+      {a.screenshotUrls && a.screenshotUrls.length > 0 && <div className="mt-5"><Shots urls={a.screenshotUrls} name={name} h={380} /></div>}
 
       {mine && moneySeries[0]!.points.length > 1 && (
-        <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} /></Section>
+        <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} range={range(35)} />
+          {moneySeries[0]!.points.some((x) => x.est) && <p className="mt-1 text-sm text-ink-3">虚线是不在畅销榜前100名的日子，收入是估的。</p>}</Section>
       )}
 
       <Section title="排名走势" extra={
-        <div className="flex gap-4 text-sm" role="radiogroup" aria-label="看多久">{[30, 90].map((d) => <button key={d} role="radio" aria-checked={days === d} className={days === d ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"} onClick={() => setDays(d)}>{d}天</button>)}</div>}>
+        meta.dates.length > 40 && <div className="flex gap-4 text-sm" role="radiogroup" aria-label="看多久">{[35, 90].map((d) => <button key={d} role="radio" aria-checked={days === d} className={days === d ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"} onClick={() => setDays(d)}>{d}天</button>)}</div>}>
         {positions.length > 0 && (
           <p className="tabular mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-2">
             {positions.map((p) => (
@@ -150,7 +156,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
             <span className="text-ink-3">{positionsDate}</span>
           </p>
         )}
-        {ranks.error ? <ErrorBox msg={ranks.error} /> : <LineChart series={rankSeries} invert format={(v) => `${Math.round(v)}`} emptyText="这段时间没有进过榜单" />}
+        {ranks.error ? <ErrorBox msg={ranks.error} /> : <LineChart series={rankSeries} invert range={range(days)} format={(v) => `${Math.round(v)}`} emptyText="这段时间没有进过榜单" />}
       </Section>
 
       {a.iap && a.iap.length > 0 && (

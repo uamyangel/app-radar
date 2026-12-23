@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { baits, justTwo, usdText } from "./markets.ts";
+import { baits, justTwo, shortName, spotOf, usdText, type Second } from "./markets.ts";
 
 test("扣费投诉集中：至少 4 条，并且占两成以上", () => {
   assert.equal(baits(undefined), false);
@@ -10,10 +10,21 @@ test("扣费投诉集中：至少 4 条，并且占两成以上", () => {
 });
 
 test("刚有第二家做成：到了 5000 美元，一周前还不到一半", () => {
-  assert.equal(justTwo({ second: { now: 19000, week: 0 } }), true);
-  assert.equal(justTwo({ second: { now: 4900, week: 0 } }), false);
-  assert.equal(justTwo({ second: { now: 10000, week: 6000 } }), false);
+  const second = (usd: number, week: number): Second => ({ cc: "us", id: 1, usd, prev: null, days: 12, week });
+  assert.equal(justTwo({ second: second(19000, 0) }), true);
+  assert.equal(justTwo({ second: second(4900, 0) }), false);
+  assert.equal(justTwo({ second: second(10000, 6000) }), false);
+  assert.equal(justTwo({ second: null }), false);
 });
+
+test("三国合看一个App：钱相加，天数和名次取赚得最多的那国；三周前都不在榜是 null", () => {
+  const by = { us: { usd: 100, prev: null, days: 3, last: "2026-12-20", rank: 90 }, jp: { usd: 900, prev: 50, days: 20, last: "2026-12-23", rank: 12 } };
+  assert.deepEqual(spotOf(by, "all"), { usd: 1000, prev: 50, days: 20, last: "2026-12-23", rank: 12 });
+  assert.equal(spotOf(by, "cn"), null);
+  assert.equal(spotOf({ us: by.us }, "all")!.prev, null);
+});
+
+test("没有整理过品牌名时，去掉名称后面堆的关键词", () => assert.equal(shortName("Whipp: Meal Planner & Recipes"), "Whipp"));
 
 test("金额只留两位有效数字", () => {
   assert.deepEqual([0, 320, 1234, 12_345, 987_654, 22_934_000, 641_000_000].map(usdText), ["$0", "不到$500", "$1,200", "$1.2万", "$99万", "$2,300万", "$6.4亿"]);

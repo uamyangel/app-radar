@@ -1,7 +1,7 @@
 import type { ChartRow } from "../../functions/_lib/types.ts";
 import { fmtCount, type Tags } from "../lib/format.ts";
 import { LEAD_INFO } from "../lib/leads.ts";
-import { fmtUsd, shortName } from "../lib/money.ts";
+import { fmtUsd } from "../lib/money.ts";
 import { onLinkClick } from "../lib/router.ts";
 import { AppIcon, Delta } from "./bits.tsx";
 
@@ -26,7 +26,7 @@ export function ChartTable({ rows, country, historyDays }: { rows: Row[]; countr
               <AppIcon url={r.iconUrl} size={40} />
               <span className="min-w-0">
                 <span className="flex items-center gap-2">
-                  <span className="truncate font-medium">{r.name ? shortName(r.name) : `#${r.appId}`}</span>
+                  <span className="truncate font-medium">{r.name ?? `#${r.appId}`}</span>
                   {r.signalTags?.includes("疑似刷分") && <span title={LEAD_INFO["疑似刷分"]?.desc} className="shrink-0 text-xs text-down">疑似刷分</span>}
                 </span>
                 <span className="block truncate text-sm text-ink-3">{r.snippet ?? r.developer}</span>

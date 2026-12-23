@@ -10,6 +10,8 @@ import { z } from "zod";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
 const BATCH = 40;
+/** 记在 model 后面：重归过一次的不再复查 */
+export const RELABELED = "(重归)";
 
 const Out = z.object({
   apps: z.array(z.object({
@@ -38,7 +40,7 @@ const SYSTEM = `你在给 App Store 的 App 归「赛道」。赛道 = 用户会
 {"apps":[{"id":123,"m":5,"m2":null},{"id":456,"m":-1,"m2":12}],"new":[{"key":-1,"name":"蜂箱管理","description":"养蜂人记录蜂箱检查和产蜜"}]}`;
 
 /**
- * 要归类的 App：白名单品类里，不是平台、品牌、内容方的，满足任一条：
+ * 要归类的 App：白名单品类里，不是品牌方的，满足任一条（平台和内容方只看第一条：它们不算新人，但赛道的钱里少了 ChatGPT、Spotify 就不成立）：
  *   近 35 天在品类畅销榜前 100 至少 3 天；付费榜前 10 至少 3 天；上架一年内、付费榜或免费榜前 30 至少 3 天；
  *   在追踪名单、收藏或机会事件里
  */
@@ -54,8 +56,8 @@ export const marketUniverse = (cfg: RunCtx["cfg"]) => sql`
   join apps a on a.app_id = t.app_id and a.country = t.country
   left join developers d on d.developer_id = a.developer_id
   where a.primary_genre_id = any(${`{${cfg.insights.include_genres.join(",")}}`}::int[])
-    and coalesce(d.type, 'normal') in ('normal', 'major')
-    and (t.gd >= 3 or t.pd >= 3 or (t.nd >= 3 and a.release_date > now() - interval '365 days'))
+    and (coalesce(d.type, 'normal') in ('normal', 'major') and (t.gd >= 3 or t.pd >= 3 or (t.nd >= 3 and a.release_date > now() - interval '365 days'))
+      or d.type in ('platform', 'content') and t.gd >= 3)
   union select app_id from opportunity_events
   union select app_id from favorites
   union select unnest(${`{${cfg.watch.map((w) => w.id).join(",")}}`}::bigint[])`;
@@ -79,15 +81,65 @@ async function seed(ctx: RunCtx) {
   log("label", `赛道目录已导入：${rows.length} 个`);
 }
 
+type Stat = { batches: number; labeled: number; new_markets: number; moved: number; left: number };
+const FIELDS = sql`t.app_id::float8 id, a.primary_genre_id genre, a.name, a.developer, a.subtitle, left(regexp_replace(btrim(a.description), '[[:space:]]+', ' ', 'g'), 260) about`;
+
 export async function runLabel(ctx: RunCtx) {
   const started = new Date();
   await seed(ctx);
-  const s = { batches: 0, labeled: 0, new_markets: 0, left: 0 };
+  const s: Stat = { batches: 0, labeled: 0, new_markets: 0, moved: 0, left: 0 };
   const rows = await ctx.db.execute<Row>(sql`
-    select distinct on (t.app_id) t.app_id::float8 id, a.primary_genre_id genre, a.name, a.developer, a.subtitle,
-      left(regexp_replace(btrim(a.description), '[[:space:]]+', ' ', 'g'), 260) about
-    from (${unlabeled(ctx.cfg)}) t join apps a on a.app_id = t.app_id
+    select distinct on (t.app_id) ${FIELDS} from (${unlabeled(ctx.cfg)}) t join apps a on a.app_id = t.app_id
     order by t.app_id, (a.country = 'cn') desc, (a.country = 'us') desc`);
+  await assign(ctx, rows, s);
+  const [left] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from (${unlabeled(ctx.cfg)}) x`);
+  s.left = left?.n ?? 0;
+  await recordStep(ctx, "label", started, s, ctx.stopped ? "partial" : "ok");
+}
+
+/** 复查发现放错赛道的（App → 现在的赛道名）：告诉模型它不属于那里，重新挑一次。返回换了赛道的个数 */
+export async function relabel(ctx: RunCtx, wrong: Map<number, string>): Promise<number> {
+  const s: Stat = { batches: 0, labeled: 0, new_markets: 0, moved: 0, left: 0 };
+  const rows = await ctx.db.execute<Row>(sql`
+    select distinct on (t.app_id) ${FIELDS} from (select unnest(${`{${[...wrong.keys()].join(",")}}`}::bigint[]) app_id) t join apps a on a.app_id = t.app_id
+    order by t.app_id, (a.country = 'cn') desc, (a.country = 'us') desc`);
+  await assign(ctx, rows, s, wrong);
+  return s.moved;
+}
+
+const Dup = z.object({
+  merge: z.array(z.object({ from: z.coerce.number(), into: z.coerce.number() })),
+  kinds: z.array(z.object({ id: z.coerce.number(), kind: z.enum(["developer", "religion"]) })).catch([]),
+});
+const DUP_SYSTEM = `你在维护一份 App 赛道目录。赛道 = 用户会在里面的 App 之间二选一的一组。几批同时归类时会各自新建意思一样的赛道，你来找出来。
+
+给你整份目录和新建的几个。对每个新建的，看目录里有没有另一个和它是同一件事（名字不同、范围基本一样，或者它整个装得进那一个，用户会放在一起选）。有就合并进去，优先并进先有的、范围更完整的那个。只是相近、用户不会二选一的不合并（汉语词典和日语词典、看直播和看长视频）。拿不准就不合并。
+
+再挑出新建的里面，专门给程序员、运维用的（kind=developer：写代码、调接口、管服务器、监控自己的 App），和宗教用的（kind=religion：祷告、读经、敬拜）。其余不用列。
+
+只输出 JSON：{"merge":[{"from":新建的 id,"into":并进去的 id}],"kinds":[{"id":新建的 id,"kind":"developer"}]}，没有就给空数组。`;
+
+/** 新建的赛道：和已有的重复就合并，顺便标出你不做的两类（开发者、宗教）。只动新建的那几个 */
+export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
+  if (!fresh.length || ctx.stopped) return 0;
+  const catalog = await ctx.db.execute<{ id: number; name: string; description: string | null; n: number }>(sql`
+    select k.id::float8 id, k.name, k.description, (select count(*) from app_markets x where x.market_id = k.id)::int n from markets k where merged_into is null order by id`);
+  const line = (c: (typeof catalog)[number]) => `${c.id} ${c.name}${c.description ? `：${c.description}` : ""}（${c.n} 个 App）`, isNew = new Set(fresh);
+  const out = await ask(ctx, Dup, DUP_SYSTEM, ["目录：", ...catalog.map(line), "", "新建的：", ...catalog.filter((c) => isNew.has(c.id)).map(line)].join("\n"));
+  const into = new Map<number, number>(), known = new Set(catalog.map((c) => c.id));
+  for (const m of out?.merge ?? []) {
+    let to = m.into;
+    while (into.has(to)) to = into.get(to)!; // 要并进去的那个自己也并走了，就跟着走
+    if (isNew.has(m.from) && known.has(to) && to !== m.from) into.set(m.from, to);
+  }
+  for (const [from, to] of into) await ctx.db.execute(sql`update markets set merged_into = ${to} where id = ${from} or merged_into = ${from}`);
+  for (const k of out?.kinds ?? []) if (isNew.has(k.id)) await ctx.db.execute(sql`update markets set kind = ${k.kind} where id = ${k.id}`);
+  const name = (id: number) => catalog.find((c) => c.id === id)?.name;
+  if (into.size) log("label", `合并重复的赛道：${[...into].map(([a, b]) => `${name(a)}→${name(b)}`).join("，")}`);
+  return into.size;
+}
+
+async function assign(ctx: RunCtx, rows: Row[], s: Stat, wrong?: Map<number, string>) {
   // 同品类放在一批里，模型对照着判断更稳
   const todo = [...rows].sort((a, b) => (a.genre ?? 0) - (b.genre ?? 0));
   log("label", `待归类的 App：${todo.length}`);
@@ -95,6 +147,7 @@ export async function runLabel(ctx: RunCtx) {
   for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
 
   let next = 0;
+  const made = new Set<number>();
   const worker = async () => {
     while (!ctx.stopped && next < batches.length) {
       const batch = batches[next++]!;
@@ -105,14 +158,14 @@ export async function runLabel(ctx: RunCtx) {
         ...catalog.map((c) => `${c.id} ${c.name}${c.description ? `：${c.description}` : ""}`),
         "",
         `App（${batch.length} 个）：`,
-        ...batch.map((a) => `${a.id} | ${GENRES[a.genre ?? 0]?.zh ?? ""} | ${a.name}${a.subtitle ? ` — ${a.subtitle}` : ""} | ${a.developer ?? ""} | ${a.about ?? ""}`),
+        ...batch.map((a) => `${a.id} | ${GENRES[a.genre ?? 0]?.zh ?? ""} | ${a.name}${a.subtitle ? ` — ${a.subtitle}` : ""} | ${a.developer ?? ""} | ${a.about ?? ""}${wrong ? ` | 复查过，不属于「${wrong.get(a.id)}」` : ""}`),
       ].join("\n"));
       s.batches++;
       if (!out) continue;
       const known = new Set(catalog.map((c) => c.id));
       const want = new Set(batch.map((a) => a.id));
       const now = new Date();
-      const by = { provider: ctx.provider, model: ctx.model ?? "(默认)" };
+      const by = { provider: ctx.provider, model: `${ctx.model ?? "(默认)"}${wrong ? RELABELED : ""}` };
       const n = await ctx.db.transaction(async (tx) => {
         const used = new Set(out.apps.map((a) => a.m).filter((x): x is number => x !== null && x < 0));
         const ids = new Map<number, number>();
@@ -121,12 +174,16 @@ export async function runLabel(ctx: RunCtx) {
           const [row] = await tx.insert(markets).values({ name: m.name, kind: "consumer", description: m.description || null, ...by, createdAt: now })
             .onConflictDoUpdate({ target: markets.name, set: { name: sql`excluded.name` } }).returning({ id: markets.id });
           ids.set(m.key, row!.id);
+          if (!known.has(row!.id)) made.add(row!.id);
         }
         const vals = out.apps.filter((a) => want.has(a.id) && a.m !== null).flatMap((a) => {
           const id = a.m! > 0 ? (known.has(a.m!) ? a.m! : null) : ids.get(a.m!) ?? null;
           return id === null ? [] : [{ appId: a.id, marketId: id, secondId: a.m2 && known.has(a.m2) && a.m2 !== id ? a.m2 : null, ...by, labeledAt: now }];
         });
-        if (vals.length) await tx.insert(appMarkets).values(vals).onConflictDoNothing();
+        if (wrong) for (const v of vals) {
+          const r = await tx.execute(sql`update app_markets set market_id = ${v.marketId}, second_id = ${v.secondId}, model = ${v.model}, labeled_at = now() where app_id = ${v.appId} and market_id <> ${v.marketId} returning 1`);
+          s.moved += (r as unknown as unknown[]).length;
+        } else if (vals.length) await tx.insert(appMarkets).values(vals).onConflictDoNothing();
         return { labeled: vals.length, created: ids.size };
       });
       s.labeled += n.labeled;
@@ -135,8 +192,5 @@ export async function runLabel(ctx: RunCtx) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, Math.max(1, batches.length)) }, worker));
-  const [left] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from (${unlabeled(ctx.cfg)}) x`);
-  s.left = left?.n ?? 0;
-  await recordStep(ctx, "label", started, s, ctx.stopped ? "partial" : "ok");
-  return s;
+  s.new_markets -= await dedupe(ctx, [...made]);
 }

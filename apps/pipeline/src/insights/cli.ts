@@ -8,7 +8,7 @@
  *                     [--max-calls 50] [--concurrency 3]
  *
  * 默认步骤（docs/market-method.md）：
- *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → markets 赛道汇总 → supply 近一年上架多少同类 → briefs 赛道简报
+ *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → describe 品牌名和一句话说明 → markets 赛道汇总 → supply 近一年上架多少同类 → briefs 赛道简报
  *   → events、checks、trends 机会事件的发现和复核（docs/opportunity-method.md，不调 AI，2026-12-28 第一次正式复核后决定去留）→ weekly 每周摘要
  *     [--max-searches 120 商店搜索最多几次] [--markets-top 150 查前几个赛道的供给] [--briefs-top 100 写前几个赛道的简报] [--markets 12,15 只写这几个赛道的简报] [--force-weekly 重新生成本周摘要并发送]
  * 要显式指定的旧步骤：extract、scenes、group、oppcards（[--opps 12,15]）、alerts（auto 每次都跑）
@@ -26,6 +26,7 @@ import { runGroup, runOppCards } from "./opps.ts";
 import { runTrends } from "./trends.ts";
 import { runAlerts } from "./alerts.ts";
 import { runWeekly } from "./weekly.ts";
+import { runDescribe } from "./describe.ts";
 import { runLabel } from "./label.ts";
 import { runMoney } from "./money.ts";
 import { runMarkets } from "./markets.ts";
@@ -37,8 +38,8 @@ import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
 // 按代码里的固定顺序执行，和这里写的先后一致
-const STEPS = ["devs", "label", "money", "markets", "supply", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
-const DEFAULT_STEPS = ["devs", "label", "money", "markets", "supply", "briefs", "events", "checks", "trends", "weekly"];
+const STEPS = ["devs", "label", "money", "describe", "markets", "supply", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
+const DEFAULT_STEPS = ["devs", "label", "money", "describe", "markets", "supply", "briefs", "events", "checks", "trends", "weekly"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -90,7 +91,7 @@ async function main() {
       const w = await pendingWork(db, cfg);
       // 没有待办也算跑通：竞品提醒和查待办都连上数据库了。不清零的话，零散几次失败中间隔着正常运行，也会被算成「连续 3 次」
       if (!w.any) { log("auto", "没有待办，这次不跑"); recordOutcome(true, ""); return; }
-      log("auto", [w.stale && "有新采的数据", w.unlabeled && `待归赛道的 App ${w.unlabeled}`, w.supply && `待查供给的赛道 ${w.supply}`, w.briefs && "赛道简报要更新", w.checks && `待复核 ${w.checks}`, w.weekly && "要生成本周摘要"].filter(Boolean).join("，"));
+      log("auto", [w.stale && "有新采的数据", w.unlabeled && `待归赛道的 App ${w.unlabeled}`, w.undescribed && `待写名字和说明的 App ${w.undescribed}`, w.supply && `待查供给的赛道 ${w.supply}`, w.briefs && "赛道简报要更新", w.checks && `待复核 ${w.checks}`, w.weekly && "要生成本周摘要"].filter(Boolean).join("，"));
       startWatchdog();
     }
 
@@ -129,6 +130,7 @@ async function main() {
       if (on("label") && !ctx.stopped) { use(modelFor("scenes")); await runLabel(ctx); }
       // 折算收入和汇总赛道只做算术，额度停下也照跑
       if (on("money")) await runMoney(ctx);
+      if (on("describe") && !ctx.stopped) { use(modelFor("scenes")); await runDescribe(ctx); }
       if (on("markets")) await runMarkets(ctx);
       if (on("supply") && !ctx.stopped) {
         use(modelFor("scenes"));

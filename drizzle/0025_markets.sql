@@ -2,6 +2,9 @@ CREATE TABLE "app_markets" (
 	"app_id" bigint PRIMARY KEY NOT NULL,
 	"market_id" bigint NOT NULL,
 	"second_id" bigint,
+	"brand" text,
+	"about" text,
+	"described_at" timestamp with time zone,
 	"provider" text NOT NULL,
 	"model" text NOT NULL,
 	"labeled_at" timestamp with time zone NOT NULL
@@ -18,9 +21,11 @@ CREATE TABLE "app_money" (
 	"best_rank" integer NOT NULL,
 	"days" integer NOT NULL,
 	"first_on" date NOT NULL,
+	"last_on" date NOT NULL,
 	"released" date,
 	"newcomer" boolean NOT NULL,
 	"series" integer[] NOT NULL,
+	"seen" boolean[] NOT NULL,
 	"as_of" date NOT NULL,
 	CONSTRAINT "app_money_app_id_country_pk" PRIMARY KEY("app_id","country")
 );

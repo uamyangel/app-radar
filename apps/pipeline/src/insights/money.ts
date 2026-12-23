@@ -3,7 +3,7 @@
  */
 import { appMoney } from "@app-radar/shared";
 import type { Cc } from "@app-radar/shared/markets";
-import { fitMoney, monthlyUsd, offChart, steady, type Snapshot } from "@app-radar/shared/money";
+import { dailyUsd, fitMoney, monthlyUsd, nowUsd, type Snapshot } from "@app-radar/shared/money";
 import { sql } from "@app-radar/shared/orm";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
@@ -36,16 +36,17 @@ export async function runMoney(ctx: RunCtx) {
     if (s.genreId === 0) overall.set(`${s.country}:${s.date}`, new Map(s.appIds.map((id, i) => [id, i + 1])));
     else (dates[s.country] ??= new Set()).add(s.date);
   }
-  type Acc = { cc: Cc; genre: number; id: number; at: Map<string, { usd: number; rank: number }> };
+  type Acc = { cc: Cc; genre: number; id: number; at: Map<string, number>; rank: Map<string, number> };
   const acc = new Map<string, Acc>();
   for (const s of snaps) {
     if (s.genreId === 0 || s.genreId === GAMES) continue;
     const o = overall.get(`${s.country}:${s.date}`);
     s.appIds.forEach((id, i) => {
       const k = `${id}:${s.country}`;
-      const a = acc.get(k) ?? { cc: s.country, genre: s.genreId, id, at: new Map() };
+      const a = acc.get(k) ?? { cc: s.country, genre: s.genreId, id, at: new Map(), rank: new Map() };
       a.genre = s.genreId; // 换过品类的以最新的为准
-      a.at.set(s.date, { usd: monthlyUsd(model, s.country, s.genreId, i + 1, o?.get(id) ?? null), rank: i + 1 });
+      a.at.set(s.date, monthlyUsd(model, s.country, s.genreId, i + 1, o?.get(id) ?? null));
+      a.rank.set(s.date, i + 1);
       acc.set(k, a);
     });
   }
@@ -54,20 +55,19 @@ export async function runMoney(ctx: RunCtx) {
   const rows = [...acc.values()].flatMap((a) => {
     const rel = info.get(a.id)?.released ?? null;
     const c = model.curves[`${a.cc}:${a.genre}`];
-    // 上架以后、采到了榜单的日子里，不在榜的按经验倍数补；上架前是 0，没采到是 -1
+    // 上架以后、采到了榜单的日子。上架前是 0，没采到是 -1
     const live = [...(dates[a.cc] ?? [])].filter((d) => a.at.has(d) || !(rel && d < rel)).sort();
-    const floor = c ? monthlyUsd(model, a.cc, a.genre, 100, null) : 0, mult = offChart(live.map((d) => a.at.has(d)));
-    const day = steady(live.map((d, i) => a.at.get(d)?.usd ?? floor * mult[i]!)), usd = new Map(live.map((d, i) => [d, day[i]!]));
+    const day = dailyUsd(live, a.at, c ? monthlyUsd(model, a.cc, a.genre, 100, null) : 0), usd = new Map(live.map((d, i) => [d, day[i]!]));
     const series = window.map((d) => (!dates[a.cc]?.has(d) ? -1 : usd.get(d) ?? 0));
     const part = (from: number, to: number) => avg(series.slice(DAYS - to, DAYS - from).filter((x) => x >= 0));
     const on = window.slice(-30).filter((d) => a.at.has(d));
     if (!on.length) return [];
-    const prevOn = window.slice(DAYS - 28, DAYS - 21).some((d) => a.at.has(d));
+    const prevOn = window.slice(DAYS - 28, DAYS - 21).some((d) => a.at.has(d)), seen = [...a.at.keys()].sort();
     return [{
       appId: a.id, country: a.cc, genreId: a.genre,
-      usd: Math.round(part(0, 7) ?? 0), usd30: Math.round(part(0, 30) ?? 0), usdPrev: prevOn ? Math.round(part(21, 28) ?? 0) : null,
-      rank: a.at.get(asOf)?.rank ?? null, bestRank: Math.min(...on.map((d) => a.at.get(d)!.rank)), days: on.length,
-      firstOn: [...a.at.keys()].sort()[0]!, released: rel, newcomer: false, series: series.map(Math.round), asOf,
+      usd: Math.round(nowUsd(live, a.at, day, asOf)), usd30: Math.round(part(0, 30) ?? 0), usdPrev: prevOn ? Math.round(part(21, 28) ?? 0) : null,
+      rank: a.rank.get(asOf) ?? null, bestRank: Math.min(...on.map((d) => a.rank.get(d)!)), days: on.length,
+      firstOn: seen[0]!, lastOn: seen.at(-1)!, released: rel, newcomer: false, series: series.map(Math.round), seen: window.map((d) => a.at.has(d)), asOf,
     }];
   });
 
@@ -83,7 +83,7 @@ export async function runMoney(ctx: RunCtx) {
     await tx.execute(sql`insert into insight_cache (key, value, computed_at) values ('money-model', ${JSON.stringify(model)}::jsonb, now())
       on conflict (key) do update set value = excluded.value, computed_at = excluded.computed_at`);
   });
-  const sum = (cc: string) => Math.round(rows.filter((r) => r.country === cc).reduce((n, r) => n + r.usd30, 0) / 1e6);
+  const sum = (cc: string) => Math.round(rows.filter((r) => r.country === cc).reduce((n, r) => n + r.usd, 0) / 1e6);
   log("money", `${asOf}：${rows.length} 行，新人 ${new Set(rows.filter((r) => r.newcomer).map((r) => r.appId)).size} 个；榜上月收入合计（百万美元）us ${sum("us")} jp ${sum("jp")} cn ${sum("cn")}`);
   await recordStep(ctx, "money", started, { rows: rows.length, asOf }, "ok");
 }

@@ -33,7 +33,7 @@ function AppItem({ r }: { r: FavoriteRow }) {
           {r.note && <span className="mt-1 block text-sm">{r.note}</span>}
         </span>
         <span className="tabular text-right">
-          {r.usd ? <><span className="block text-[17px] font-semibold">{fmtUsd(r.usd)}</span><span className="block text-sm"><Trend now={r.now ?? 0} prev={r.prev} /></span></> : <span className="text-sm text-ink-3">没上过畅销榜</span>}
+          {r.usd ? <><span className="block text-[17px] font-semibold">{fmtUsd(r.usd)}</span><span className="block text-sm"><Trend now={r.usd} prev={r.prev} /></span></> : <span className="text-sm text-ink-3">{r.last ? `${r.last.slice(5)}以后不在畅销榜` : "没上过畅销榜"}</span>}
         </span>
       </a>
     </li>

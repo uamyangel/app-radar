@@ -1,8 +1,7 @@
-import { ladder, PERIOD_ZH, type Period } from "@app-radar/shared/price";
+import { CURRENCY, ladder, money, PERIOD_ZH, type Period } from "@app-radar/shared/price";
 import { baits } from "@app-radar/shared/markets";
 import { useState } from "react";
 import type { Cc, MarketPlayer } from "../../functions/_lib/types.ts";
-import { shortName } from "../lib/money.ts";
 import { navigate } from "../lib/router.ts";
 import { iconAt, spread, useWidth } from "./bits.tsx";
 
@@ -14,14 +13,14 @@ const PERIODS: Period[] = ["week", "month", "year", "lifetime"];
 export function PriceStrip({ players }: { players: MarketPlayer[] }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [sel, setSel] = useState<string | null>(null);
-  const rows = PERIODS.map((p) => ({ p, xs: players.flatMap((a) => { const v = a.iapCc ? ladder(a.iap)[p] : undefined; return v ? [{ a, usd: v.price / PER_USD[a.iapCc!], text: v.text }] : []; }) })).filter((r) => r.xs.length >= 2);
-  if (!rows.length) return null;
+  const rows = PERIODS.map((p) => ({ p, xs: players.flatMap((a) => { const v = a.iapCc ? ladder(a.iap)[p] : undefined; return v ? [{ a, usd: v.price / PER_USD[a.iapCc!], text: money(v.price, CURRENCY[a.iapCc!]) }] : []; }) })).filter((r) => r.xs.length >= 3);
+  if (rows.reduce((n, r) => n + r.xs.length, 0) < 5) return null;
   const all = rows.flatMap((r) => r.xs.map((x) => x.usd)), lo = Math.min(...all) * 0.8, hi = Math.max(...all) * 1.25;
   const l = 44, rh = 60, h = rows.length * rh + 24;
   const sx = (v: number) => l + 14 + ((Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * (w - l - 40);
   const S = 24, fresh = (a: MarketPlayer) => a.indie && !baits(a.reviews);
   const at = new Map(rows.flatMap((r, i) => spread(r.xs.map((x) => ({ k: `${r.p}${x.a.id}`, x: sx(x.usd), y: i * rh + rh / 2, size: S })), { x0: l, x1: w, y0: i * rh + 1, y1: (i + 1) * rh - 1 }, 4)).map((x) => [x.k, x]));
-  const ticks = [1, 2, 5, 10, 20, 50, 100, 200, 500].filter((t) => t > lo && t < hi);
+  const ticks = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].filter((t) => t > lo && t < hi);
   const tip = rows.flatMap((r, i) => r.xs.map((x) => ({ ...x, k: `${r.p}${x.a.id}`, i }))).find((x) => x.k === sel);
   return (
     <div ref={ref} className="relative" style={{ minHeight: h }} onPointerLeave={() => setSel(null)}>
@@ -44,7 +43,7 @@ export function PriceStrip({ players }: { players: MarketPlayer[] }) {
           ))}
         </svg>
       )}
-      {tip && <div className="tabular pointer-events-none absolute z-10 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm shadow-lg" style={{ left: Math.min(Math.max(0, sx(tip.usd) - 60), Math.max(0, w - 200)), top: tip.i * rh + rh - 4 }}>{shortName(tip.a.name)} {tip.text}</div>}
+      {tip && <div className="tabular pointer-events-none absolute z-10 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm shadow-lg" style={{ left: Math.min(Math.max(0, sx(tip.usd) - 60), Math.max(0, w - 200)), top: tip.i * rh + rh - 4 }}>{tip.a.name}，{PERIOD_ZH[rows[tip.i]!.p]}{tip.text}</div>}
     </div>
   );
 }

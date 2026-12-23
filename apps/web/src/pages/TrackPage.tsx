@@ -4,7 +4,8 @@ import { Seg } from "../components/FilterBar.tsx";
 import { LineChart } from "../components/LineChart.tsx";
 import type { Filters } from "../lib/filters.ts";
 import { useApi } from "../lib/api.ts";
-import { fmtUsd, shortName } from "../lib/money.ts";
+import { chartNote, fmtUsd } from "../lib/money.ts";
+import { spotOf } from "@app-radar/shared/markets";
 import { navigate, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { Trend } from "../market/bits.tsx";
 import { FavoritesPage } from "./FavoritesPage.tsx";
@@ -57,35 +58,35 @@ function Followed() {
   return (
     <main className="mx-auto max-w-6xl px-4 pb-20">
       <ul className="divide-y divide-line">
-        {rows.map((r) => <FollowedMarket key={r.id} r={r} apps={fresh.data!.rows.filter((a) => a.market?.id === r.id && !a.bait)} from={from} />)}
+        {rows.map((r) => <FollowedMarket key={r.id} r={r} apps={fresh.data!.rows.filter((a) => a.market?.id === r.id && !a.bait)} from={from} asOf={fresh.data!.asOf!} />)}
       </ul>
       {rows.every((r) => r.rival) && <p className="mt-6 text-ink-3">打开一个赛道，点「关注」，它就会出现在这里。这个赛道来了新的赚钱新人，会发通知。</p>}
     </main>
   );
 }
 
-function FollowedMarket({ r, apps, from }: { r: MarketRow; apps: Newcomer[]; from: string }) {
-  const isNew = (a: Newcomer) => a.firstOn > from;
-  const shown = [...apps].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || b.now - a.now).slice(0, 5);
+function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[]; from: string; asOf: string }) {
+  const isNew = (a: Newcomer) => Object.values(a.by).every((x) => x.first > from);
+  const shown = [...apps].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || b.usdSum - a.usdSum).slice(0, 5).map((a) => ({ a, spot: spotOf(a.by, "all")! }));
   const top = Math.max(...r.daily!.map((d) => d.usd), 1);
   return (
     <li className="grid gap-x-10 gap-y-5 py-8 lg:grid-cols-[minmax(0,1fr)_26rem]">
       <div className="min-w-0">
         <a href={`/m/${r.id}`} onClick={onLinkClick} className="text-2xl font-semibold tracking-tight hover:underline">{r.name}</a>
         {r.mark?.note && <p className="mt-1">{r.mark.note}</p>}
-        <p className="tabular mt-1 text-ink-2">每月约{fmtUsd(r.total.now)}，新人拿走{fmtUsd(r.total.newUsd)}{r.total.prev !== null && <>，比三周前<Trend now={r.total.now} prev={r.total.prev} /></>}</p>
+        <p className="tabular mt-1 text-ink-2">每月约{fmtUsd(r.total.usd)}，新人拿走{fmtUsd(r.total.newUsd)}{r.total.prev !== null && <>，比三周前<Trend now={r.total.usd} prev={r.total.prev} /></>}</p>
         <div className="mt-3"><LineChart height={150} yDomain={[0, top * 1.1]} format={(v) => (v ? fmtUsd(v) : "0")} series={[
           { key: "all", label: "整个赛道", color: "var(--ink-3)", points: r.daily!.map((d) => ({ date: d.d, value: d.usd })) },
           { key: "new", label: "新人", color: "var(--new)", points: r.daily!.map((d) => ({ date: d.d, value: d.newUsd })) },
         ]} /></div>
       </div>
       <ul className="self-center">
-        {shown.map((a) => (
+        {shown.map(({ a, spot }) => (
           <li key={a.id}>
             <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="tabular grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 hover:bg-surface-2">
               <AppIcon url={a.icon} size={40} />
-              <span className="min-w-0"><span className="block truncate font-medium">{shortName(a.name)}</span><span className="block truncate text-sm text-ink-3">{isNew(a) ? "这周第一次进畅销榜" : a.subtitle}</span></span>
-              <span className="text-right"><span className="block font-medium">{fmtUsd(a.now)}</span><span className="block text-sm"><Trend now={a.now} prev={a.prev} /></span></span>
+              <span className="min-w-0"><span className="block truncate font-medium">{a.name}</span><span className="block truncate text-sm text-ink-3">{[isNew(a) ? "这周第一次进畅销榜" : chartNote(spot, asOf), a.about].filter(Boolean).join("，")}</span></span>
+              <span className="text-right"><span className="block font-medium">{fmtUsd(spot.usd)}</span><span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} /></span></span>
             </a>
           </li>
         ))}

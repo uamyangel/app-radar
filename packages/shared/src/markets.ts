@@ -14,8 +14,8 @@ export type Supply = {
 /** 扣费投诉集中：近 120 天至少 4 条一两星评论在说被扣费、被骗，并且占全部评论两成以上。这种 App 靠诱导订阅赚钱，不算进新人 */
 export const baits = (r: { n: number; charged: number } | undefined) => !!r && r.charged >= 4 && r.charged / r.n >= 0.2;
 
-/** 这周刚有第二家做成：第二名新人的月收入到了 5000 美元，一周前还不到现在的 45% */
-export const justTwo = (d: Pick<MarketData, "second">) => d.second.now >= 5000 && d.second.week <= d.second.now * 0.45;
+/** 这周刚有第二家做成：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45% */
+export const justTwo = (s: Pick<MarketSide, "second"> | undefined) => !!s?.second && s.second.usd >= 5000 && s.second.week <= s.second.usd * 0.45;
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */
 export function usdText(n: number): string {
@@ -35,24 +35,44 @@ export const EARN = 2000;
 export type Cc = "us" | "jp" | "cn";
 export const CCS: Cc[] = ["us", "jp", "cn"];
 
+/** 上榜不到这些天的，收入多半是补出来的 */
+export const THIN_DAYS = 8;
+
+/** App 名称去掉堆在后面的关键词：「水印相机-时间地点和工作水印,相机记录」→「水印相机」。没有整理过品牌名时用它 */
+export function shortName(name: string): string {
+  const s = name.split(/\s*[-–—:：|｜·•]\s+|\s+[-–—|｜·•]\s*|[:：|｜]|[-–—](?=[\u3040-\u30ff\u4e00-\u9fff])|,|，/)[0]!.trim();
+  return s.length >= 2 ? s : name;
+}
+
+/** 一个 App 在一个国家的位置 */
+export type Spot = {
+  /** 最近 7 天折合的月收入（美元）；7 天都没上榜是 0 */
+  usd: number;
+  /** 三周前的，那时不在榜是 null */
+  prev: number | null;
+  /** 近 30 天有几天在畅销榜前 100 */
+  days: number;
+  /** 最近一次在榜的日期 */
+  last: string;
+  /** 今天的品类畅销榜名次 */
+  rank: number | null;
+};
+
 /** 赛道里的一个 App */
 export type MarketApp = {
   id: number;
+  /** 品牌名；同一个赛道里重名的后面带开发者 */
   name: string;
+  /** 一句中文：给谁、做什么 */
+  about: string | null;
   icon: string | null;
   developer: string | null;
   genre: number | null;
   released: string | null;
-  /** 近 30 天折算的月收入（美元），按国家；没上过畅销榜的国家没有键 */
+  /** 月收入按国家，只列现在有收入的 */
   usd: Partial<Record<Cc, number>>;
   usdSum: number;
-  /** 最近 7 天折算的月收入、约三周前那 7 天的；用来看涨跌 */
-  now: number;
-  prev: number | null;
-  /** 近 30 天有几天在畅销榜前 100（上榜最多的那个国家）：天数少的，收入多半是补出来的 */
-  days: number;
-  /** 今天的品类畅销榜名次 */
-  rank: Partial<Record<Cc, number>>;
+  by: Partial<Record<Cc, Spot>>;
   ratings: number;
   price: number | null;
   currency: string | null;
@@ -64,33 +84,46 @@ export type MarketApp = {
   watch?: boolean;
 };
 
+/** 几个国家合起来看一个 App：钱相加，上榜天数取最多的那国 */
+export function spotOf(by: MarketApp["by"], scope: Cc | "all"): Spot | null {
+  if (scope !== "all") return by[scope] ?? null;
+  const xs = Object.values(by);
+  if (!xs.length) return null;
+  const main = xs.reduce((a, b) => (b.usd > a.usd || (b.usd === a.usd && b.last > a.last) ? b : a));
+  return {
+    usd: xs.reduce((n, x) => n + x.usd, 0), prev: xs.some((x) => x.prev !== null) ? xs.reduce((n, x) => n + (x.prev ?? 0), 0) : null,
+    days: main.days, last: main.last, rank: main.rank,
+  };
+}
+
+/** 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了 */
+export type Second = { cc: Cc; id: number; usd: number; prev: number | null; days: number; /** 一周前第二名的月收入 */ week: number };
+
 export type MarketSide = {
   usd: number;
+  /** 三周前；那时没有数据是 null */
+  prev: number | null;
   /** 新人（一年内上架的独立 App）每月拿到的，不含扣费投诉集中的；那些单独记在 baitUsd */
   newUsd: number;
   baitUsd: number;
+  /** 新人的钱里，有多少来自上榜不到 THIN_DAYS 天的 */
+  thinUsd: number;
   apps: number;
-  newApps: number;
-  /** 每月赚到 EARN 美元以上的新人数；赚得最多的三个新人各多少（第二个用来排序：成功能重复，不是孤例） */
+  /** 每月赚到 EARN 美元以上的新人数 */
   newEarn: number;
-  newTop: number[];
+  /** 第一名新人的月收入；第二名用来排序。三国合计时取第二名最高的那一国 */
+  first: number;
+  second: Second | null;
   /** 第 1、3、10 名的月收入 */
   top: number;
   p3: number | null;
   p10: number | null;
-  /** 新人收入的中位数 */
-  newMedian: number | null;
-  /** 最近 7 天对约三周前 */
-  now: number;
-  prev: number | null;
 };
 
 export type MarketData = {
-  /** 第二名新人最近 7 天折成的月收入，和再往前 7 天的：看这周有没有第二家刚做成 */
-  second: { now: number; week: number };
   total: MarketSide;
   by: Partial<Record<Cc, MarketSide>>;
-  /** 按月收入从高到低，最多 80 个，新人一定在里面 */
+  /** 按月收入从高到低，最多 80 个，新人一定在里面；最近掉出畅销榜的排在后面 */
   apps: MarketApp[];
   /** 每天的月化收入（三国合计）：全部、新人 */
   daily: { d: string; usd: number; newUsd: number }[];
@@ -100,10 +133,14 @@ export type MarketData = {
 export type Brief = {
   /** 一句话：这个赛道最值得知道的一件事 */
   headline: string;
+  /** 同上，只说一个国家的；那里没有新人就没有 */
+  by?: Partial<Record<Cc, string>>;
   /** 谁在付钱、什么时候付 */
   payer: string;
   /** 新人各自靠什么：和老产品不一样的那一点 */
   newcomers: { id: number; angle: string }[];
+  /** 新人的用户从哪来，只写评论里有人说过的 */
+  source?: { text: string; quotes: { id: string; zh?: string | null }[] } | null;
   /** 用户在抱怨什么，引用评论 id；原文不是中文的带译文 */
   gap: { text: string; quotes: { id: string; zh?: string | null }[] }[];
   pricing: string;

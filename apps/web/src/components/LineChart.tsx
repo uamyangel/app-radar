@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-export type Series = { key: string; label: string; color: string; points: { date: string; value: number }[] };
+/** est：那天的数是补出来的，画成虚线 */
+export type Series = { key: string; label: string; color: string; points: { date: string; value: number; est?: boolean }[] };
 
 type Props = {
   series: Series[];
@@ -9,14 +10,16 @@ type Props = {
   format?: (v: number) => string;
   height?: number;
   emptyText?: string;
+  /** 时间轴从哪天到哪天：上下两张图要对得上时给同一个范围 */
+  range?: [string, string];
 };
 
 const M = { top: 10, right: 20, bottom: 24, left: 54 };
 const DAY = 86_400_000;
 
 /** 从最早到最晚，按天补齐的日期轴（缺的日期 = 当天不在榜，线在这里断开） */
-function dayRange(series: Series[]): string[] {
-  const all = series.flatMap((s) => s.points.map((p) => p.date)).sort();
+function dayRange(series: Series[], range?: [string, string]): string[] {
+  const all = range ?? series.flatMap((s) => s.points.map((p) => p.date)).sort();
   if (all.length === 0) return [];
   const out: string[] = [];
   for (let t = Date.parse(all[0]!); t <= Date.parse(all.at(-1)!); t += DAY) out.push(new Date(t).toISOString().slice(0, 10));
@@ -33,7 +36,18 @@ function niceTicks(lo: number, hi: number, n = 4): number[] {
   return out;
 }
 
-export function LineChart({ series, invert = false, yDomain, format = String, height = 220, emptyText = "暂无数据" }: Props) {
+/** 一段连续的日子再切成实测和估的两种；连着估的那天的线段都算估的 */
+function runs(seg: number[], est: (i: number) => boolean): { est: boolean; at: number[] }[] {
+  const out: { est: boolean; at: number[] }[] = [];
+  for (let k = 1; k < seg.length; k++) {
+    const e = est(seg[k]!) || est(seg[k - 1]!), last = out.at(-1);
+    if (last && last.est === e) last.at.push(seg[k]!);
+    else out.push({ est: e, at: [seg[k - 1]!, seg[k]!] });
+  }
+  return out;
+}
+
+export function LineChart({ series, invert = false, yDomain, format = String, height = 220, emptyText = "暂无数据", range }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
@@ -46,11 +60,12 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
     return () => ro.disconnect();
   }, []);
 
-  const dates = useMemo(() => dayRange(series), [series]);
+  const dates = useMemo(() => dayRange(series, range), [series, range?.[0], range?.[1]]);
   const lookup = useMemo(() => series.map((s) => new Map(s.points.map((p) => [p.date, p.value]))), [series]);
+  const est = useMemo(() => series.map((s) => new Set(s.points.filter((p) => p.est).map((p) => p.date))), [series]);
   const values = series.flatMap((s) => s.points.map((p) => p.value));
 
-  if (dates.length === 0) {
+  if (dates.length === 0 || values.length === 0) {
     return <div className="flex h-24 items-center justify-center rounded-lg border border-dashed border-line text-sm text-ink-3">{emptyText}</div>;
   }
 
@@ -64,7 +79,8 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
   const ih = height - M.top - M.bottom;
   const x = (i: number) => M.left + (dates.length === 1 ? iw / 2 : (i / (dates.length - 1)) * iw);
   const y = (v: number) => M.top + (invert ? (v - lo) / (hi - lo) : (hi - v) / (hi - lo)) * ih;
-  const ticks = niceTicks(lo, hi).filter((t) => t >= lo && t <= hi && (!invert || t >= 1));
+  const fit = (n: number) => niceTicks(lo, hi, n).filter((t) => t >= lo && t <= hi && (!invert || t >= 1));
+  const ticks = [4, 6, 9].map(fit).find((t) => t.length >= 2) ?? [Number(lo.toFixed(2)), Number(hi.toFixed(2))];
   const xTickEvery = Math.max(1, Math.ceil(dates.length / Math.max(2, Math.floor(iw / 70))));
   const showAllDots = dates.length <= 14;
 
@@ -118,15 +134,16 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
           )}
           {series.map((s, si) => (
             <g key={s.key}>
-              {segments[si]!.filter((seg) => seg.length > 1).map((seg, k) => (
+              {segments[si]!.filter((seg) => seg.length > 1).flatMap((seg) => runs(seg, (i) => est[si]!.has(dates[i]!))).map((r, k) => (
                 <polyline
                   key={k}
                   fill="none"
                   stroke={s.color}
-                  strokeWidth={2}
+                  strokeWidth={r.est ? 1.5 : 2}
+                  strokeDasharray={r.est ? "2 4" : undefined}
                   strokeLinejoin="round"
                   strokeLinecap="round"
-                  points={seg.map((i) => `${x(i)},${y(lookup[si]!.get(dates[i]!)!)}`).join(" ")}
+                  points={r.at.map((i) => `${x(i)},${y(lookup[si]!.get(dates[i]!)!)}`).join(" ")}
                 />
               ))}
               {/* 孤立的点（前后都不在榜）或数据很少时画点，否则看不见 */}
@@ -169,7 +186,7 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
                     <span className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />
                     {s.label}
                   </span>
-                  <span className="tabular text-ink">{v === undefined ? "未上榜" : format(v)}</span>
+                  <span className="tabular text-ink">{v === undefined ? "不在榜" : `${format(v)}${est[si]!.has(dates[hover]!) ? "（不在榜，估的）" : ""}`}</span>
                 </div>
               );
             })}

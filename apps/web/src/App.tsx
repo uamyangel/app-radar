@@ -21,7 +21,8 @@ function legacyRedirect(path: string, search: string): string | null {
   if (path === "/" && (p.has("genre") || p.has("chart"))) return `/charts${search}`;
   if (path.startsWith("/watch")) return `/track?tab=watch${p.get("country") ? `&country=${p.get("country")}` : ""}`;
   if (path.startsWith("/favorites")) return `/track?tab=${p.get("tab") === "reviews" ? "reviews" : "apps"}${p.get("country") ? `&country=${p.get("country")}` : ""}`;
-  if (path.startsWith("/leads") || path.startsWith("/mechanisms") || (path.startsWith("/opps") && !p.has("ids"))) return "/";
+  // 其余认不出的地址（旧的 /week、/leads、/mechanisms，或者打错的）回首页
+  if (path !== "/" && !/^\/(m|app)\/\d+\/?$/.test(path) && !/^\/(new|track|charts)\/?$/.test(path) && !(path.startsWith("/opps") && p.has("ids"))) return "/";
   return null;
 }
 
@@ -39,7 +40,7 @@ export function App() {
   const body = appId || tab === "track" || tab === "charts" || tab === "none"
     ? meta.error ? <div className="mx-auto max-w-xl p-6"><ErrorBox msg={`加载失败：${meta.error}`} /></div>
       : !meta.data ? <div className="p-6 text-sm text-ink-3">加载中…</div>
-        : appId ? <AppPage meta={meta.data} appId={Number(appId)} country={filters.country} onCountry={(cc) => setFilters({ country: cc })} />
+        : appId ? <AppPage key={appId} meta={meta.data} appId={Number(appId)} country={filters.country} onCountry={(cc) => setFilters({ country: cc })} />
           : tab === "track" ? <TrackPage meta={meta.data} filters={filters} setFilters={setFilters} search={search} />
             : tab === "charts" ? <><FilterBar meta={meta.data} filters={filters} onChange={setFilters} /><CategoryPage meta={meta.data} filters={filters} setFilters={setFilters} /></>
               : <OpportunitiesPage search={search} />

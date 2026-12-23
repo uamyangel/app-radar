@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { monthlyUsd, offChart, OVERALL, steady, type MoneyModel } from "./money.ts";
+import { dailyUsd, monthlyUsd, nowUsd, offChart, OVERALL, steady, type MoneyModel } from "./money.ts";
 
 const model: MoneyModel = { curves: { "us:6023": { usd10: 100_000, beta: 1, cut: 80, links: 5, jitter: null }, "us:6008": { usd10: 90_000_000, beta: 1, cut: 200, links: 5, jitter: null } } };
 
@@ -26,4 +26,27 @@ test("单日跳动滤掉，连着几天的变化留下", () => {
   assert.deepEqual(steady([4, 4, 15, 4, 4]), [4, 4, 4, 4, 4]);
   assert.deepEqual(steady([1, 1, 9, 9, 9]), [1, 1, 9, 9, 9]);
   assert.deepEqual(steady([7]), [7]);
+});
+
+const days = Array.from({ length: 30 }, (_, i) => new Date(Date.parse("2026-11-24") + i * 86_400_000).toISOString().slice(0, 10));
+const line = (on: number[], v = 10_000) => { const at = new Map(on.map((i) => [days[i]!, v])), usd = dailyUsd(days, at, 1000); return { usd, now: nowUsd(days, at, usd, days[29]!) }; };
+
+test("现在赚多少：第一次上榜之前不算，掉出去七天内按榜尾补，更久算没有收入", () => {
+  const all = line([...Array(30).keys()]);
+  assert.equal(all.now, 10_000);
+  // 昨天才第一次上榜：只平均这两天，不被之前的 0 拉低
+  assert.equal(line([28, 29]).now, 10_000);
+  // 三天前掉出去：补的是榜尾的钱，比在榜时低
+  const off = line([...Array(27).keys()]);
+  assert.ok(off.now > 0 && off.now < 7000 && off.usd[29]! < 1000);
+  // 十天前掉出去：退出
+  const gone = line([...Array(20).keys()]);
+  assert.equal(gone.now, 0);
+  assert.equal(gone.usd[29], 0);
+});
+
+test("收入和走势在同一天归零：正好七天不在榜，两边都是 0；差一天都还有", () => {
+  const seven = line([...Array(23).keys()]), six = line([...Array(24).keys()]);
+  assert.deepEqual([seven.now, seven.usd[29]], [0, 0]);
+  assert.ok(six.now > 0 && six.usd[29]! > 0);
 });

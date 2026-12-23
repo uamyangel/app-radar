@@ -660,6 +660,9 @@ export const appMarkets = pgTable("app_markets", {
   appId: id64("app_id").primaryKey(),
   marketId: id64("market_id").notNull(),
   secondId: id64("second_id"),
+  brand: text("brand"), // 用户平时怎么叫它；商店里的全名常常堆满关键词
+  about: text("about"), // 一句中文：给谁、做什么
+  describedAt: ts("described_at"),
   provider: text("provider").notNull(),
   model: text("model").notNull(),
   labeledAt: ts("labeled_at").notNull(),
@@ -670,16 +673,18 @@ export const appMoney = pgTable("app_money", {
   appId: id64("app_id").notNull(),
   country: text("country").notNull(),
   genreId: integer("genre_id").notNull(), // 在哪个品类畅销榜上
-  usd: integer("usd").notNull(), // 近 7 天折算的月收入（美元，Apple 抽成前）；掉出榜的日子按第 100 名的一半算，上架前按 0 算
-  usd30: integer("usd_30").notNull(), // 近 30 天
+  usd: integer("usd").notNull(), // 近 7 天折算的月收入（美元，Apple 抽成前），全站只用这个数；7 天都没上榜是 0
+  usd30: integer("usd_30").notNull(), // 近 30 天的平均：只用来判断开发者有没有别的大收入产品，不上页面
   usdPrev: integer("usd_prev"), // 21–28 天前那 7 天；那时一天都没上榜为 null
   rank: integer("rank"), // 最新一天的品类畅销榜名次，不在榜为 null
   bestRank: integer("best_rank").notNull(),
   days: integer("days").notNull(), // 近 30 天在榜天数
   firstOn: date("first_on").notNull(), // 我们第一次在畅销榜上看到它（采集从 2026-11-20 开始）
+  lastOn: date("last_on").notNull(), // 最近一次在榜
   released: date("released"), // 三国里最早的上架日
   newcomer: boolean("newcomer").notNull(), // 一年内上架，而且开发者没有别的老产品在赚大钱
   series: integer("series").array().notNull(), // 每天的月化收入，最后一个是 as_of 当天，往前 35 天；那天没采到为 -1
+  seen: boolean("seen").array().notNull(), // 对应 series：那天在榜是 true；false 的日子，收入是补出来的（或者是 0）
   asOf: date("as_of").notNull(),
 }, (t) => [primaryKey({ columns: [t.appId, t.country] })]);
 

@@ -31,6 +31,8 @@ export type ChartsResp = { date: string | null; historyDays: number; rows: Chart
 
 export type AppBasic = { appId: number; country: string; name: string; developer: string | null; iconUrl: string | null };
 export type AppResp = {
+  /** 用户平时怎么叫它，一句中文说它做什么（describe 步骤写的，没整理过的用商店名去掉关键词） */
+  brand: string | null; about: string | null;
   /** 这个国家/地区有没有该 App 的数据；没有时用 other 显示名字，并列出有数据的国家 */
   availableIn: string[];
   other: AppBasic | null;
@@ -43,8 +45,8 @@ export type AppResp = {
     /** 商店页才有：副标题、App 内购买项目（只抓机会相关的 App 和追踪名单） */
     subtitle: string | null; iap: Iap[] | null; storeCheckedOn: string | null;
   };
-  /** 每个国家估算的月收入；series 是最近 35 天，每天一个数，-1 是那天没采到 */
-  money: { cc: Cc; usd30: number; now: number; prev: number | null; series: number[]; days: number; asOf: string; newcomer: boolean }[];
+  /** 每个国家估算的月收入；series 是最近 35 天，每天一个数，-1 是那天没采到；seen 是那天在不在榜 */
+  money: { cc: Cc; usd: number; prev: number | null; series: number[]; seen: boolean[]; days: number; last: string; asOf: string; newcomer: boolean }[];
   market: { id: number; name: string; kind: string } | null;
   /** 赛道简报里写的：它和老产品不一样在哪 */
   angle: string | null;
@@ -65,7 +67,7 @@ export type Review = {
 };
 export type ReviewsResp = { reviews: Review[]; hasMore: boolean };
 
-export type SearchResp = { markets: { id: number; name: string; usd: number }[]; apps: { id: number; cc: string; name: string; developer: string | null; icon: string | null; usd: number | null }[] };
+export type SearchResp = { markets: { id: number; name: string; usd: number }[]; apps: { id: number; cc: string; name: string; developer: string | null; about: string | null; icon: string | null; usd: number | null }[] };
 
 
 /** 你对一张卡片的标注 */
@@ -103,7 +105,7 @@ export type FavoriteResp = { favorite: Favorite | null };
 export type FavoriteRow = {
   appId: number; country: string; name: string | null; developer: string | null; iconUrl: string | null; subtitle: string | null; note: string | null; createdAt: string;
   /** 三国合计估算的月收入；从来没上过畅销榜是 null */
-  usd: number | null; now: number | null; prev: number | null; market: { id: number; name: string } | null;
+  usd: number | null; prev: number | null; last: string | null; market: { id: number; name: string } | null;
 };
 export type FavoriteReviewRow = {
   reviewId: string; note: string | null; createdAt: string;
@@ -127,7 +129,7 @@ export type WatchApp = {
   /** 评分增量和实际相隔天数（基准是 7 天前，没有就用最早有记录的一天） */
   ratingsAdded: number | null; addedDays: number | null;
   bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; had7d: boolean; reviews7d: number;
-  usd30: number | null; now: number | null; prev: number | null; series: number[] | null;
+  about: string | null; usd: number | null; prev: number | null; days: number | null; last: string | null;
 };
 export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;
@@ -136,21 +138,19 @@ export type WatchFeedItem = {
 export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; /** 名单里的 App 最集中的赛道 */ market: { id: number; name: string } | null };
 
 // ───────── 赛道 ─────────
-import type { Brief, Cc, MarketApp as MApp, MarketData, MarketSide, MarkKind, Supply } from "@app-radar/shared/markets";
-export type { Brief, Cc, MarketData, MarketSide, MarkKind, Supply } from "@app-radar/shared/markets";
+import type { Brief, Cc, MarketApp as MApp, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
+export type { Brief, Cc, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
 export type MarketMark = { mark: MarkKind; note: string | null } | null;
 export type MiniApp = { id: number; name: string; icon: string | null; usd: Partial<Record<Cc, number>>; usdSum: number };
 /** 近一年上架的同类有多少个（商店搜索数出来的） */
 export type Tried = Partial<Record<Cc | "all", { n: number; capped: boolean }>>;
 export type MarketRow = {
-  id: number; name: string; kind: string; desc: string | null; headline: string | null;
+  id: number; name: string; kind: string; desc: string | null; headline: string | null; /** 只说一个国家的那句 */ heads: NonNullable<Brief["by"]>;
   total: MarketSide; by: Partial<Record<Cc, MarketSide>>;
   /** 赚得最多的几个新人，不含扣费投诉集中的 */
   fresh: MiniApp[];
   tried: Tried;
   mark: MarketMark; rival: boolean;
-  /** 这周第二名新人刚冒出来：现在和一周前折成的月收入 */
-  second: { now: number; week: number } | null;
   /** 整个赛道每天折成的月收入，只有关注的和竞品所在的赛道才带 */
   daily: MarketData["daily"] | null;
 };
@@ -160,7 +160,7 @@ export type MarketsResp = {
   rows: MarketRow[];
 };
 export type MarketPlayer = MApp & {
-  subtitle: string | null; iap: Iap[] | null; iapCc: Cc | null; shots: string[]; url: string | null; cc: Cc; about: string | null; ratingAvg: number | null;
+  subtitle: string | null; iap: Iap[] | null; iapCc: Cc | null; shots: string[]; url: string | null; cc: Cc; ratingAvg: number | null;
 };
 export type MarketQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; country: string };
 export type MarketResp = {
@@ -168,14 +168,14 @@ export type MarketResp = {
   data: MarketData; tried: Tried; supply: Partial<Record<Cc, Supply & { checkedOn: string }>>;
   players: MarketPlayer[];
   brief: Brief | null; briefAt: string | null; quotes: MarketQuote[];
-  mark: MarketMark; opps: { id: number; title: string }[];
+  mark: MarketMark; rival: boolean; opps: { id: number; title: string }[];
   next: { id: number; name: string } | null;
 };
 export type Newcomer = {
-  id: number; cc: Cc; name: string; icon: string | null; developer: string | null; subtitle: string | null; released: string | null; firstOn: string;
-  usd: Partial<Record<Cc, number>>; usdSum: number; now: number; prev: number | null; days: number; spark: number[];
+  id: number; cc: Cc; name: string; icon: string | null; developer: string | null; about: string | null; released: string | null;
+  usdSum: number; by: Partial<Record<Cc, Spot & { first: string; series: number[]; seen: boolean[] }>>;
   /** 近 120 天的评论里，在说被扣费、被骗的；够多才有 */
   bait: { n: number; charged: number } | null;
-  market: { id: number; name: string; kind: string } | null; shots: string[]; iap: Iap[] | null; price: number | null; currency: string | null; rank: Partial<Record<Cc, number>>;
+  market: { id: number; name: string; kind: string } | null; shots: string[]; iap: Iap[] | null; iapCc: Cc | null; price: number | null; currency: string | null;
 };
 export type NewcomersResp = { asOf: string | null; since: string | null; rows: Newcomer[] };

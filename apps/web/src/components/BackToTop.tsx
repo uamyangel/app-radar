@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 
-/** 回到顶部：滚过一屏半才出现，固定在右下角（避开 iPhone 底部的手势条） */
+/** 回到顶部：滚过一屏半、开始往回滚才出现，往下看的时候不挡右边的数字；固定在右下角（避开 iPhone 底部的手势条） */
 export function BackToTop() {
   const [show, setShow] = useState(false);
   useEffect(() => {
-    const on = () => setShow(window.scrollY > window.innerHeight * 1.5);
-    on();
+    let last = window.scrollY;
+    const on = () => {
+      const y = window.scrollY;
+      if (y <= window.innerHeight * 1.5 || y > last + 4) setShow(false);
+      else if (y < last - 4) setShow(true);
+      last = y;
+    };
     window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
   }, []);

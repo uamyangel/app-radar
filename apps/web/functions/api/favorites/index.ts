@@ -12,12 +12,13 @@ const iso = (col: ReturnType<typeof sql>) => sql`to_char(${col} at time zone 'UT
 /** 收藏的 App 和评论，最近收藏的在前 */
 export const onRequestGet = api(z.object({}), async (_q, db): Promise<FavoritesResp> => {
   const rows = await db.execute<FavoriteRow>(sql`
-    select f.app_id::float8 "appId", coalesce(a.country, f.country) country, f.note, ${iso(sql`f.created_at`)} "createdAt", a.name, a.developer, a.icon_url "iconUrl",
-      coalesce(a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) subtitle,
-      m.usd, m.now, m.prev, (select json_build_object('id', k.id, 'name', k.name) from app_markets x join markets k on k.id = x.market_id where x.app_id = f.app_id and k.kind not in ('company', 'other')) market
+    select f.app_id::float8 "appId", coalesce(a.country, f.country) country, f.note, ${iso(sql`f.created_at`)} "createdAt", coalesce(am.brand, a.name) "name", a.developer, a.icon_url "iconUrl",
+      coalesce(am.about, a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) subtitle,
+      m.usd, m.prev, m.last, (select json_build_object('id', k.id, 'name', k.name) from app_markets x join markets k on k.id = x.market_id where x.app_id = f.app_id and k.kind not in ('company', 'other')) market
     from favorites f
     left join lateral (select * from apps where app_id = f.app_id order by (country = f.country) desc limit 1) a on true
-    left join lateral (select sum(usd_30)::float8 usd, sum(usd)::float8 now, sum(usd_prev)::float8 prev from app_money where app_id = f.app_id) m on true
+    left join app_markets am on am.app_id = f.app_id
+    left join lateral (select sum(usd)::float8 usd, sum(usd_prev)::float8 prev, max(last_on)::text last from app_money where app_id = f.app_id) m on true
     order by f.created_at desc`);
   const reviews = await db.execute<FavoriteReviewRow>(sql`
     select f.review_id "reviewId", f.note, ${iso(sql`f.created_at`)} "createdAt",

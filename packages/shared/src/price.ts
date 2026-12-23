@@ -18,3 +18,23 @@ export function ladder(iap: IapItem[] | null | undefined): Partial<Record<Period
   for (const x of iap ?? []) { const p = x.price > 0 ? periodOf(x.name) : null; if (p) by.set(p, [...(by.get(p) ?? []), x]); }
   return Object.fromEntries([...by].map(([p, xs]) => { const s = xs.sort((a, b) => a.price - b.price); const m = s[Math.floor((s.length - 1) / 2)]!; return [p, { price: m.price, text: m.priceText }]; }));
 }
+
+/** 价格写法：人民币 ¥8，日元 1,100日元（两种都写 ¥ 会看混），美元 $9.99。整数不带 .00 */
+export function money(price: number, currency: string | null): string {
+  const n = price.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(price) ? 0 : 2, maximumFractionDigits: 2 });
+  return currency === "JPY" ? `${n}日元` : currency === "CNY" ? `¥${n}` : currency === "USD" ? `$${n}` : `${n} ${currency ?? ""}`.trim();
+}
+export const CURRENCY = { us: "USD", jp: "JPY", cn: "CNY" } as const;
+
+/**
+ * 一行写清怎么收费：下载价、周月季年买断；认不出周期的内购只写最低的一个。
+ * 内购常常同时有订阅和加量包，漏了哪样都会看错它靠什么赚钱
+ */
+export function priceLine(x: { iap: IapItem[] | null | undefined; iapCc: keyof typeof CURRENCY | null; price: number | null; currency: string | null }): string {
+  const cur = x.iapCc ? CURRENCY[x.iapCc] : x.currency, l = ladder(x.iap), parts: string[] = [];
+  if (x.price) parts.push(`下载${money(x.price, x.currency)}`);
+  for (const p of ["week", "month", "quarter", "year", "lifetime"] as Period[]) if (l[p]) parts.push(`${PERIOD_ZH[p]}${money(l[p]!.price, cur)}`);
+  const other = (x.iap ?? []).filter((i) => i.price > 0 && !periodOf(i.name)).map((i) => i.price);
+  if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${money(Math.min(...other), cur)}${other.length > 1 ? "起" : ""}`);
+  return parts.join("，");
+}

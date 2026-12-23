@@ -24,7 +24,7 @@ export function SearchBox() {
         (r) => {
           if (!alive) return;
           setRes([...r.markets.map((m): Hit => ({ to: `/m/${m.id}`, key: `m${m.id}`, name: m.name, sub: "赛道", usd: m.usd, icon: undefined })),
-            ...r.apps.map((a): Hit => ({ to: `/app/${a.id}?country=${a.cc}`, key: `a${a.id}`, name: a.name, sub: a.developer ?? "", usd: a.usd, icon: a.icon }))]);
+            ...r.apps.map((a): Hit => ({ to: `/app/${a.id}?country=${a.cc}`, key: `a${a.id}`, name: a.name, sub: a.about ?? a.developer ?? "", usd: a.usd, icon: a.icon }))]);
           setActive(0); setOpen(true);
         },
         () => alive && setRes([]),

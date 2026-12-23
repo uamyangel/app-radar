@@ -20,7 +20,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
   const ids = sql`${`{${q.ids.join(",")}}`}::bigint[]`;
   const apps = await db.execute<WatchApp>(sql`
     with d as (select max(snapshot_date) d from chart_snapshots where country = ${q.country})
-    select a.app_id::float8 "appId", a.name, a.developer, a.icon_url "iconUrl", a.price::float8 price, a.currency,
+    select a.app_id::float8 "appId", coalesce(am.brand, a.name) "name", am.about, a.developer, a.icon_url "iconUrl", a.price::float8 price, a.currency,
       a.rating_avg::float8 "ratingAvg", a.rating_count "ratingCount", ${iso(sql`a.release_date`)} "releaseDate",
       a.version, ${iso(sql`a.version_date`)} "versionDate",
       -- 评分增量：和 7 天前比（缺数据最多往前找到 14 天前；追踪不满 7 天的用最早一天），附上实际相隔天数
@@ -29,8 +29,9 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       r.rank "bestRank", r.genre_id "bestGenreId", r.chart_type "bestChart",
       r7.rank "rank7d", r7.snapshot_date is not null "had7d",
       (select count(*)::int from reviews v where v.app_id = a.app_id and v.country = a.country and v.reviewed_at > now() - interval '7 days') "reviews7d",
-      mo.usd_30 usd30, mo.usd now, mo.usd_prev prev, mo.series
+      mo.usd, mo.usd_prev prev, mo.days, mo.last_on::text last
     from apps a cross join d
+    left join app_markets am on am.app_id = a.app_id
     left join app_money mo on mo.app_id = a.app_id and mo.country = a.country
     left join lateral (
       select rating_count, snapshot_date from app_rating_daily x
@@ -54,7 +55,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       order by snapshot_date desc limit 1
     ) r7 on true
     where a.country = ${q.country} and a.app_id = any(${ids})
-    order by mo.usd_30 desc nulls last, "ratingsAdded" desc nulls last, a.rating_count desc nulls last`);
+    order by mo.usd desc nulls last, "ratingsAdded" desc nulls last, a.rating_count desc nulls last`);
   const feed = await db.execute<WatchFeedItem>(sql`
     select * from (
       select 'version' kind, v.app_id::float8 "appId", ${iso(sql`v.version_date`)} at, v.version, v.release_notes text,

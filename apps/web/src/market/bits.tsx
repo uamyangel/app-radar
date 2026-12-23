@@ -7,15 +7,17 @@ import { navigate } from "../lib/router.ts";
 
 export type Scope = Cc | "all";
 export const SCOPES: Scope[] = ["all", "us", "jp", "cn"];
+/** 筛选、排序、展开多少都放在地址里：刷新、返回、发链接都还在 */
+export function setParam(key: string, value: string | null) {
+  const p = new URLSearchParams(location.search);
+  if (value === null) p.delete(key); else p.set(key, value);
+  navigate(location.pathname + (p.size ? `?${p}` : ""), { replace: true });
+}
 export const scopeOf = (search: string): Scope => { const v = new URLSearchParams(search).get("cc") as Scope; return SCOPES.includes(v) ? v : "all"; };
 
-/** 看三国合计还是某一国：放在地址里，刷新、返回、发链接都还在 */
+/** 看三国合计还是某一国 */
 export function ScopeTabs({ value, available }: { value: Scope; available?: Scope[] }) {
-  const go = (cc: Scope) => {
-    const p = new URLSearchParams(location.search);
-    if (cc === "all") p.delete("cc"); else p.set("cc", cc);
-    navigate(location.pathname + (p.size ? `?${p}` : ""), { replace: true });
-  };
+  const go = (cc: Scope) => setParam("cc", cc === "all" ? null : cc);
   return (
     <div className="inline-flex rounded-lg bg-surface-2 p-0.5 text-sm" role="radiogroup" aria-label="国家">
       {SCOPES.filter((c) => c === "all" || !available || available.includes(c)).map((c) => (
@@ -30,7 +32,7 @@ export function ScopeTabs({ value, available }: { value: Scope; available?: Scop
 export function ShareBar({ side, height = 8, className = "" }: { side: Pick<MarketSide, "usd" | "newUsd" | "baitUsd">; height?: number; className?: string }) {
   const p = side.usd ? Math.min(100, (100 * side.newUsd) / side.usd) : 0, b = side.usd ? Math.min(100 - p, (100 * side.baitUsd) / side.usd) : 0;
   return (
-    <div className={`flex w-full overflow-hidden rounded-full bg-mute/60 ${className}`} style={{ height }} role="img" aria-label={`新人占${Math.round(p)}%${b >= 1 ? `，扣费投诉集中的新人另占${Math.round(b)}%` : ""}`}>
+    <div className={`${className.includes("hidden") ? "" : "flex"} w-full overflow-hidden rounded-full bg-mute/60 ${className}`} style={{ height }} role="img" aria-label={`新人占${Math.round(p)}%${b >= 1 ? `，扣费投诉集中的新人另占${Math.round(b)}%` : ""}`}>
       <div className="grow-in h-full shrink-0 bg-new" style={{ width: `${Math.max(p, p > 0 ? 1.5 : 0)}%` }} />
       {b >= 1 && <div className="hatch h-full shrink-0" style={{ width: `${b}%` }} />}
     </div>
@@ -47,14 +49,19 @@ export function Trend({ now, prev, className = "", dash = false }: { now: number
   return <span className={`${t.dir === 0 ? "text-ink-3" : "text-ink"} ${className}`}>{t.dir !== 0 && <span aria-hidden="true" className="mr-0.5 text-[0.75em]">{t.dir > 0 ? "▲" : "▼"}</span>}{t.text}</span>;
 }
 
-export function Spark({ data, w = 72, h = 24 }: { data: number[]; w?: number; h?: number }) {
+/** 小走势。seen：那天在不在榜，不在榜的日子收入是补的，画成浅色 */
+export function Spark({ data, seen, w = 72, h = 24, color = "var(--new)" }: { data: number[]; seen?: boolean[]; w?: number; h?: number; color?: string }) {
   const max = Math.max(...data, 1);
   const x = (i: number) => (i * (w - 4)) / Math.max(1, data.length - 1) + 2, y = (v: number) => h - 3 - (v / max) * (h - 6);
-  const d = data.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const at = (v: number, i: number) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+  const d = data.map((v, i) => `${i ? "L" : "M"}${at(v, i)}`).join("");
+  const solid = seen ? data.map((v, i) => (i && seen[i] && seen[i - 1] ? `M${at(data[i - 1]!, i - 1)}L${at(v, i)}` : "")).join("") : d;
+  const on = !seen || !!seen[data.length - 1];
   return (
     <svg width={w} height={h} aria-hidden="true" className="shrink-0 overflow-visible">
-      <path d={d} fill="none" stroke="var(--new)" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={x(data.length - 1)} cy={y(data[data.length - 1] ?? 0)} r={2.5} fill="var(--new)" />
+      {seen && <path d={d} fill="none" stroke={color} strokeWidth={1.25} opacity={0.35} />}
+      <path d={solid} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(data.length - 1)} cy={y(data[data.length - 1] ?? 0)} r={2.5} fill={on ? color : "var(--surface)"} stroke={color} strokeWidth={on ? 0 : 1.25} />
     </svg>
   );
 }
@@ -77,7 +84,7 @@ export function MarkButtons({ marketId, initial, onChange }: { marketId: number;
   const btn = (k: "follow" | "drop", text: string) => {
     const on = mark?.mark === k;
     return <button key={k} aria-pressed={on} onClick={() => save(on ? null : { mark: k, note: note || null })}
-      className={`h-9 rounded-lg border px-3.5 text-sm ${on ? "border-ink bg-ink text-surface" : "border-line text-ink hover:border-ink-3"}`}>{on ? `已${text}` : text}</button>;
+      className={`h-9 rounded-lg border px-3.5 text-sm ${on ? "border-ink bg-ink text-surface" : "border-line text-ink hover:border-ink-3"}`}>{on ? (k === "follow" ? "已关注" : "✓ 不做") : text}</button>;
   };
   // 备注框出现在按钮的另一侧（窄屏在下面一行），点完按钮不挪位置
   return (
@@ -130,6 +137,9 @@ type Box = { x0: number; y0: number; x1: number; y1: number };
 const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 const textW = (s: string, size: number) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
 
+/** 名字太长就截断，带省略号 */
+export const clip = (s: string, n = 16) => { const c = [...s]; let w = 0; for (let i = 0; i < c.length; i++) { w += c[i]!.charCodeAt(0) > 0x2e80 ? 2 : 1; if (w > n * 2) return `${c.slice(0, Math.max(1, i - 1)).join("").trimEnd()}…`; } return s; };
+
 /** 给图上的点放名字：按优先级依次试右、左、下、上，放不下就不放（悬停和下面的列表里都有） */
 export function placeLabels(pts: { key: number; x: number; y: number; r: number; text: string }[], obstacles: Box[], bounds: Box, size: number, max: number) {
   const taken: Box[] = [...obstacles];
@@ -149,7 +159,12 @@ export function placeLabels(pts: { key: number; x: number; y: number; r: number;
   return out;
 }
 
-export const usdTicks = (lo: number, hi: number) => [1e3, 1e4, 1e5, 1e6, 1e7, 1e8].filter((v) => v >= lo && v <= hi).map((v) => ({ v, text: v === 1e3 ? "$1千" : fmtUsd(v) }));
+/** 对数轴的刻度：先放整十倍，不够三个就加上 3 倍的，再不够加 2 和 5 倍的 */
+export function usdTicks(lo: number, hi: number) {
+  const at = (ms: number[]) => [1e3, 1e4, 1e5, 1e6, 1e7, 1e8].flatMap((d) => ms.map((k) => d * k)).filter((v) => v >= lo && v <= hi);
+  const vs = [[1], [1, 3], [1, 2, 5]].map(at).find((x) => x.length >= 3) ?? at([1, 2, 3, 5, 7]);
+  return vs.map((v) => ({ v, text: v < 1e4 ? `$${v / 1e3}千` : fmtUsd(v) }));
+}
 
 /** 图标互相让开：重叠的往两边推，再被弹簧拉回原位。位置最多差一个图标，量级不变，换来每个都看得见、点得到 */
 export function spread<T extends { x: number; y: number; size: number }>(pts: T[], b: Box, gap = 5): T[] {
