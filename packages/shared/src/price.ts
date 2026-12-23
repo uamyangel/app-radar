@@ -71,3 +71,19 @@ export function priceLine(x: { iap: IapItem[] | null | undefined; iapCc: keyof t
   if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${other.length > 1 ? span(Math.min(...other), Math.max(...other), cur) : money(other[0]!, cur)}`);
   return parts.join("，");
 }
+
+/** 一国的商店页：iap 是 null 表示还没抓过，空数组表示抓过、没有内购 */
+export type StorePrice = { iap: IapItem[] | null; price: number | null; currency: string | null };
+type PriceCc = keyof typeof CURRENCY;
+const PRICE_ZH: Record<PriceCc, string> = { us: "美国", jp: "日本", cn: "中国" };
+/**
+ * 在 cc 怎么收费。同一个 App 各国定价不同，选了哪国就写哪国的；那一国还没抓到，借 order 里先有的一国的，写明是哪国的价。
+ * 三国合看（cc 是 all）取 order 的第一国，也就是它赚得最多的那国
+ */
+export function priceIn(by: Partial<Record<PriceCc, StorePrice>>, cc: PriceCc | "all", order: PriceCc[]): { iap: IapItem[] | null; iapCc: PriceCc | null; text: string } {
+  const home = cc === "all" ? order.find((c) => by[c]) : cc, own = home ? by[home] : undefined;
+  const from = own?.iap ? home : order.find((c) => by[c]?.iap?.length), iap = from ? by[from]!.iap : null;
+  const load = priceLine({ iap: null, iapCc: null, price: own?.price ?? null, currency: own?.currency ?? null });
+  const inside = priceLine({ iap, iapCc: from ?? null, price: null, currency: null });
+  return { iap, iapCc: iap?.length ? from! : null, text: [load, inside && (cc !== "all" && from !== cc ? `${PRICE_ZH[from!]}价${inside}` : load && !/^(周|月|季|半年|年|买断)/.test(inside) ? `另有${inside}` : inside)].filter(Boolean).join("，") };
+}

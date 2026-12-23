@@ -1,12 +1,13 @@
-import { CURRENCY, ladder, PERIOD_ZH, periodText, type Period } from "@app-radar/shared/price";
+import { CURRENCY, ladder, PERIOD_ZH, periodText, type Period, type StorePrice } from "@app-radar/shared/price";
 import { baits } from "@app-radar/shared/markets";
 import { useState } from "react";
-import type { Cc, MarketPlayer } from "../../functions/_lib/types.ts";
+import type { Cc, MarketPlayer as Player } from "../../functions/_lib/types.ts";
 import { navigate } from "../lib/router.ts";
 import { iconAt, useWidth } from "./bits.tsx";
 
 /** 换成美元只为了放在一条线上比，悬停看原价。汇率取 2026-12 */
 const PER_USD: Record<Cc, number> = { us: 1, jp: 161, cn: 6.7 };
+type MarketPlayer = Omit<Player, "price"> & { iap: StorePrice["iap"]; iapCc: Cc | null };
 const PERIODS: Period[] = ["week", "month", "year", "lifetime"];
 
 /** 每种周期一行，每个图标是一个 App 的价格。横着的位置就是价格，挤不下就往下叠一层，不往旁边挪 */

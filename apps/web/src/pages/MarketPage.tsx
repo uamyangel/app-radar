@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { CURRENCY, ladder, PERIOD_ZH, periodText, priceLine, type Period } from "@app-radar/shared/price";
+import { CURRENCY, ladder, PERIOD_ZH, periodText, priceIn, type Period, type StorePrice } from "@app-radar/shared/price";
 import { baits, EARN, spotOf, steady, whyNot, type MarketSide, type Spot } from "@app-radar/shared/markets";
 import type { Cc, MarketPlayer, MarketQuote, MarketResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
@@ -44,7 +44,12 @@ function oddsTitle(tried: { n: number; capped: boolean } | null, s: MarketSide |
 }
 const CHART = { free: "免费榜", paid: "付费榜" } as const;
 
-type P = MarketPlayer & { spot: Spot };
+type P = Omit<MarketPlayer, "price"> & { spot: Spot; iap: StorePrice["iap"]; iapCc: Cc | null; price: string };
+/** 选了哪国，评分、价格、点进去的页面就都是哪国的 */
+const seenIn = (a: MarketPlayer, scope: Cc | "all", spot: Spot): P => {
+  const order = (Object.entries(a.by) as [Cc, Spot][]).sort((x, y) => y[1].usd - x[1].usd).map(([c]) => c), { iap, iapCc, text } = priceIn(a.stores, scope, order);
+  return { ...a, spot, iap, iapCc, price: text, ...(scope === "all" ? {} : { cc: scope, stars: spot.stars ?? null, starsN: spot.ratings }) };
+};
 const SEC = "mt-14 scroll-mt-28";
 
 /** 页面长：滚过图以后，几节的名字留在导航下面，点了直接过去 */
@@ -65,19 +70,19 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
   if (res.error) return <main className="mx-auto max-w-6xl px-4 pt-6"><ErrorBox msg={res.error} /><a href="/" onClick={onLinkClick} className="mt-4 inline-block underline decoration-line underline-offset-4 hover:decoration-ink">看全部赛道</a></main>;
   if (!d) return <main className="mx-auto max-w-6xl px-4 pt-6"><div className="h-[70vh] animate-pulse rounded-xl bg-surface-2" /></main>;
 
-  const all = d.players.flatMap((a): P[] => { const spot = spotOf(a.by, scope); return spot ? [{ ...a, spot }] : []; }).sort((a, b) => b.spot.usd - a.spot.usd);
+  const all = d.players.flatMap((a): P[] => { const spot = spotOf(a.by, scope); return spot ? [seenIn(a, scope, spot)] : []; }).sort((a, b) => b.spot.usd - a.spot.usd);
   const has = all.filter((a) => a.spot.usd > 0);
   const fresh = has.filter((a) => a.indie && !baits(a.reviews) && a.spot.usd >= SOME), bait = has.filter((a) => a.indie && baits(a.reviews)), old = has.filter((a) => !a.indie).slice(0, 10);
   const gone = all.filter((a) => a.indie && !a.spot.usd && ((a.spot.prev ?? 0) >= 1000 || (a.spot.days > 1 && (a.spot.peak ?? 0) >= SOME))).sort((a, b) => (b.spot.prev ?? 0) - (a.spot.prev ?? 0));
   const angle = new Map(d.brief?.newcomers.map((x) => [x.id, x.angle]));
   const available = CCS.filter((c) => c === scope || d.data.by[c] || oddsOf(d.tried[c], 0) || d.data.trying.some((t) => t.cc === c));
   // 这一国还没有新人做成：别国的新人靠什么做成的照样列出来
-  const abroad = scope !== "all" && !fresh.length ? d.players.flatMap((a): P[] => { const spot = spotOf(a.by, "all"); return spot && a.indie && !baits(a.reviews) && spot.usd >= SOME ? [{ ...a, spot }] : []; }).sort((a, b) => b.spot.usd - a.spot.usd) : [];
+  const abroad = scope !== "all" && !fresh.length ? d.players.flatMap((a): P[] => { const spot = spotOf(a.by, "all"); return spot && a.indie && !baits(a.reviews) && spot.usd >= SOME ? [seenIn(a, "all", spot)] : []; }).sort((a, b) => b.spot.usd - a.spot.usd) : [];
   const s = scope === "all" ? d.data.total : d.data.by[scope], tried = oddsOf(d.tried[scope], s?.newEarn ?? 0);
   const freshN = d.data.apps.filter((a) => a.indie && !baits(a.reviews) && (spotOf(a.by, scope)?.usd ?? 0) > 0).length;
   const risks = d.brief?.risks.filter((x) => !BG.test(x)) ?? [], known = d.brief?.risks.filter((x) => BG.test(x)).map((x) => x.replace(BG, "")) ?? [];
   // 路现在还通不通：站稳的新人里最晚上架的那个
-  const young = has.filter((a) => a.indie && !baits(a.reviews) && a.released && steady(a.spot, d.asOf)).sort((a, b) => b.released!.localeCompare(a.released!))[0];
+  const young = has.filter((a) => a.indie && !baits(a.reviews) && a.released && a.spot.last === d.asOf && steady(a.spot, d.asOf)).sort((a, b) => b.released!.localeCompare(a.released!))[0];
   const row = { asOf: d.asOf };
   const outside = d.brief?.outside && (scope === "all" || d.brief.outside.cc.includes(scope)) ? d.brief.outside.text : null;
   const share = shareTitle(s, freshN, gone.length, scope === "all" ? "" : CC_ZH[scope], scope === "all" ? d.data.by : undefined);
@@ -225,8 +230,7 @@ function lineOf(d: MarketResp, id: number, scope: Cc | "all"): Line35 | undefine
 }
 const ROWS = 10;
 /** 谁做的：个人账号写明 */
-const makerText = (a: MarketPlayer) => (a.developer ? `${a.developer}${a.person ? "（个人）" : ""}` : "");
-const priceOf = (a: MarketPlayer) => priceLine({ iap: a.iap, iapCc: a.iapCc, price: a.price, currency: a.currency });
+const makerText = (a: Pick<MarketPlayer, "developer" | "person">) => (a.developer ? `${a.developer}${a.person ? "（个人）" : ""}` : "");
 
 /** was：已经掉出榜的，写在哪国上过榜，右边写最高一天折成一个月赚多少 */
 function PlayerRows({ apps, sub, asOf, was = false, max = ROWS }: { apps: P[]; sub: (a: P) => string; asOf: string; was?: boolean; max?: number }) {
@@ -242,7 +246,7 @@ function PlayerRows({ apps, sub, asOf, was = false, max = ROWS }: { apps: P[]; s
               <span className="block lg:truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), was && Object.keys(a.by).map((c) => CC_ZH[c as Cc]).join("、"), ["stars", "odd"].includes(whyNot(a.spot, asOf) ?? "") && whyText(whyNot(a.spot, asOf), a.spot), chartNote(a.spot, asOf), a.indie && makerText(a)].filter(Boolean).join("，")} /></span></span>
               <span className="line-clamp-2 text-sm text-ink-2 sm:line-clamp-1">{sub(a)}</span>
             </span>
-            <span className="hidden truncate text-sm text-ink-3 sm:block">{priceOf(a)}</span>
+            <span className="hidden truncate text-sm text-ink-3 sm:block">{a.price}</span>
             {was
               ? <span className="tabular text-right text-sm text-ink-3">{!!a.spot.peak && <>最高<span className="block text-base">{fmtUsd(a.spot.peak)}</span></>}</span>
               : <span className="tabular text-right"><span className={`block font-medium ${thin(a.spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(a.spot.usd)}</span><span className="block text-sm"><Trend now={a.spot.usd} prev={a.spot.prev} week={a.spot.week} days={a.spot.days} /></span></span>}
@@ -337,7 +341,7 @@ function Fresh({ a, angle, asOf, line, where }: { a: P; angle: string | undefine
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-semibold hover:underline">{a.name}</span>
           <span className="block truncate text-sm text-ink-3">{makerText(a)}</span>
-          <span className="block text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), where, starText(a.stars, a.starsN), priceOf(a)].filter(Boolean).join("，")} /></span>
+          <span className="block text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), where, starText(a.stars, a.starsN), a.price].filter(Boolean).join("，")} /></span>
           {note && <span className="block text-sm text-ink-3">{note}</span>}
         </span>
         <span className="tabular shrink-0 text-right"><span className={`block text-[17px] font-semibold ${thin(a.spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(a.spot.usd)}</span><span className="block text-sm"><Trend now={a.spot.usd} prev={a.spot.prev} week={a.spot.week} days={a.spot.days} /></span>{line && <span className="mt-1 flex justify-end"><Spark data={line.data} seen={line.seen} /></span>}</span>

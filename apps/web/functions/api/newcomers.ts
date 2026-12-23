@@ -1,5 +1,5 @@
 import { baits, EARN, near, seenDays, type Cc } from "@app-radar/shared/markets";
-import { priceLine, type IapItem } from "@app-radar/shared/price";
+import { priceIn, type IapItem } from "@app-radar/shared/price";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api } from "../_lib/api.ts";
@@ -24,12 +24,12 @@ export const onRequestGet = api(z.object({}), async (_q, db): Promise<NewcomersR
   const fill = (xs: number[]) => { let l = xs.find((x) => x >= 0) ?? 0; return xs.map((x) => (x < 0 ? l : (l = x))); };
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
   const out = [...Map.groupBy(rows, (r) => r.id).values()].map((xs): Newcomer => {
-    const b = xs.reduce((p, x) => (x.usd > p.usd ? x : p)), store = b.iap?.length ? b : xs.find((x) => x.iap?.length), s = said.get(b.id);
+    const b = xs.reduce((p, x) => (x.usd > p.usd ? x : p)), order = [...xs].sort((p, q) => q.usd - p.usd).map((x) => x.cc), stores = Object.fromEntries(xs.map((x) => [x.cc, { iap: x.iap, price: x.price, currency: x.currency }])), s = said.get(b.id);
     return {
       id: b.id, cc: b.cc, name: b.name, about: b.about, icon: b.icon, developer: b.developer, person: !!b.person, released: b.released, usdSum: xs.reduce((n, x) => n + x.usd, 0),
       by: Object.fromEntries(xs.map((x) => [x.cc, { usd: x.usd, prev: x.prev, week: Math.round(avg(x.series.slice(-14, -7).filter((v) => v >= 0))), days: x.days, last: x.last, rank: x.rank, stars: x.stars, ratings: x.ratings, ...(x.alive !== null && !near(x.last, x.as_of) ? { gone: !x.alive } : {}), ...(x.paid ? { paid: x.paid } : {}), first: x.first, series: fill(x.series), seen: seenDays(x.seen, x.series) }])),
       bait: s && baits(s) ? { n: s.n, charged: s.charged } : null, ratings: xs.reduce((n, x) => n + x.ratings, 0), stars: b.stars, starsN: b.ratings,
-      market: b.mid ? { id: b.mid, name: b.mname!, kind: b.mkind! } : null, shots: b.shots ?? [], price: priceLine({ iap: store?.iap, iapCc: store?.cc ?? null, price: b.price, currency: b.currency }),
+      market: b.mid ? { id: b.mid, name: b.mname!, kind: b.mkind! } : null, shots: b.shots ?? [], price: Object.fromEntries((["all", ...order] as const).map((c) => [c, priceIn(stores, c, order).text])),
     };
   }).sort((a, b) => b.usdSum - a.usdSum);
   const [since] = await db.execute<{ d: string }>(sql`select min(snapshot_date)::text d from chart_snapshots`);

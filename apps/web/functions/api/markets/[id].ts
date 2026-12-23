@@ -1,3 +1,4 @@
+import type { StorePrice } from "@app-radar/shared/price";
 import type { Brief, Cc, MarketApp, MarketData, Spot, Supply } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
@@ -22,16 +23,15 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
   const { apps } = m.data;
   const ids = [...new Set([...apps.slice(0, LEADERS), ...apps.filter((a) => a.indie && a.usdSum > 0).slice(0, FRESH),
     ...apps.filter((a) => a.indie && !a.usdSum).sort((a, b) => peak(b) - peak(a)).slice(0, GONE)].map((a) => a.id))];
-  const info = await db.execute<{ id: number; cc: Cc; subtitle: string | null; iap: MarketPlayer["iap"]; shots: string[] | null; url: string | null; rating: number | null }>(sql`
-    select app_id::float8 id, country cc, subtitle, iap, screenshot_urls[1:6] shots, store_url url, rating_avg::float8 rating
+  const info = await db.execute<{ id: number; cc: Cc; subtitle: string | null; iap: StorePrice["iap"]; price: number | null; currency: string | null; shots: string[] | null; url: string | null; rating: number | null }>(sql`
+    select app_id::float8 id, country cc, subtitle, iap, price::float8 price, currency, screenshot_urls[1:6] shots, store_url url, rating_avg::float8 rating
     from apps where app_id = any(${`{${ids.join(",")}}`}::bigint[])`);
   const players = ids.map((id): MarketPlayer => {
     const a = apps.find((x) => x.id === id)!;
     const ccs = (Object.entries(a.by) as [Cc, Spot][]).sort((x, y) => y[1].usd - x[1].usd || y[1].last.localeCompare(x[1].last)).map(([cc]) => cc);
     const mine = info.filter((i) => i.id === id);
     const best = ccs.map((cc) => mine.find((i) => i.cc === cc)).find(Boolean) ?? mine[0];
-    const store = ccs.map((cc) => mine.find((i) => i.cc === cc && i.iap?.length)).find(Boolean) ?? null;
-    return { ...a, cc: best?.cc ?? "us", subtitle: best?.subtitle ?? mine.find((i) => i.subtitle)?.subtitle ?? null, iap: store?.iap ?? null, iapCc: store?.cc ?? null, shots: best?.shots ?? [], url: best?.url ?? null, ratingAvg: best?.rating ?? null };
+    return { ...a, cc: best?.cc ?? "us", subtitle: best?.subtitle ?? mine.find((i) => i.subtitle)?.subtitle ?? null, stores: Object.fromEntries(mine.map((i) => [i.cc, { iap: i.iap, price: i.price, currency: i.currency }])), shots: best?.shots ?? [], url: best?.url ?? null, ratingAvg: best?.rating ?? null };
   });
   const supply = await db.execute<{ cc: Cc; on: string; data: Supply }>(sql`select country cc, checked_on::text "on", data from market_supply where market_id = ${m.id}`);
   const qids = [...(m.brief?.gap ?? []), ...(m.brief?.source ? [m.brief.source] : [])].flatMap((g) => (g.quotes ?? []).map((x) => x.id));

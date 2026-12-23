@@ -138,6 +138,7 @@ export type WatchFeedItem = {
 export type WatchResp = { apps: WatchApp[]; feed: WatchFeedItem[]; /** 名单里的 App 最集中的赛道 */ market: { id: number; name: string } | null };
 
 // ───────── 赛道 ─────────
+import type { StorePrice } from "@app-radar/shared/price";
 import type { Brief, Cc, Change, MarketApp as MApp, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
 export type { Brief, Cc, MarketData, MarketSide, MarkKind, Spot, Supply } from "@app-radar/shared/markets";
 export type MarketMark = { mark: MarkKind; note: string | null } | null;
@@ -173,7 +174,7 @@ export type MarketsResp = {
   rows: MarketRow[];
 };
 export type MarketPlayer = MApp & {
-  subtitle: string | null; iap: Iap[] | null; iapCc: Cc | null; shots: string[]; url: string | null; cc: Cc; ratingAvg: number | null;
+  subtitle: string | null; /** 各国商店页的价格 */ stores: Partial<Record<Cc, StorePrice>>; shots: string[]; url: string | null; cc: Cc; ratingAvg: number | null;
 };
 export type MarketQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; country: string };
 export type MarketResp = {
@@ -191,6 +192,6 @@ export type Newcomer = {
   usdSum: number; by: Partial<Record<Cc, Spot & { first: string; series: number[]; seen: boolean[] }>>;
   /** 近 120 天的评论里，在说被扣费、被骗的；够多才有 */
   bait: { n: number; charged: number } | null; ratings: number; /** 赚得最多的那一国的 */ stars: number | null; starsN: number;
-  market: { id: number; name: string; kind: string } | null; shots: string[]; /** 一行写清怎么收费 */ price: string;
+  market: { id: number; name: string; kind: string } | null; shots: string[]; /** 一行写清怎么收费，all 取赚得最多的那国 */ price: Partial<Record<Cc | "all", string>>;
 };
 export type NewcomersResp = { asOf: string | null; since: string | null; rows: Newcomer[] };

@@ -41,7 +41,7 @@ export type Why = "usd" | "days" | "off" | "stars" | "odd";
 export type Standing = { usd: number; days: number; last: string; stars?: number | null; ratings: number };
 export const whyNot = (r: Standing, asOf: string): Why | null =>
   r.days < THIN_DAYS ? "days" : !near(r.last, asOf) ? "off" : poor(r) ? "stars" : odd(r) ? "odd" : r.usd < EARN ? "usd" : null;
-/** 站稳：每月 EARN 美元以上，近 30 天上榜满 THIN_DAYS 天、现在还在榜，评分不低于 3 星（满 5 个评分才看），收入和评分数对得上 */
+/** 站稳：每月 EARN 美元以上，近 30 天上榜满 THIN_DAYS 天、最近 3 天还上过榜，评分不低于 3 星（满 5 个评分才看），收入和评分数对得上 */
 export const steady = (r: Standing, asOf: string) => whyNot(r, asOf) === null;
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */

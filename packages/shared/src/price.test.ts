@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ladder, periodOf, priceLine } from "./price.ts";
+import { ladder, periodOf, priceIn, priceLine } from "./price.ts";
 
 test("内购名称里认周期，认不出的不猜", () => {
   assert.equal(periodOf("Pro Weekly"), "week");
@@ -53,4 +53,14 @@ test("补差价不是标价；有正常标价时不看特价；同价的不写�
   assert.equal(ladder([x("终身会员 · 老用户专属", 88), x("终身会员", 199)]).lifetime?.price, 199);
   assert.equal(ladder([x("限时优惠 足迹终身会员", 98)]).lifetime?.price, 98);
   assert.equal(priceLine({ iap: [x("周会员", 12), x("Premium", 12)], iapCc: "cn", price: 0, currency: "CNY" }), "周¥12");
+});
+
+test("选了哪国就写哪国的价；那国还没抓到商店页，借别国的并写明；抓过、没有内购的不借", () => {
+  const x = (name: string, price: number) => ({ name, price, priceText: "" });
+  const us = { iap: [x("Weekly", 5.99)], price: 0, currency: "USD" }, jp = { iap: [x("年間プラン", 5800)], price: 0, currency: "JPY" };
+  assert.equal(priceIn({ us, jp }, "jp", ["us", "jp"]).text, "年5,800日元");
+  assert.equal(priceIn({ us, jp }, "all", ["us", "jp"]).text, "周$5.99");
+  assert.deepEqual(((r) => [r.text, r.iapCc])(priceIn({ us: { ...us, iap: null }, jp }, "us", ["us", "jp"])), ["日本价年5,800日元", "jp"]);
+  assert.equal(priceIn({ us: { iap: [], price: 4.99, currency: "USD" }, jp }, "us", ["us", "jp"]).text, "下载$4.99");
+  assert.equal(priceIn({ us: { iap: [x("Coins", 1.99)], price: 4.99, currency: "USD" } }, "us", ["us"]).text, "下载$4.99，另有内购$1.99");
 });

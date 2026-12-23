@@ -9,7 +9,7 @@ test("扣费投诉集中：至少 4 条，并且占两成以上", () => {
   assert.equal(baits({ n: 20, charged: 4 }), true);
 });
 
-test("站稳：每月 2000 美元以上，近 30 天上榜满 12 天，现在还在榜，评分不低于 3 星；评分太少的不看星级", () => {
+test("站稳：每月 2000 美元以上，近 30 天上榜满 12 天，最近 3 天还上过榜，评分不低于 3 星；评分太少的不看星级", () => {
   const ok = (o: object) => steady({ usd: 5_000, days: 12, last: "2026-12-23", stars: 4, ratings: 9, ...o }, "2026-12-23");
   assert.deepEqual([ok({}), ok({ days: 11 }), ok({ stars: 2.9, ratings: 5 }), ok({ stars: 1, ratings: 4 }), ok({ stars: null, ratings: 0 }), ok({ last: "2026-12-20" }), ok({ usd: 1_900 }), ok({ usd: 90_000, ratings: 10 })], [true, false, false, true, true, false, false, true]);
   assert.equal(ok({ usd: 90_000, ratings: 8 }), false); // 一万多美元才有一个评分
