@@ -8,7 +8,7 @@ type Props = {
   initial: Feedback | null; withNote?: boolean; labels?: [string, string];
 };
 
-/** 「有价值 / 没价值」：再点一次同一个按钮撤销 */
+/** 两个按钮二选一：再点一次同一个按钮撤销 */
 export function FeedbackButtons({ endpoint, keys, invalidate, initial, withNote = false, labels = ["有价值", "没价值"] }: Props) {
   const [fb, setFb] = useState<Feedback | null>(initial);
   const [note, setNote] = useState(initial?.note ?? "");
@@ -28,27 +28,26 @@ export function FeedbackButtons({ endpoint, keys, invalidate, initial, withNote 
       setSaving(false);
     }
   };
-  const btn = (active: boolean, tone: "up" | "down") =>
-    `h-7 rounded-md border px-2 text-xs disabled:opacity-50 ${active ? (tone === "up" ? "border-up bg-up/10 text-up" : "border-down bg-down/10 text-down") : "border-line text-ink-2 hover:bg-surface-2"}`;
+  const btn = (active: boolean) => `h-9 rounded-lg border px-3.5 text-sm disabled:opacity-50 ${active ? "border-ink bg-ink text-surface" : "border-line text-ink hover:border-ink-3"}`;
 
   return (
     <div onClick={(e) => e.preventDefault()} className="inline-flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
-        <button disabled={saving} className={btn(fb?.verdict === "up", "up")} onClick={() => save(fb?.verdict === "up" ? null : "up")} aria-pressed={fb?.verdict === "up"}>👍 {labels[0]}</button>
-        <button disabled={saving} className={btn(fb?.verdict === "down", "down")} onClick={() => save(fb?.verdict === "down" ? null : "down")} aria-pressed={fb?.verdict === "down"}>👎 {labels[1]}</button>
-        {error && <span className="text-xs text-down">{error}</span>}
+        <button disabled={saving} className={btn(fb?.verdict === "up")} onClick={() => save(fb?.verdict === "up" ? null : "up")} aria-pressed={fb?.verdict === "up"}>{labels[0]}</button>
+        <button disabled={saving} className={btn(fb?.verdict === "down")} onClick={() => save(fb?.verdict === "down" ? null : "down")} aria-pressed={fb?.verdict === "down"}>{labels[1]}</button>
+        {error && <span className="text-sm text-down">{error}</span>}
       </div>
       {withNote && fb && (
         <div className="flex items-start gap-1.5">
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="为什么（可选）"
+            placeholder="记一句为什么"
             maxLength={500}
             rows={2}
-            className="w-72 rounded-md border border-line bg-surface px-2 py-1 text-xs"
+            className="w-72 rounded-lg border border-line bg-surface px-2 py-1 text-sm"
           />
-          <button disabled={saving || note === (fb.note ?? "")} className="h-7 rounded-md border border-line px-2 text-xs text-ink-2 hover:bg-surface-2 disabled:opacity-40" onClick={() => save(fb.verdict, note)}>保存</button>
+          <button disabled={saving || note === (fb.note ?? "")} className="h-9 rounded-lg border border-line px-2 text-sm text-ink-2 hover:bg-surface-2 disabled:opacity-40" onClick={() => save(fb.verdict, note)}>保存</button>
         </div>
       )}
     </div>

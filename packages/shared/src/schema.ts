@@ -640,3 +640,83 @@ export const seen = pgTable(
   },
   (t) => [primaryKey({ columns: [t.kind, t.key] })],
 );
+
+/* ───────── 赛道（2026-12-23 起，docs/market-method.md）───────── */
+
+/** 赛道目录：用户会在它们之间二选一的一组 App。跨品类、跨国家只有一份 */
+export const markets = pgTable("markets", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(), // consumer；company：企业给自己客户用的附属 App；developer、religion：你不做的领域；other：兜底的「其他」
+  description: text("description"),
+  mergedInto: id64("merged_into"),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [uniqueIndex("markets_name_idx").on(t.name)]);
+
+/** App 属于哪个赛道：钱只算在主赛道（market_id）里；second_id 是它同时也在做的另一个赛道，只用来列名单 */
+export const appMarkets = pgTable("app_markets", {
+  appId: id64("app_id").primaryKey(),
+  marketId: id64("market_id").notNull(),
+  secondId: id64("second_id"),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  labeledAt: ts("labeled_at").notNull(),
+}, (t) => [index("app_markets_market_idx").on(t.marketId)]);
+
+/** 每个 App 每国的月收入估算（money 步骤每天整表重算；怎么算见 packages/shared/src/money.ts） */
+export const appMoney = pgTable("app_money", {
+  appId: id64("app_id").notNull(),
+  country: text("country").notNull(),
+  genreId: integer("genre_id").notNull(), // 在哪个品类畅销榜上
+  usd: integer("usd").notNull(), // 近 7 天折算的月收入（美元，Apple 抽成前）；掉出榜的日子按第 100 名的一半算，上架前按 0 算
+  usd30: integer("usd_30").notNull(), // 近 30 天
+  usdPrev: integer("usd_prev"), // 21–28 天前那 7 天；那时一天都没上榜为 null
+  rank: integer("rank"), // 最新一天的品类畅销榜名次，不在榜为 null
+  bestRank: integer("best_rank").notNull(),
+  days: integer("days").notNull(), // 近 30 天在榜天数
+  firstOn: date("first_on").notNull(), // 我们第一次在畅销榜上看到它（采集从 2026-11-20 开始）
+  released: date("released"), // 三国里最早的上架日
+  newcomer: boolean("newcomer").notNull(), // 一年内上架，而且开发者没有别的老产品在赚大钱
+  series: integer("series").array().notNull(), // 每天的月化收入，最后一个是 as_of 当天，往前 35 天；那天没采到为 -1
+  asOf: date("as_of").notNull(),
+}, (t) => [primaryKey({ columns: [t.appId, t.country] })]);
+
+/** 赛道的数（markets 步骤每天整表重算）：一行一个赛道，网页直接读，不现算 */
+export const marketStats = pgTable("market_stats", {
+  marketId: id64("market_id").primaryKey(),
+  asOf: date("as_of").notNull(),
+  data: jsonb("data").notNull(),
+  computedAt: ts("computed_at").notNull(),
+});
+
+/** 赛道供给：商店搜索里过去 12 个月上架了多少同类 App（算新人做成的比例要用的分母） */
+export const marketSupply = pgTable("market_supply", {
+  marketId: id64("market_id").notNull(),
+  country: text("country").notNull(),
+  checkedOn: date("checked_on").notNull(),
+  terms: text("terms").array().notNull(),
+  data: jsonb("data").notNull(),
+}, (t) => [primaryKey({ columns: [t.marketId, t.country] })]);
+
+/** 赛道简报：模型读榜单数字、商店页和评论原文写的判断材料 */
+export const marketBriefs = pgTable("market_briefs", {
+  marketId: id64("market_id").primaryKey(),
+  version: text("version").notNull(),
+  brief: jsonb("brief").notNull(),
+  basis: jsonb("basis").notNull(), // 写的时候用到的数和成员，用来判断要不要重写
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
+
+/** 你对赛道的标记：关注 / 不做，加一句理由。由网站的写入账号读写 */
+export const marketMarks = pgTable("market_marks", {
+  marketId: id64("market_id").primaryKey(),
+  mark: text("mark").notNull(), // follow：关注；drop：不做
+  note: text("note"),
+  email: text("email"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});

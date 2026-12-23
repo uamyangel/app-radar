@@ -40,7 +40,7 @@ export function api<S extends z.ZodTypeAny>(
     const { db, close } = dbFor(c.env);
     try {
       const data = await fn(parsed.data, db);
-      const res = Response.json(data, { headers: { "Cache-Control": useCache ? `private, max-age=${CACHE_SECONDS}` : "no-store" } });
+      const res = Response.json(data, { headers: { "Cache-Control": useCache && !local ? `private, max-age=${CACHE_SECONDS}` : "no-store" } });
       if (cache) c.waitUntil(cache.put(c.request, res.clone()));
       return res;
     } catch (e) {

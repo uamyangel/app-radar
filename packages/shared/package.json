@@ -10,7 +10,10 @@
     "./topics": "./src/topics.ts",
     "./needs": "./src/needs.ts",
     "./digest": "./src/digest.ts",
-    "./priority": "./src/priority.ts"
+    "./priority": "./src/priority.ts",
+    "./markets": "./src/markets.ts",
+    "./money": "./src/money.ts",
+    "./price": "./src/price.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

@@ -13,7 +13,7 @@ import { sslFor } from "../packages/shared/src/db.ts";
 const admin = process.env.DATABASE_URL;
 if (!admin) throw new Error("缺少 DATABASE_URL");
 const ROLE = "app_radar_feedback";
-const WRITABLE = ["feedback", "favorites", "favorite_reviews", "seen", "event_feedback", "opportunity_feedback"];
+const WRITABLE = ["feedback", "favorites", "favorite_reviews", "seen", "event_feedback", "opportunity_feedback", "market_marks"];
 const password = randomBytes(24).toString("base64url");
 const sql = postgres(admin, { max: 1, ssl: sslFor(admin), onnotice: () => {} });
 const db = (await sql`select current_database() as d`)[0]!;

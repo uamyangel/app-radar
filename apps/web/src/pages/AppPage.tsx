@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import type { AppResp, MetaResp, RanksResp } from "../../functions/_lib/types.ts";
 import { FavoriteButton } from "../components/FavoriteButton.tsx";
-import { Lightbox } from "../components/Lightbox.tsx";
 import { LineChart, type Series } from "../components/LineChart.tsx";
 import { Reviews } from "../components/Reviews.tsx";
-import { AppIcon, DetailTop, Empty, ErrorBox, Section, Stars } from "../components/bits.tsx";
+import { AppIcon, DetailTop, ErrorBox, Section } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate, fmtPrice } from "../lib/format.ts";
 import { filtersToSearch } from "../lib/filters.ts";
-import { goBack, navigate, onLinkClick, useScrollRestore } from "../lib/router.ts";
+import { CC_ZH, daysOf, fmtUsd, shortName } from "../lib/money.ts";
+import { baitText } from "../market/AgeChart.tsx";
+import { Shots, Trend } from "../market/bits.tsx";
+import { priceLine } from "./NewcomersPage.tsx";
+import { goBack, navigate, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { markSeen } from "../lib/seen.ts";
 
 const SERIES_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"].map((v) => `var(${v})`);
@@ -19,6 +22,8 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   const ranks = useApi<RanksResp>(`/api/apps/${appId}/ranks?${qs({ country, days })}`);
 
   useScrollRestore(!!app.data);
+  const title = app.data?.app?.name ?? app.data?.other?.name;
+  useTitle(title && shortName(title));
   // 点开详情就算看过（线索列表里的这个 App）
   const hasApp = !!app.data?.app;
   useEffect(() => { if (hasApp) markSeen("lead", `${appId}:${country}`, null); }, [hasApp, appId, country]);
@@ -38,7 +43,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   );
   if (app.error) return <main className="mx-auto max-w-4xl px-4">{back}<div className="mt-4"><ErrorBox msg={app.error} /></div></main>;
   if (!app.data) return <main className="mx-auto max-w-4xl px-4">{back}<div className="mt-5 h-32 animate-pulse rounded-lg bg-surface-2" /></main>;
-  const { app: a, summary, positions, positionsDate, reviewCounts, availableIn, other, topics, classified30d } = app.data;
+  const { app: a, money, market, angle, bait, positions, positionsDate, reviewCounts, availableIn, other } = app.data;
 
   // 这个国家/地区没有该 App 的数据：仍然显示它是什么，并给出有数据的国家
   if (!a) {
@@ -53,7 +58,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
           </div>
         </div>
         <div className="mt-5 rounded-lg border border-line p-4 text-sm">
-          <p>这个 App 没有进过{countryName(country)}的任何榜单，所以没有采集它在{countryName(country)}的数据。</p>
+          <p>这个App没有进过{countryName(country)}的任何榜单，没有采集它在{countryName(country)}的数据。</p>
           {availableIn.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className="text-ink-2">有数据的国家/地区：</span>
@@ -72,7 +77,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   // 颜色跟着榜单走（API 已按最好名次排序），8 条以内各占一个固定色位
   const rankSeries: Series[] = (ranks.data?.series ?? []).slice(0, 8).map((s, i) => ({
     key: `${s.genreId}:${s.chartType}`,
-    label: `${genreName(s.genreId)}·${chartName(s.chartType)}`,
+    label: `${genreName(s.genreId)}${chartName(s.chartType)}`,
     color: SERIES_COLORS[i]!,
     points: s.points.map((p) => ({ date: p.date, value: p.rank })),
   }));
@@ -81,137 +86,91 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
     points: (ranks.data?.ratings ?? []).filter((r) => r.ratingAvg !== null).map((r) => ({ date: r.date, value: r.ratingAvg! })),
   }];
   const ratingVals = ratingSeries[0]!.points.map((p) => p.value);
-  const tab = (active: boolean) => `h-7 rounded-md px-2 text-xs ${active ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`;
+  const mine = money.find((m) => m.cc === country), rest = money.filter((m) => m.cc !== country && m.usd30 >= 500);
+  const moneySeries: Series[] = mine ? [{
+    key: "usd", label: "一个月赚", color: mine.newcomer && !bait ? "var(--new)" : "var(--ink)",
+    points: mine.series.map((v, i) => ({ date: new Date(Date.parse(mine.asOf) + (i - mine.series.length + 1) * 86_400_000).toISOString().slice(0, 10), value: v })).filter((x) => x.value >= 0),
+  }] : [];
+  const top = Math.max(...(moneySeries[0]?.points.map((x) => x.value) ?? [0]));
+  const price = priceLine(a.iap, a.price) || (a.price === 0 ? "免费" : fmtPrice(a.price, a.currency));
 
   return (
     <main className="mx-auto max-w-4xl px-4 pb-16">
       {back}
-      {/* 基本信息 */}
-      <div className="mt-3 flex gap-4">
-        <AppIcon url={a.iconUrl} size={72} alt={a.name} />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold leading-tight">{a.name}</h1>
-          {a.subtitle && <div className="mt-0.5 text-sm text-ink">{a.subtitle}</div>}
-          <div className="mt-0.5 text-sm text-ink-2">{a.developer} · {genreName(a.primaryGenreId)}</div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <span><Stars value={a.ratingAvg} /> <span className="text-ink-3">（{fmtCount(a.ratingCount)} 个评分）</span></span>
-            <span className="text-ink-2">{fmtPrice(a.price, a.currency)}</span>
-            <span className="text-ink-2">v{a.version} · 更新于 {fmtDate(a.versionDate)}</span>
-            <span className="text-ink-3">首发 {fmtDate(a.releaseDate)}</span>
-            {a.storeUrl && <a className="text-accent hover:underline" href={a.storeUrl} target="_blank" rel="noreferrer">App Store ↗</a>}
-          </div>
-          {positions.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {positions.map((p) => (
-                <a
-                  key={`${p.genreId}:${p.chartType}`}
-                  href={`/charts${filtersToSearch({ country, genre: p.genreId, chart: p.chartType as "free" })}`}
-                  onClick={onLinkClick}
-                  className="tabular rounded border border-line px-1.5 py-0.5 text-xs text-ink-2 hover:bg-surface-2"
-                >
-                  {genreName(p.genreId)}·{chartName(p.chartType)} #{p.rank}
-                </a>
-              ))}
-              <span className="tabular self-center text-xs text-ink-3">{positionsDate}</span>
-            </div>
-          )}
-          <div className="mt-3"><FavoriteButton appId={appId} country={country} /></div>
+      <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-3">
+        <AppIcon url={a.iconUrl} size={76} alt="" />
+        <div className="min-w-0 flex-1 basis-60">
+          <h1 className="text-[22px] leading-tight font-semibold tracking-tight">{a.name}</h1>
+          {a.subtitle && <p className="mt-1">{a.subtitle}</p>}
+          <p className="mt-1 text-sm text-ink-2">{[a.developer, genreName(a.primaryGenreId)].filter(Boolean).join("，")}</p>
         </div>
+        {mine && (
+          <div className="tabular sm:text-right">
+            <div className="text-[26px] leading-tight font-semibold tracking-tight">{fmtUsd(mine.usd30)}<span className="text-sm font-normal text-ink-3">/月</span></div>
+            <div className="text-sm"><Trend now={mine.now} prev={mine.prev} /></div>
+            {daysOf(mine.days) && <div className="text-sm text-ink-3">{daysOf(mine.days)}</div>}
+            {rest.length > 0 && <div className="text-sm text-ink-3">{rest.map((m) => `${CC_ZH[m.cc]}${fmtUsd(m.usd30)}`).join("，")}</div>}
+          </div>
+        )}
       </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-2">
+        <FavoriteButton appId={appId} country={country} />
+        <span className="tabular">{a.ratingAvg ? `${a.ratingAvg.toFixed(1)}星，` : ""}{fmtCount(a.ratingCount)}个评分</span>
+        <span className="tabular">{price}</span>
+        <span className="tabular">{fmtDate(a.releaseDate)}首发，{fmtDate(a.versionDate)}更新到{a.version}</span>
+        {a.storeUrl && <a className="text-accent hover:underline" href={a.storeUrl} target="_blank" rel="noreferrer">App Store</a>}
+      </div>
+
+      {(market || angle || bait) && (
+        <div className="mt-4 rounded-xl bg-surface-2 p-4">
+          {market && <a href={`/m/${market.id}`} onClick={onLinkClick} className="font-semibold underline decoration-ink-3/50 underline-offset-4 hover:decoration-ink">{market.name}</a>}
+          {angle && <p className="mt-1">{angle}</p>}
+          {bait && <p className="mt-1 text-ink-2">{baitText(bait)}</p>}
+        </div>
+      )}
 
       {/* 描述放在前面：先知道这个 App 是做什么的 */}
       {a.description && <Description text={a.description} releaseNotes={a.releaseNotes} />}
+      {a.screenshotUrls && a.screenshotUrls.length > 0 && <div className="mt-5"><Shots urls={a.screenshotUrls} name={shortName(a.name)} h={380} /></div>}
 
-      {a.screenshotUrls && a.screenshotUrls.length > 0 && <Screenshots urls={a.screenshotUrls} />}
+      {mine && moneySeries[0]!.points.length > 1 && (
+        <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} /></Section>
+      )}
+
+      <Section title="排名走势" extra={
+        <div className="flex gap-4 text-sm" role="radiogroup" aria-label="看多久">{[30, 90].map((d) => <button key={d} role="radio" aria-checked={days === d} className={days === d ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"} onClick={() => setDays(d)}>{d}天</button>)}</div>}>
+        {positions.length > 0 && (
+          <p className="tabular mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-2">
+            {positions.map((p) => (
+              <a key={`${p.genreId}:${p.chartType}`} href={`/charts${filtersToSearch({ country, genre: p.genreId, chart: p.chartType as "free" })}`} onClick={onLinkClick} className="hover:text-ink">
+                {genreName(p.genreId)}{chartName(p.chartType)}<span className="ml-1 font-semibold text-ink">第{p.rank}</span>
+              </a>
+            ))}
+            <span className="text-ink-3">{positionsDate}</span>
+          </p>
+        )}
+        {ranks.error ? <ErrorBox msg={ranks.error} /> : <LineChart series={rankSeries} invert format={(v) => `${Math.round(v)}`} emptyText="这段时间没有进过榜单" />}
+      </Section>
 
       {a.iap && a.iap.length > 0 && (
-        <Section title="App 内购买项目" extra={<span className="text-xs text-ink-3">商店页 · {a.storeCheckedOn}</span>}>
-          <ul className="tabular flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            {a.iap.map((x, i) => <li key={`${x.name}-${i}`}><span className="text-ink-2">{x.name}</span> {x.priceText}</li>)}
+        <Section title="内购项目" extra={<span className="tabular text-sm text-ink-3">{a.storeCheckedOn}</span>}>
+          <ul className="tabular grid gap-x-8 text-sm sm:grid-cols-2">
+            {a.iap.map((x, i) => <li key={`${x.name}-${i}`} className="flex justify-between gap-4 border-b border-line py-1.5"><span className="min-w-0 truncate text-ink-2">{x.name}</span><span className="shrink-0">{x.priceText}</span></li>)}
           </ul>
         </Section>
       )}
 
-      {/* AI 摘要：DeepSeek 周度摘要 2026-11-16 后停了，只显示 45 天内的 */}
-      {summary && Date.now() - Date.parse(summary.weekStart) < 45 * 86_400_000 && (
-      <Section title="AI 摘要" extra={<span className="text-xs text-ink-3">{summary.weekStart} 当周</span>}>
-        {(
-          <div className="rounded-lg border border-line p-4 text-sm">
-            <p className="font-medium">{summary.summary.one_liner}</p>
-            <p className="mt-1 text-ink-2">{summary.summary.positioning}</p>
-            <div className="mt-3 grid gap-4 md:grid-cols-2">
-              <div>
-                <h3 className="mb-1 font-semibold text-ink-2">用户喜欢</h3>
-                <ul className="list-disc space-y-0.5 pl-4 text-ink-2">{summary.summary.loved.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              </div>
-              <div>
-                <h3 className="mb-1 font-semibold text-ink-2">主要抱怨</h3>
-                <ul className="space-y-1 text-ink-2">{summary.summary.complaints.map((c, i) => <li key={i}><span className="text-ink">{c.theme}</span> <span className="text-xs text-ink-3">{c.share}</span></li>)}</ul>
-              </div>
-            </div>
-            {summary.summary.rating_trend && <p className="mt-3 text-ink-2"><span className="font-semibold">评分变化：</span>{summary.summary.rating_trend}</p>}
-            {summary.summary.notable_changes && <p className="mt-1 text-ink-2"><span className="font-semibold">近期变化：</span>{summary.summary.notable_changes}</p>}
-            {summary.summary.opportunity_hint && <p className="mt-2 rounded-md bg-surface-2 px-3 py-2"><span className="font-semibold">机会提示：</span>{summary.summary.opportunity_hint}</p>}
-          </div>
-        )}
-      </Section>
+      {ratingVals.length > 1 && (
+        <Section title="评分走势">
+          <LineChart series={ratingSeries} height={150} yDomain={[Math.max(1, Math.min(...ratingVals) - 0.2), Math.min(5, Math.max(...ratingVals) + 0.2)]} format={(v) => v.toFixed(2)} />
+        </Section>
       )}
 
-      {/* 走势 */}
-      <Section
-        title="排名走势"
-        extra={<div className="flex gap-1">{[30, 90].map((d) => <button key={d} className={tab(days === d)} onClick={() => setDays(d)}>{d} 天</button>)}</div>}
-      >
-        {ranks.error ? <ErrorBox msg={ranks.error} /> : <LineChart series={rankSeries} invert format={(v) => `#${Math.round(v)}`} emptyText="这段时间没有进过任何榜单" />}
-      </Section>
-      <Section title="评分走势">
-        {ranks.error ? null : (
-          <LineChart
-            series={ratingSeries}
-            height={160}
-            yDomain={ratingVals.length ? [Math.max(1, Math.min(...ratingVals) - 0.2), Math.min(5, Math.max(...ratingVals) + 0.2)] : undefined}
-            format={(v) => v.toFixed(2)}
-          />
-        )}
-      </Section>
-
-      {/* 评论 */}
       <Section title="用户评论">
-        <Reviews appId={appId} country={country} counts={reviewCounts} topics={topics} classified30d={classified30d} />
+        <Reviews appId={appId} country={country} counts={reviewCounts} />
       </Section>
     </main>
-  );
-}
-
-/** Apple CDN 的图片按 URL 里的尺寸返回：{宽}x0w 表示指定宽度、高度按比例 */
-const sized = (u: string, w: number) => u.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${w}x0w.$1`);
-
-/** 截图横向滚动；图片直接从 Apple CDN 加载（不经过我们的服务器）。点开是弹窗预览，可以左右切换；按住 ⌘/Ctrl 点仍在新标签页打开原图 */
-function Screenshots({ urls }: { urls: string[] }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const images = urls.map((u) => ({ thumb: sized(u, 400), full: sized(u, 1290) }));
-  return (
-    <div className="-mx-4 mt-5 overflow-x-auto px-4">
-      <div className="flex gap-3 pb-2">
-        {images.map((im, i) => (
-          <a
-            key={im.full}
-            href={im.full}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => {
-              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              setOpen(i);
-            }}
-            className="shrink-0"
-          >
-            <img src={im.thumb} alt="App 截图" loading="lazy" className="h-72 w-auto rounded-lg border border-line object-contain sm:h-96" />
-          </a>
-        ))}
-      </div>
-      {open !== null && <Lightbox images={images} start={open} onClose={() => setOpen(null)} />}
-    </div>
   );
 }
 
@@ -221,8 +180,7 @@ function Description({ text, releaseNotes }: { text: string; releaseNotes: strin
   const long = text.length > 240 || text.split("\n").length > 5 || !!releaseNotes;
   return (
     <section className="mt-5">
-      <h2 className="mb-1 text-base font-semibold">App 描述</h2>
-      <p className={`whitespace-pre-line text-sm text-ink-2 ${open ? "" : "line-clamp-5"}`}>{text}</p>
+      <p className={`whitespace-pre-line text-ink-2 ${open ? "" : "line-clamp-5"}`}>{text}</p>
       {open && releaseNotes && (
         <>
           <h3 className="mt-4 text-sm font-semibold">最新版本说明</h3>
@@ -230,8 +188,8 @@ function Description({ text, releaseNotes }: { text: string; releaseNotes: strin
         </>
       )}
       {long && (
-        <button onClick={() => setOpen(!open)} className="mt-1 text-sm text-accent hover:underline">
-          {open ? "收起" : releaseNotes ? "展开全部（含最新版本说明）" : "展开全部"}
+        <button onClick={() => setOpen(!open)} className="mt-1 text-sm text-ink-3 hover:text-ink">
+          {open ? "收起" : releaseNotes ? "展开，含最新版本说明" : "展开"}
         </button>
       )}
     </section>

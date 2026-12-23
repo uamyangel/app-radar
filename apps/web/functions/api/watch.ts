@@ -1,7 +1,7 @@
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api, Country } from "../_lib/api.ts";
-import type { RivalPoint, WatchApp, WatchFeedItem, WatchResp } from "../_lib/types.ts";
+import type { WatchApp, WatchFeedItem, WatchResp } from "../_lib/types.ts";
 
 const iso = (col: ReturnType<typeof sql>) => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 const FEED_DAYS = 30;
@@ -28,8 +28,10 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       (d.d - coalesce(b7.snapshot_date, b0.snapshot_date))::int "addedDays",
       r.rank "bestRank", r.genre_id "bestGenreId", r.chart_type "bestChart",
       r7.rank "rank7d", r7.snapshot_date is not null "had7d",
-      (select count(*)::int from reviews v where v.app_id = a.app_id and v.country = a.country and v.reviewed_at > now() - interval '7 days') "reviews7d"
+      (select count(*)::int from reviews v where v.app_id = a.app_id and v.country = a.country and v.reviewed_at > now() - interval '7 days') "reviews7d",
+      mo.usd_30 usd30, mo.usd now, mo.usd_prev prev, mo.series
     from apps a cross join d
+    left join app_money mo on mo.app_id = a.app_id and mo.country = a.country
     left join lateral (
       select rating_count, snapshot_date from app_rating_daily x
       where x.app_id = a.app_id and x.country = a.country and x.rating_count is not null and x.snapshot_date between d.d - 14 and d.d - 7
@@ -52,7 +54,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       order by snapshot_date desc limit 1
     ) r7 on true
     where a.country = ${q.country} and a.app_id = any(${ids})
-    order by "ratingsAdded" desc nulls last, a.rating_count desc nulls last`);
+    order by mo.usd_30 desc nulls last, "ratingsAdded" desc nulls last, a.rating_count desc nulls last`);
   const feed = await db.execute<WatchFeedItem>(sql`
     select * from (
       select 'version' kind, v.app_id::float8 "appId", ${iso(sql`v.version_date`)} at, v.version, v.release_notes text,
@@ -64,8 +66,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       from reviews r
       where r.country = ${q.country} and r.app_id = any(${ids}) and r.reviewed_at > now() - make_interval(days => ${FEED_DAYS})
     ) x order by at desc limit 300`);
-  // 每周摘要里 Sonnet 写的竞品结论（三国一起写的，不按国家分）
-  const [d] = await db.execute<{ week: string; rivals: RivalPoint[] | null }>(sql`
-    select week_start::text week, rivals from digests where rivals is not null order by week_start desc limit 1`);
-  return { apps, feed, rivals: d?.rivals?.length ? { week: d.week, points: d.rivals } : null };
+  const [market] = await db.execute<{ id: number; name: string }>(sql`
+    select m.id::float8 id, m.name from app_markets x join markets m on m.id = x.market_id join market_stats s on s.market_id = m.id
+    where x.app_id = any(${ids}) group by m.id, m.name having count(*) >= 3 order by count(*) desc limit 1`);
+  return { apps, feed, market: market ?? null };
 });

@@ -39,31 +39,15 @@ export function FavoriteButton({ appId, country }: { appId: number; country: str
           disabled={saving || res.loading}
           onClick={() => save(!on)}
           aria-pressed={on}
-          className={`h-8 rounded-md border px-3 text-sm disabled:opacity-50 ${on ? "border-accent bg-accent/10 text-accent" : "border-line text-ink-2 hover:bg-surface-2"}`}
+          className={`h-9 rounded-lg border px-3.5 text-sm disabled:opacity-50 ${on ? "border-ink bg-ink text-surface" : "border-line text-ink hover:border-ink-3"}`}
         >
-          {on ? "★ 已收藏" : "☆ 收藏"}
+          {on ? "已收藏" : "收藏"}
         </button>
         {error && <span className="text-xs text-down">{error}</span>}
       </div>
-      {on && (
-        <div className="flex items-start gap-1.5">
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="为什么收藏（可选）"
-            maxLength={500}
-            rows={2}
-            className="w-full max-w-md rounded-md border border-line bg-surface px-2 py-1 text-sm"
-          />
-          <button
-            disabled={saving || note === (fav.note ?? "")}
-            onClick={() => save(true, note)}
-            className="h-8 shrink-0 rounded-md border border-line px-2 text-xs text-ink-2 hover:bg-surface-2 disabled:opacity-40"
-          >
-            保存
-          </button>
-        </div>
-      )}
+      {on && <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note.trim() !== (fav.note ?? "")) void save(true, note.trim()); }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} placeholder="记一句为什么" aria-label="备注" maxLength={500}
+        className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm placeholder:text-ink-3 sm:w-64" />}
     </div>
   );
 }

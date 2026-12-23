@@ -10,7 +10,7 @@ export type Filters = {
 };
 
 const KEY = "app-radar:filters";
-const DEFAULTS: Filters = { country: "us", genre: 0, chart: "free", date: null, quick: "" };
+const DEFAULTS: Filters = { country: "us", genre: 0, chart: "grossing", date: null, quick: "" };
 const CHARTS = new Set(["free", "paid", "grossing"]);
 const QUICK = new Set(["", "new", "surge", "lowhigh"]);
 
@@ -32,7 +32,7 @@ export function readFilters(search: string): Filters {
   return {
     country: p.get("country") ?? s.country ?? DEFAULTS.country,
     genre: Number.isFinite(genre) ? genre : 0,
-    chart: (CHARTS.has(chart) ? chart : "free") as Filters["chart"],
+    chart: (CHARTS.has(chart) ? chart : "grossing") as Filters["chart"],
     date: p.get("date"),
     quick: (QUICK.has(quick) ? quick : "") as Filters["quick"],
   };

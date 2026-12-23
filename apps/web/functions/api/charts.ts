@@ -30,15 +30,14 @@ export const onRequestGet = api(Q, async (q, db): Promise<ChartsResp> => {
            (select array_position(app_ids, r.app_id) from prev) "prevRank",
            (select array_position(app_ids, r.app_id) from wk) "rank7d",
            h.worst "worst7d",
-           s.summary->>'one_liner' "oneLiner",
-           nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '') snippet,
+           k.id::float8 "marketId", k.name market, mo.usd_30 usd,
+           coalesce(a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) snippet,
            (select sig.tags from app_signals sig where sig.app_id = r.app_id and sig.country = ${q.country} and sig.snapshot_date = ${date} and sig.in_scope) "signalTags"
     from ranked r
     left join apps a on a.app_id = r.app_id and a.country = ${q.country}
     left join hist h on h.app_id = r.app_id
-    left join lateral (
-      select summary from app_summaries where app_id = r.app_id and country = ${q.country} order by week_start desc limit 1
-    ) s on true
+    left join app_money mo on mo.app_id = r.app_id and mo.country = ${q.country}
+    left join app_markets x on x.app_id = r.app_id left join markets k on k.id = x.market_id and k.kind not in ('company', 'other')
     order by r.rank`);
   return { date, historyDays: h?.n ?? 0, rows: [...rows] };
 });

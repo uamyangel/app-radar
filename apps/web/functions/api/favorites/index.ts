@@ -9,37 +9,20 @@ import { accessEmail, crossOrigin } from "../../_lib/write.ts";
 /** 时间统一输出成 UTC 的 ISO 字符串，和其他接口一致（直接查出来的格式随数据库时区变） */
 const iso = (col: ReturnType<typeof sql>) => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
-/**
- * 收藏列表：所有收藏的 App 和评论，最近收藏的在前。
- * 每个 App 的数据优先取当前国家的，当前国家没有就用收藏时的国家；名次是那个国家最新一天的最好名次。
- */
-export const onRequestGet = api(z.object({ country: Country }), async (q, db): Promise<FavoritesResp> => {
+/** 收藏的 App 和评论，最近收藏的在前 */
+export const onRequestGet = api(z.object({}), async (_q, db): Promise<FavoritesResp> => {
   const rows = await db.execute<FavoriteRow>(sql`
-    select f.app_id::float8 "appId", f.country "starredIn", f.note, ${iso(sql`f.created_at`)} "createdAt",
-      a.country "dataCountry", a.name, a.developer, a.icon_url "iconUrl", a.primary_genre_id "genreId",
-      a.rating_avg::float8 "ratingAvg", a.rating_count "ratingCount", ${iso(sql`a.version_date`)} "versionDate",
-      s.summary->>'one_liner' "oneLiner",
-      nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '') snippet,
-      r.rank "bestRank", r.genre_id "bestGenreId", r.chart_type "bestChart"
+    select f.app_id::float8 "appId", coalesce(a.country, f.country) country, f.note, ${iso(sql`f.created_at`)} "createdAt", a.name, a.developer, a.icon_url "iconUrl",
+      coalesce(a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) subtitle,
+      m.usd, m.now, m.prev, (select json_build_object('id', k.id, 'name', k.name) from app_markets x join markets k on k.id = x.market_id where x.app_id = f.app_id and k.kind not in ('company', 'other')) market
     from favorites f
-    left join lateral (
-      select * from apps where app_id = f.app_id
-      order by (country = ${q.country}) desc, (country = f.country) desc limit 1
-    ) a on true
-    left join lateral (
-      select summary from app_summaries where app_id = f.app_id and country = a.country order by week_start desc limit 1
-    ) s on true
-    left join lateral (
-      select array_position(app_ids, f.app_id) rank, genre_id, chart_type from chart_snapshots
-      where country = a.country and f.app_id = any(app_ids)
-        and snapshot_date = (select max(snapshot_date) from chart_snapshots where country = a.country)
-      order by 1 limit 1
-    ) r on true
+    left join lateral (select * from apps where app_id = f.app_id order by (country = f.country) desc limit 1) a on true
+    left join lateral (select sum(usd_30)::float8 usd, sum(usd)::float8 now, sum(usd_prev)::float8 prev from app_money where app_id = f.app_id) m on true
     order by f.created_at desc`);
   const reviews = await db.execute<FavoriteReviewRow>(sql`
     select f.review_id "reviewId", f.note, ${iso(sql`f.created_at`)} "createdAt",
       r.app_id::float8 "appId", r.country, a.name "appName", a.icon_url "iconUrl",
-      r.rating, r.title, r.content, ${iso(sql`r.reviewed_at`)} "reviewedAt", r.lang, r.gist
+      r.rating, r.title, r.content, ${iso(sql`r.reviewed_at`)} "reviewedAt", r.lang
     from favorite_reviews f
     join reviews r on r.review_id = f.review_id
     left join apps a on a.app_id = r.app_id and a.country = r.country

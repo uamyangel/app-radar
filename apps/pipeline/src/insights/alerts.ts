@@ -3,9 +3,11 @@
  *   冲进品类付费榜或畅销榜前 10（昨天还不在前 10）
  *   新版本的更新说明提到收费方式或付费页，或者涉及实时构图、取景、姿势指导（你的产品的核心功能）
  *   商店页的内购或买断价变了
- * 每周摘要之外，只有这些和新的「值得看」会打扰你。
+ *   关注的赛道、竞品最集中的赛道里，有新人第一次冲进畅销榜，每月约 2000 美元以上
+ * 每周摘要之外，只有这些会打扰你。
  */
 import { coreFeature, coreSnippet, modelSnippet, notesKind, storeDiff } from "@app-radar/shared/digest";
+import { usdText } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { notify } from "./auto.ts";
 import { log, type RunCtx } from "./runner.ts";
@@ -66,6 +68,15 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     if (money.length) found.push({ key: `store:${c.appId}:${c.country}:${c.seenOn}`, text: `竞品 ${c.name}（${CC[c.country]}）${money.join("；").slice(0, 80)}` });
   }
 
+  const rivals = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
+  const joined = await ctx.db.execute<{ id: number; name: string; market: string; usd: number }>(sql`
+    select m.app_id::float8 id, max(a.name) name, k.name market, sum(m.usd)::float8 usd
+    from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id join apps a on a.app_id = m.app_id and a.country = m.country
+    where m.newcomer and (exists (select 1 from market_marks mk where mk.market_id = k.id and mk.mark = 'follow')
+       or (select count(*) from app_markets y where y.market_id = k.id and y.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) >= 3)
+    group by m.app_id, k.name having min(m.first_on) >= current_date - 3 and sum(m.usd) >= 2000`);
+  for (const j of joined) found.push({ key: `new:${j.id}`, text: `${j.market}来了新人 ${j.name}，每月约${usdText(j.usd)}` });
+
   const sent: string[] = [];
   for (const f of found) {
     // 同一个竞品 7 天内只推一次名次（几国几个榜轮流进前 10 时不连发）
@@ -78,7 +89,7 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     if ((r as unknown as unknown[]).length) sent.push(f.text);
   }
   if (sent.length) {
-    notify(sent.length === 1 ? sent[0]! : `${sent[0]!}（另有 ${sent.length - 1} 条，见本周页）`);
+    notify(sent.length === 1 ? sent[0]! : `${sent[0]!}（另有 ${sent.length - 1} 条，见跟踪页）`);
     for (const t of sent) log("alerts", t);
   }
   return sent;

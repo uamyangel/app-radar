@@ -1,0 +1,194 @@
+/**
+ * 畅销榜名次 → 月收入（docs/market-method.md 第 3 节）。只做算术，不碰数据库。
+ *
+ * 收入随名次按幂律下降：收入 ≈ K × 名次^(-β)。每个国家的总畅销榜一条线，每个品类畅销榜一条线。品类线用两种互相独立的观测来定：
+ *   1. 接总榜：同一天同时在总榜和品类榜上的 App，收入只有一个，两条线在那里相交。只覆盖品类头部
+ *   2. 名次抖动：一天只卖出几单的 App，多一单少一单名次就大变；卖几千单的名次很稳。
+ *      抖动的方差 = 需求本身的波动 + 常数 ÷ 收入（泊松噪声），常数由接得上总榜的品类拟合。覆盖品类中段和尾部
+ * 绝对值（每国总榜第 100 名一个月多少钱）用公开披露过收入的 App 定，见 OVERALL。
+ * 小品类榜尾是凑数的：没有销售，苹果按固定顺序排，相邻两个 App 天天挨在一起。查出来的名次之后一律算 0。
+ */
+import { CCS, type Cc } from "./markets.ts";
+
+export type Curve = {
+  /** 第 10 名的月收入（美元） */
+  usd10: number;
+  beta: number;
+  /** 这个名次之后没有真实销售 */
+  cut: number;
+  /** 接总榜用到几个 App；第 30–70 名的抖动方差 */
+  links: number;
+  jitter: number | null;
+};
+export type MoneyModel = { curves: Record<string, Curve> };
+export type Snapshot = { country: Cc; genreId: number; date: string; appIds: number[] };
+
+/**
+ * 总畅销榜（含游戏）第 100 名的月收入（美元，苹果抽成前）和幂指数。
+ * 美区取公开曲线（约 220 万）和 23 个公开单品数字（约 440 万，偏年底旺季）的中间；日区、中区按三国 iOS 总收入的比例缩放，再用仅有的 4 个公开数字往回收
+ */
+export const OVERALL: Record<Cc, { usd100: number; alpha: number }> = {
+  us: { usd100: 3_000_000, alpha: 0.85 },
+  jp: { usd100: 650_000, alpha: 0.85 },
+  cn: { usd100: 1_600_000, alpha: 0.85 },
+};
+/**
+ * 美区各品类的修正：用 49 个公开过的单品收入（不在总榜上的）和模型的比值收缩得来，没列的是 1。
+ * 健康和教育的公开数字多在年底旺季，只按一半的幅度修。日区、中区没有足够的公开数字，不修
+ */
+const US_GENRE: Record<number, number> = { 6013: 2, 6017: 1.8, 6002: 1.5, 6012: 1.2, 6000: 1.1, 6018: 0.95, 6015: 0.85, 6024: 0.8, 6023: 0.7, 6009: 0.6 };
+/** 和公开数字核对的结果（2026-12-23）：留一验证的典型误差倍数和点数。页面上照实写 */
+export const MONEY_ERROR = { us: { x: 1.6, n: 49 }, jp: { x: 3, n: 3 }, cn: { x: 3, n: 1 } } as const;
+/** 品类内幂指数的先验 */
+const BETA = { mean: 1.15, sd: 0.15 };
+
+export const usdAtOverall = (cc: Cc, rank: number) => OVERALL[cc].usd100 * (100 / rank) ** OVERALL[cc].alpha;
+export const usdAtRank = (c: Curve, rank: number) => (rank > c.cut ? 0 : c.usd10 * (10 / rank) ** c.beta);
+
+/** 一个 App 某天的月化收入：在总榜上就按总榜的名次；否则按品类榜的名次，但不会高过总榜第 100 名 */
+export function monthlyUsd(m: MoneyModel, cc: Cc, genre: number, rank: number | null, overallRank: number | null): number {
+  if (overallRank !== null) return usdAtOverall(cc, overallRank);
+  const c = rank === null ? undefined : m.curves[`${cc}:${genre}`];
+  return c ? Math.min(usdAtRank(c, rank!), OVERALL[cc].usd100) : 0;
+}
+
+const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2) : NaN; };
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+/** 稳健方差：中位绝对偏差 × 1.4826 的平方，几个真暴涨暴跌的 App 不影响 */
+const robustVar = (xs: number[]) => { const m = median(xs); return (1.4826 * median(xs.map((x) => Math.abs(x - m)))) ** 2; };
+const nextDay = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10);
+
+const BANDS = [{ lo: 10, hi: 30, at: 17 }, { lo: 30, hi: 70, at: 45 }] as const;
+
+type CatFacts = {
+  key: string; cc: Cc;
+  links: { lr: number; lusd: number; days: number }[]; // 每个接得上的 App：品类名次的对数、总榜换出来的收入的对数
+  jitter: (number | null)[]; // 对应 BANDS
+  cut: number;
+};
+
+/** 从榜单历史里取出每个品类的观测 */
+export function factsOf(snaps: Snapshot[]): CatFacts[] {
+  const at = new Map<string, Map<number, number>>(); // `cc:g:date` → appId → rank
+  const lists = new Map<string, number[]>();
+  const cats = new Map<string, { cc: Cc; g: number; dates: string[] }>();
+  for (const s of snaps) {
+    const k = `${s.country}:${s.genreId}`;
+    at.set(`${k}:${s.date}`, new Map(s.appIds.map((id, i) => [id, i + 1])));
+    lists.set(`${k}:${s.date}`, s.appIds);
+    if (!cats.has(k)) cats.set(k, { cc: s.country, g: s.genreId, dates: [] });
+    cats.get(k)!.dates.push(s.date);
+  }
+  const out: CatFacts[] = [];
+  for (const [key, c] of cats) {
+    if (c.g === 0) continue;
+    const byApp = new Map<number, { lr: number[]; lusd: number[] }>();
+    const diffs: number[][] = BANDS.map(() => []);
+    const glue = Array.from({ length: 10 }, () => [0, 0]); // 每 10 名一段：相邻两个 App 第二天还挨着的次数、总次数
+    for (const d of c.dates) {
+      const list = lists.get(`${key}:${d}`)!;
+      const overall = at.get(`${c.cc}:0:${d}`);
+      list.forEach((id, i) => {
+        const o = overall?.get(id);
+        if (o === undefined) return;
+        const e = byApp.get(id) ?? { lr: [], lusd: [] };
+        e.lr.push(Math.log(i + 1)); e.lusd.push(Math.log(usdAtOverall(c.cc, o)));
+        byApp.set(id, e);
+      });
+      const next = at.get(`${key}:${nextDay(d)}`);
+      if (!next) continue;
+      list.forEach((id, i) => {
+        const r = i + 1;
+        BANDS.forEach((b, bi) => { if (r >= b.lo && r < b.hi) diffs[bi]!.push(Math.log((next.get(id) ?? 150) / r)); });
+        const n0 = next.get(id), n1 = list[i + 1] === undefined ? undefined : next.get(list[i + 1]!);
+        if (n0 !== undefined && n1 !== undefined) { const g = glue[Math.min(9, Math.floor(i / 10))]!; g[1]!++; if (n1 - n0 === 1) g[0]!++; }
+      });
+    }
+    // 从第 21 名起，连续两段都有三成以上「天天挨着」，说明从这里开始是凑数的
+    let cut = 100;
+    const share = glue.map(([a, b]) => (b! > 0 ? a! / b! : 0));
+    for (let i = 2; i < 9; i++) if (share[i]! >= 0.3 && share[i + 1]! >= 0.3) { cut = i * 10; break; }
+    out.push({
+      key, cc: c.cc, cut,
+      links: [...byApp.values()].map((e) => ({ lr: mean(e.lr), lusd: mean(e.lusd), days: e.lr.length })),
+      jitter: diffs.map((xs) => (xs.length >= 60 ? robustVar(xs) : null)),
+    });
+  }
+  return out;
+}
+
+/** 品类线的加权最小二乘：log 收入 = a − β·log 名次，β 带先验 */
+function fitLine(obs: { lr: number; lusd: number; sd: number }[]): { a: number; beta: number } | null {
+  if (!obs.length) return null;
+  // 先验写成对 β 的一个观测；两个未知数的正规方程
+  let sw = 0, sx = 0, sy = 0, sxx = 1 / BETA.sd ** 2, sxy = -BETA.mean / BETA.sd ** 2;
+  for (const o of obs) { const w = 1 / o.sd ** 2; sw += w; sx += w * o.lr; sy += w * o.lusd; sxx += w * o.lr ** 2; sxy += w * o.lr * o.lusd; }
+  const det = sw * sxx - sx * sx;
+  const a = (sy * sxx - sx * sxy) / det;
+  return { a, beta: -(sw * sxy - sx * sy) / det };
+}
+
+/** 接总榜的观测：同品类几个 App 的误差不独立（都压在总榜那条线上），给一个共同的下限 */
+const linkObs = (f: CatFacts) => f.links.map((l) => ({ lr: l.lr, lusd: l.lusd, sd: Math.sqrt(0.3 ** 2 + 0.25 ** 2 * f.links.length + 1 / l.days) }));
+
+/** 抖动里需求本身的波动（s0）和泊松项的常数（A，方差 = s0 + A ÷ 月收入），用接得上 3 个以上 App 的品类拟合 */
+export function fitJitter(facts: CatFacts[]): { s0: number; A: number; n: number } {
+  const pts = facts.filter((f) => f.links.length >= 3 && f.jitter[1] !== null && f.cut === 100).map((f) => {
+    const l = fitLine(linkObs(f))!;
+    return { v: f.jitter[1]!, x: Math.exp(-(l.a - l.beta * Math.log(BANDS[1].at))) }; // x = 1 ÷ 第 45 名的月收入
+  });
+  const s0 = Math.min(...pts.map((p) => p.v)) * 0.9;
+  return { s0, A: median(pts.filter((p) => p.v > s0 * 1.5).map((p) => (p.v - s0) / p.x)), n: pts.length };
+}
+
+export function fitMoney(snaps: Snapshot[]): MoneyModel & { jitter: { s0: number; A: number; n: number } } {
+  const facts = factsOf(snaps);
+  const jit = fitJitter(facts);
+  const curves: Record<string, Curve> = {};
+  for (const f of facts) {
+    const obs = linkObs(f);
+    BANDS.forEach((b, i) => {
+      const v = f.jitter[i];
+      if (v == null || b.at > f.cut) return;
+      // 抖动接近需求本身的波动时，几乎不含收入信息：误差放大
+      const signal = v - jit.s0;
+      if (signal < jit.s0 * 0.25) return;
+      obs.push({ lr: Math.log(b.at), lusd: Math.log(jit.A / signal), sd: 0.45 * (1 + jit.s0 / signal) });
+    });
+    const l = fitLine(obs);
+    if (!l) continue;
+    const fix = f.cc === "us" ? US_GENRE[Number(f.key.slice(3))] ?? 1 : 1;
+    curves[f.key] = { usd10: Math.round(fix * Math.exp(l.a - l.beta * Math.log(10))), beta: Math.round(l.beta * 100) / 100, cut: f.cut, links: f.links.length, jitter: f.jitter[1] ?? null };
+  }
+  return { curves, jitter: jit };
+}
+export { CCS };
+
+/**
+ * 不在畅销榜前 100 的日子，收入按第 100 名的多少倍估。榜单只给前 100，所以把榜人为截到前 40 来量：
+ * 掉出前 40 的那天它实际在 41 到 100 名的哪里是知道的（2026-12-23，33 天，6 万多个 App×天；掉出前 100 的按第 100 名的 0.35 倍）。
+ * 行：每 30 天里在榜几天（1、2–3、4–7、8–15、16–22、23 以上）；列：离最近一个在榜的日子几天（1、2–3、4–7、8–14、15 以上）。
+ * 之前一律按 0.5，偶尔露一两天面的 App 会被高估近一倍。
+ */
+const OFF = [
+  [0.5, 0.31, 0.27, 0.25, 0.25],
+  [0.56, 0.37, 0.32, 0.29, 0.26],
+  [0.66, 0.49, 0.43, 0.38, 0.34],
+  [0.74, 0.61, 0.53, 0.42, 0.36],
+  [0.81, 0.67, 0.53, 0.42, 0.36],
+  [0.84, 0.68, 0.53, 0.42, 0.36],
+] as const;
+const row = (k: number) => (k < 1.5 ? 0 : k < 3.5 ? 1 : k < 7.5 ? 2 : k < 15.5 ? 3 : k < 22.5 ? 4 : 5);
+const col = (d: number) => (d <= 1 ? 0 : d <= 3 ? 1 : d <= 7 ? 2 : d <= 14 ? 3 : 4);
+/** on：上架以后每个采到的日子在不在榜。返回每天的倍数，在榜的日子是 1 */
+export function offChart(on: boolean[]): number[] {
+  const k = (30 * on.filter(Boolean).length) / Math.max(1, on.length);
+  const at = on.flatMap((x, i) => (x ? [i] : []));
+  return on.map((x, i) => (x ? 1 : at.length ? OFF[row(k)]![col(Math.min(...at.map((j) => Math.abs(j - i))))]! : 0));
+}
+
+/**
+ * 每天取自己和前后各一天的中位数（两头只有两个数就取平均）。
+ * 品类前几名之间的收入差得很陡，某天从第 3 冲到第 1 又回来，折算出来会跳三倍再跳回去，真实收入不会这样
+ */
+export const steady = (xs: number[]): number[] => xs.map((x, i) => (xs.length < 2 ? x : median(xs.slice(Math.max(0, i - 1), i + 2))));

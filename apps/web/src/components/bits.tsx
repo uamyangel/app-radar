@@ -40,9 +40,9 @@ export function ErrorBox({ msg }: { msg: string }) {
 
 export function Section({ title, extra, children }: { title: string; extra?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="mt-6">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold">{title}</h2>
+    <section className="mt-10">
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <h2 className="text-xl font-semibold">{title}</h2>
         {extra}
       </div>
       {children}
@@ -61,18 +61,16 @@ export function DetailTop({ onBack, country, countries, onCountry }: {
   const switchable = onCountry && countries.length > 1;
   return (
     <div className="mt-3 flex items-center justify-between gap-2">
-      <button onClick={onBack} className="-ml-1 h-8 rounded-md px-1 text-sm text-ink-2 hover:text-ink">← 返回</button>
+      <button onClick={onBack} className="-ml-1 h-9 rounded-md px-1 text-sm text-ink-2 hover:text-ink">← 返回</button>
       {switchable ? (
-        <div className="flex overflow-hidden rounded-md border border-line text-xs" role="radiogroup" aria-label="国家/地区">
+        <div className="inline-flex rounded-lg bg-surface-2 p-0.5 text-sm" role="radiogroup" aria-label="国家">
           {countries.map((c) => (
             <button key={c.code} role="radio" aria-checked={c.code === country} onClick={() => onCountry(c.code)}
-              className={`h-7 px-2.5 ${c.code === country ? "bg-ink text-surface" : "text-ink-2 hover:bg-surface-2"}`}>
-              {c.name}
-            </button>
+              className={`h-8 rounded-md px-3 ${c.code === country ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}>{c.name}</button>
           ))}
         </div>
       ) : (
-        <span className="text-xs text-ink-3">{name(country)}的数据</span>
+        <span className="text-sm text-ink-3">{name(country)}</span>
       )}
     </div>
   );

@@ -1,77 +1,55 @@
-import type { FavoriteReviewRow, FavoritesResp, MetaResp } from "../../functions/_lib/types.ts";
-import { AppIcon, Empty, ErrorBox, Stars } from "../components/bits.tsx";
+import type { FavoriteReviewRow, FavoriteRow, FavoritesResp } from "../../functions/_lib/types.ts";
+import { AppIcon, ErrorBox } from "../components/bits.tsx";
+import { langOf, starText } from "../components/Reviews.tsx";
 import { ReviewStar } from "../components/ReviewStar.tsx";
-import { qs, useApi } from "../lib/api.ts";
-import { fmtCount, fmtDate } from "../lib/format.ts";
+import { useApi } from "../lib/api.ts";
+import { fmtUsd } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore } from "../lib/router.ts";
+import { Trend } from "../market/bits.tsx";
 
-/** 收藏：App 和评论（在跟踪页里按 tab 切换），最近收藏的在前；App 的数据优先用当前国家的 */
-export function FavoritesPage({ meta, country, tab }: { meta: MetaResp; country: string; tab: "apps" | "reviews" }) {
-  const res = useApi<FavoritesResp>(`/api/favorites?${qs({ country })}`);
+/** 收藏的 App 和评论，最近收藏的在前 */
+export function FavoritesPage({ tab }: { tab: "apps" | "reviews" }) {
+  const res = useApi<FavoritesResp>("/api/favorites");
   useScrollRestore(!!res.data);
-  const genreName = (id: number | null) => meta.genres.find((g) => g.id === id)?.zh ?? "";
-  const countryName = (cc: string | null) => meta.countries.find((c) => c.code === cc)?.name ?? cc ?? "";
-  const chartName = (c: string | null) => meta.charts.find((x) => x.code === c)?.name ?? c ?? "";
-
   return (
-    <main className="mx-auto max-w-4xl px-4 pb-16">
-      {res.error ? <div className="mt-4"><ErrorBox msg={res.error} /></div>
-        : !res.data ? <div className="mt-4 h-32 animate-pulse rounded-lg bg-surface-2" />
-        : tab === "reviews" ? <ReviewList rows={res.data.reviews} countryName={countryName} />
-        : res.data.rows.length === 0 ? <div className="mt-4"><Empty>还没有收藏。在 App 详情页点「☆ 收藏」，就会出现在这里。</Empty></div>
-        : (
-          <ul className="mt-3 divide-y divide-line border-y border-line">
-            {res.data.rows.map((r) => (
-              <li key={r.appId}>
-                <a href={`/app/${r.appId}?country=${r.dataCountry ?? r.starredIn}`} onClick={onLinkClick} className="flex gap-3 px-1 py-3 hover:bg-surface-2">
-                  <AppIcon url={r.iconUrl} size={48} alt={r.name ?? ""} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate font-medium">{r.name ?? `App #${r.appId}`}</span>
-                      <span className="tabular shrink-0 text-xs text-ink-3">收藏于 {fmtDate(r.createdAt)}</span>
-                    </div>
-                    <div className="truncate text-xs text-ink-3">
-                      {[r.developer, genreName(r.genreId), r.dataCountry !== country ? `${countryName(r.dataCountry)}的数据` : null].filter(Boolean).join(" · ")}
-                    </div>
-                    {(r.oneLiner ?? r.snippet) && <div className="mt-0.5 line-clamp-2 text-sm text-ink-2">{r.oneLiner ?? r.snippet}</div>}
-                    <div className="tabular mt-1 flex flex-wrap gap-x-3 text-xs text-ink-2">
-                      <span><Stars value={r.ratingAvg} size="text-xs" /> <span className="text-ink-3">（{fmtCount(r.ratingCount)}）</span></span>
-                      <span>{r.bestRank ? `${r.bestGenreId ? genreName(r.bestGenreId) : "总榜"}·${chartName(r.bestChart)} #${r.bestRank}` : "今天不在榜"}</span>
-                      <span className="text-ink-3">更新于 {fmtDate(r.versionDate)}</span>
-                    </div>
-                    {r.note && <div className="mt-1.5 rounded-md bg-surface-2 px-2 py-1 text-sm">{r.note}</div>}
-                  </div>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
+    <main className="mx-auto max-w-6xl px-4 pb-20">
+      {res.error ? <div className="mt-6"><ErrorBox msg={res.error} /></div>
+        : !res.data ? <div className="mt-6 h-32 animate-pulse rounded-xl bg-surface-2" />
+        : tab === "reviews"
+          ? res.data.reviews.length ? <ul className="mt-4 max-w-3xl divide-y divide-line">{res.data.reviews.map((r) => <ReviewItem key={r.reviewId} r={r} />)}</ul> : <p className="mt-8 text-ink-3">还没有收藏评论。App页面里每条评论右边有「收藏」。</p>
+          : res.data.rows.length ? <ul className="mt-4 divide-y divide-line">{res.data.rows.map((r) => <AppItem key={r.appId} r={r} />)}</ul> : <p className="mt-8 text-ink-3">还没有收藏App。打开一个App，点「收藏」。</p>}
     </main>
   );
 }
 
-/** 收藏的评论：原文、所属 App、日期和备注；可以在这里取消收藏或改备注 */
-function ReviewList({ rows, countryName }: { rows: FavoriteReviewRow[]; countryName: (cc: string | null) => string }) {
-  if (rows.length === 0) return <div className="mt-4"><Empty>还没有收藏评论。在 App 详情页的评论或需求页的原话旁点「☆ 收藏」。</Empty></div>;
+function AppItem({ r }: { r: FavoriteRow }) {
   return (
-    <ul className="mt-3 divide-y divide-line border-y border-line">
-      {rows.map((r) => (
-        <li key={r.reviewId} className="px-1 py-3">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
-            <a href={`/app/${r.appId}?country=${r.country}`} onClick={onLinkClick} className="flex items-center gap-1.5 font-medium text-ink hover:underline">
-              <AppIcon url={r.iconUrl} size={20} />{r.appName ?? `App #${r.appId}`}
-            </a>
-            <span className={r.rating <= 2 ? "text-down" : "text-ink"}>{"★".repeat(r.rating)}</span>
-            <span className="tabular">{fmtDate(r.reviewedAt)} · {countryName(r.country)}</span>
-            <span className="tabular">收藏于 {fmtDate(r.createdAt)}</span>
-          </div>
-          {r.gist && <div lang="zh" className="mt-1 text-sm font-medium">→ {r.gist}</div>}
-          <div lang={r.lang === "zh" ? "zh" : r.lang === "ja" ? "ja" : undefined} className="mt-0.5 text-sm text-ink-2">
-            {r.title && <span className="font-medium text-ink">{r.title} </span>}{r.content}
-          </div>
-          <div className="mt-1.5"><ReviewStar reviewId={r.reviewId} /></div>
-        </li>
-      ))}
-    </ul>
+    <li>
+      <a href={`/app/${r.appId}?country=${r.country}`} onClick={onLinkClick} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 py-3.5 hover:bg-surface-2">
+        <AppIcon url={r.iconUrl} size={52} />
+        <span className="min-w-0">
+          <span className="block truncate text-[17px] font-semibold">{r.name ?? r.appId}</span>
+          <span className="block truncate text-sm text-ink-2">{[r.market?.name, r.subtitle].filter(Boolean).join("，")}</span>
+          {r.note && <span className="mt-1 block text-sm">{r.note}</span>}
+        </span>
+        <span className="tabular text-right">
+          {r.usd ? <><span className="block text-[17px] font-semibold">{fmtUsd(r.usd)}</span><span className="block text-sm"><Trend now={r.now ?? 0} prev={r.prev} /></span></> : <span className="text-sm text-ink-3">没上过畅销榜</span>}
+        </span>
+      </a>
+    </li>
+  );
+}
+
+function ReviewItem({ r }: { r: FavoriteReviewRow }) {
+  return (
+    <li className="py-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-3">
+        <a href={`/app/${r.appId}?country=${r.country}`} onClick={onLinkClick} className="flex items-center gap-2 font-medium text-ink hover:underline"><AppIcon url={r.iconUrl} size={22} />{r.appName ?? r.appId}</a>
+        <span className="text-ink">{starText(r.rating)}</span>
+        <span className="tabular">{r.reviewedAt.slice(0, 10)}</span>
+      </div>
+      <div lang={langOf(r.lang)} className="mt-1.5">{r.title && <div className="font-medium">{r.title}</div>}<p className="whitespace-pre-line text-ink-2">{r.content}</p></div>
+      <div className="mt-2"><ReviewStar reviewId={r.reviewId} /></div>
+    </li>
   );
 }

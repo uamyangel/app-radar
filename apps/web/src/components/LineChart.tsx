@@ -11,7 +11,7 @@ type Props = {
   emptyText?: string;
 };
 
-const M = { top: 10, right: 14, bottom: 24, left: 40 };
+const M = { top: 10, right: 20, bottom: 24, left: 54 };
 const DAY = 86_400_000;
 
 /** 从最早到最晚，按天补齐的日期轴（缺的日期 = 当天不在榜，线在这里断开） */
@@ -110,7 +110,7 @@ export function LineChart({ series, invert = false, yDomain, format = String, he
             </g>
           ))}
           {dates.map((d, i) =>
-            i % xTickEvery === 0 || i === dates.length - 1 ? (
+            (i % xTickEvery === 0 && dates.length - 1 - i >= xTickEvery * 0.7) || i === dates.length - 1 ? (
               <text key={d} x={x(i)} y={height - 6} textAnchor="middle" fontSize={11} fill="var(--ink-3)" className="tabular">
                 {d.slice(5)}
               </text>

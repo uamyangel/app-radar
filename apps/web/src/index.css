@@ -12,37 +12,47 @@
   --color-accent: var(--accent);
   --color-up: var(--up);
   --color-down: var(--down);
+  --color-new: var(--new);
+  --color-new-soft: var(--new-soft);
+  --color-mute: var(--mute);
 }
 
 :root {
   color-scheme: light;
-  --surface: #fcfcfb;
-  --surface-2: #f3f3f1;
-  --line: #e4e3df;
-  --ink: #0b0b0b;
-  --ink-2: #52514e;
-  --ink-3: #8a8984;
-  --accent: #2a78d6;
-  --up: #0a7d3c;
+  --surface: #ffffff;
+  --surface-2: #f3f4f6;
+  --line: #e2e5ea;
+  --ink: #15171c;
+  --ink-2: #505763;
+  --ink-3: #7b828e;
+  --accent: #1f5fd6;
+  /* 绿色只有一个意思：新人（一年内上架的小团队）的钱。涨跌、链接、状态都不用它 */
+  --new: #078a4a;
+  --new-soft: #d6efe1;
+  --mute: #c9ced6; /* 图上不是主角的点和条 */
+  --up: #1f5fd6;
   --down: #c2392f;
   /* 图表分类色（dataviz 参考色板，已验证色盲可区分），按固定顺序使用 */
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-  --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --surface: #1a1a19;
-    --surface-2: #232322;
-    --line: #34332f;
-    --ink: #f0efec;
-    --ink-2: #c3c2b7;
-    --ink-3: #8f8e86;
-    --accent: #3987e5;
-    --up: #3fbf74;
+    --surface: #15171b;
+    --surface-2: #20232a;
+    --line: #31353d;
+    --ink: #f0f2f5;
+    --ink-2: #b9bfc9;
+    --ink-3: #8d949f;
+    --accent: #6aa3f5;
+    --new: #35c47c;
+    --new-soft: #17402b;
+    --mute: #4a505b;
+    --up: #6aa3f5;
     --down: #ec6b62;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-    --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
   }
 }
 
@@ -50,7 +60,19 @@ body {
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 .tabular { font-variant-numeric: tabular-nums; }
+
+/* 扣费投诉集中的新人拿到的钱：斜纹，和绿色分得开，也不靠颜色 */
+.hatch { background: repeating-linear-gradient(135deg, var(--ink-3) 0 2px, transparent 2px 5px); }
+
+/* 横向滚动的截图条：不显示滚动条 */
+.strip { overflow-x: auto; scrollbar-width: none; }
+.strip::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .grow-in { animation: grow-in 500ms cubic-bezier(.2, .8, .2, 1) both; transform-origin: left; }
+  @keyframes grow-in { from { transform: scaleX(0); } }
+}

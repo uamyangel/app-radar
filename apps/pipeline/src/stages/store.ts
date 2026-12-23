@@ -4,8 +4,27 @@ import { parseWebApp, WEB_HEADERS, webAppUrl, type StorePage } from "../apple.ts
 import { Job, log, type Ctx } from "../context.ts";
 import { trackedIds, watchIds } from "./apps.ts";
 
+/** 赛道页要比价格的 App：在赚钱的新人，加上新人赚得最多的 120 个赛道里每个赛道的前 5 名。价格不常变，每个 App 一周抓一次 */
+const MARKETS = 120, PER_MARKET = 5, NEWCOMER_USD = 2000, MARKET_EVERY_DAYS = 7, MARKET_PER_DAY = 250;
+async function marketIds(ctx: Ctx, cc: Country): Promise<number[]> {
+  if (!ctx.db) return [];
+  const rows = await ctx.db.execute<{ id: number }>(sql`
+    with top as (
+      select s.market_id from market_stats s join markets k on k.id = s.market_id where k.kind = 'consumer'
+      order by (s.data->'total'->>'newUsd')::float8 desc limit ${MARKETS}),
+    ranked as (
+      select m.app_id, m.usd_30, m.newcomer, coalesce(k.merged_into, k.id) in (select market_id from top) hot,
+             row_number() over (partition by coalesce(k.merged_into, k.id) order by m.usd_30 desc) rn
+      from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id where m.country = ${cc})
+    select r.app_id::float8 id from ranked r join apps a on a.app_id = r.app_id and a.country = ${cc}
+    where ((r.newcomer and r.usd_30 >= ${NEWCOMER_USD}) or (r.hot and r.rn <= ${PER_MARKET}))
+      and (a.store_checked_on is null or a.store_checked_on <= ${ctx.date}::date - ${MARKET_EVERY_DAYS}::int)
+    order by a.store_checked_on nulls first, r.usd_30 desc limit ${ctx.limit ?? MARKET_PER_DAY}`);
+  return rows.map((r) => r.id);
+}
+
 /**
- * 商店页阶段：机会相关的 App（事件 App、卡片里的老大）和追踪名单，每天抓一次商店页的副标题和内购价格表。
+ * 商店页阶段：机会相关的 App（事件 App、卡片里的老大）和追踪名单，每天抓一次商店页的副标题和内购价格表；赛道成员每周轮一遍。
  * 这是「变现」那一问的直接证据（周、年、终身各卖多少），也是以后补不回来的历史：定位和价格一变，就在 app_store_changes 记一行。
  * 和评论共用 apps.apple.com 的限流间隔；放在评论之前，评论阶段超时也不会挤掉它。今天已经抓过的跳过（可重复运行）。
  */
@@ -14,7 +33,7 @@ export async function runStore(ctx: Ctx) {
   ctx.http.setHostInterval("apps.apple.com", ctx.cfg.reviews.web_min_interval_ms);
   const s = { apps: 0, fetched: 0, skipped_today: 0, not_found: 0, failed: 0, changed: 0, with_iap: 0 };
   for (const cc of ctx.countries) {
-    const ids = [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc))])];
+    const ids = [...new Set([...watchIds(ctx.cfg, cc), ...(await trackedIds(ctx, cc)), ...(await marketIds(ctx, cc))])];
     const done = ctx.db ? new Set((await ctx.db.execute<{ id: number }>(sql`
       select app_id::float8 id from apps where country = ${cc} and store_checked_on = ${ctx.date}::date`)).map((r) => r.id)) : new Set<number>();
     const todo = ids.filter((id) => !done.has(id)).slice(0, ctx.limit ?? Infinity);

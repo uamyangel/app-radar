@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from "react";
+import type { Cc, MarketMark, MarketSide } from "../../functions/_lib/types.ts";
+import { Lightbox } from "../components/Lightbox.tsx";
+import { clearCache, postJson } from "../lib/api.ts";
+import { CC_ZH, fmtUsd, trend } from "../lib/money.ts";
+import { navigate } from "../lib/router.ts";
+
+export type Scope = Cc | "all";
+export const SCOPES: Scope[] = ["all", "us", "jp", "cn"];
+export const scopeOf = (search: string): Scope => { const v = new URLSearchParams(search).get("cc") as Scope; return SCOPES.includes(v) ? v : "all"; };
+
+/** 看三国合计还是某一国：放在地址里，刷新、返回、发链接都还在 */
+export function ScopeTabs({ value, available }: { value: Scope; available?: Scope[] }) {
+  const go = (cc: Scope) => {
+    const p = new URLSearchParams(location.search);
+    if (cc === "all") p.delete("cc"); else p.set("cc", cc);
+    navigate(location.pathname + (p.size ? `?${p}` : ""), { replace: true });
+  };
+  return (
+    <div className="inline-flex rounded-lg bg-surface-2 p-0.5 text-sm" role="radiogroup" aria-label="国家">
+      {SCOPES.filter((c) => c === "all" || !available || available.includes(c)).map((c) => (
+        <button key={c} role="radio" aria-checked={c === value} onClick={() => go(c)}
+          className={`h-8 rounded-md px-3 ${c === value ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}>{CC_ZH[c]}</button>
+      ))}
+    </div>
+  );
+}
+
+/** 整条是赛道的钱，绿的一段是新人拿到的，紧跟着的斜纹是扣费投诉集中的新人拿到的 */
+export function ShareBar({ side, height = 8, className = "" }: { side: Pick<MarketSide, "usd" | "newUsd" | "baitUsd">; height?: number; className?: string }) {
+  const p = side.usd ? Math.min(100, (100 * side.newUsd) / side.usd) : 0, b = side.usd ? Math.min(100 - p, (100 * side.baitUsd) / side.usd) : 0;
+  return (
+    <div className={`flex w-full overflow-hidden rounded-full bg-mute/60 ${className}`} style={{ height }} role="img" aria-label={`新人占${Math.round(p)}%${b >= 1 ? `，扣费投诉集中的新人另占${Math.round(b)}%` : ""}`}>
+      <div className="grow-in h-full shrink-0 bg-new" style={{ width: `${Math.max(p, p > 0 ? 1.5 : 0)}%` }} />
+      {b >= 1 && <div className="hatch h-full shrink-0" style={{ width: `${b}%` }} />}
+    </div>
+  );
+}
+/** 上架过多少同类、几个赚到钱：没查过，或者搜到的还没有在赚的多，就不说 */
+export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(5, earn) ? tried : null);
+export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };
+
+/** dash：表格里没有数时占位；别处没有就什么都不显示 */
+export function Trend({ now, prev, className = "", dash = false }: { now: number; prev: number | null; className?: string; dash?: boolean }) {
+  const t = trend(now, prev);
+  if (!t) return dash ? <span className={`text-ink-3 ${className}`}>–</span> : null;
+  return <span className={`${t.dir === 0 ? "text-ink-3" : "text-ink"} ${className}`}>{t.dir !== 0 && <span aria-hidden="true" className="mr-0.5 text-[0.75em]">{t.dir > 0 ? "▲" : "▼"}</span>}{t.text}</span>;
+}
+
+export function Spark({ data, w = 72, h = 24 }: { data: number[]; w?: number; h?: number }) {
+  const max = Math.max(...data, 1);
+  const x = (i: number) => (i * (w - 4)) / Math.max(1, data.length - 1) + 2, y = (v: number) => h - 3 - (v / max) * (h - 6);
+  const d = data.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  return (
+    <svg width={w} height={h} aria-hidden="true" className="shrink-0 overflow-visible">
+      <path d={d} fill="none" stroke="var(--new)" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(data.length - 1)} cy={y(data[data.length - 1] ?? 0)} r={2.5} fill="var(--new)" />
+    </svg>
+  );
+}
+
+/** 关注 / 不做，都能撤；写一句原因，以后看得懂当时为什么 */
+export function MarkButtons({ marketId, initial, onChange }: { marketId: number; initial: MarketMark; onChange?: (m: MarketMark) => void }) {
+  const [mark, setMark] = useState<MarketMark>(initial);
+  const [note, setNote] = useState(initial?.note ?? "");
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { setMark(initial); setNote(initial?.note ?? ""); }, [marketId, initial]);
+  const save = async (next: MarketMark) => {
+    const before = mark;
+    setMark(next); setErr(null);
+    try {
+      await postJson("/api/market-marks", { marketId, mark: next?.mark ?? null, note: next?.note ?? null });
+      clearCache("/api/markets");
+      onChange?.(next);
+    } catch (e) { setMark(before); setErr((e as Error).message); }
+  };
+  const btn = (k: "follow" | "drop", text: string) => {
+    const on = mark?.mark === k;
+    return <button key={k} aria-pressed={on} onClick={() => save(on ? null : { mark: k, note: note || null })}
+      className={`h-9 rounded-lg border px-3.5 text-sm ${on ? "border-ink bg-ink text-surface" : "border-line text-ink hover:border-ink-3"}`}>{on ? `已${text}` : text}</button>;
+  };
+  // 备注框出现在按钮的另一侧（窄屏在下面一行），点完按钮不挪位置
+  return (
+    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row-reverse sm:items-center">
+      <div className="flex shrink-0 gap-2">{btn("follow", "关注")}{btn("drop", "不做")}</div>
+      {mark && <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if ((mark.note ?? "") !== note.trim()) save({ mark: mark.mark, note: note.trim() || null }); }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} placeholder="记一句为什么" aria-label="备注" maxLength={500}
+        className="h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-sm placeholder:text-ink-3 focus:outline-2 focus:outline-accent sm:w-72" />}
+      {err && <span role="alert" className="text-sm text-down">{err}</span>}
+    </div>
+  );
+}
+
+const sized = (u: string, w: number) => u.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${w}x0w.$1`);
+/** 商店截图：横着滑，点开放大 */
+export function Shots({ urls, h = 220, name }: { urls: string[]; h?: number; name: string }) {
+  const [open, setOpen] = useState<number | null>(null);
+  if (!urls.length) return null;
+  return (
+    <>
+      <div className="strip flex gap-2">
+        {urls.map((u, i) => (
+          <button key={u} onClick={() => setOpen(i)} className="shrink-0 cursor-zoom-in" aria-label={`放大${name}的第${i + 1}张截图`}>
+            <img src={sized(u, 300)} alt="" loading="lazy" style={{ height: h }} className="w-auto min-w-20 rounded-xl border border-line bg-surface-2 object-cover" />
+          </button>
+        ))}
+      </div>
+      {open !== null && <Lightbox images={urls.map((u) => ({ thumb: sized(u, 300), full: sized(u, 1290) }))} start={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+/** 量容器宽度，图按实际像素画，字号不随屏幕缩放 */
+export function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
+export const iconAt = (url: string | null, px: number) => url?.replace(/\/\d+x\d+bb\.(jpg|png)$/, `/${px * 2}x${px * 2}bb.$1`) ?? "";
+
+type Box = { x0: number; y0: number; x1: number; y1: number };
+const hit = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const textW = (s: string, size: number) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? size : size * 0.58), 0);
+
+/** 给图上的点放名字：按优先级依次试右、左、下、上，放不下就不放（悬停和下面的列表里都有） */
+export function placeLabels(pts: { key: number; x: number; y: number; r: number; text: string }[], obstacles: Box[], bounds: Box, size: number, max: number) {
+  const taken: Box[] = [...obstacles];
+  const out = new Map<number, { x: number; y: number; anchor: "start" | "end" | "middle" }>();
+  for (const p of pts) {
+    if (out.size >= max) break;
+    const w = textW(p.text, size), h = size * 1.2;
+    const tries = [
+      { anchor: "start" as const, x: p.x + p.r + 5, y: p.y, b: { x0: p.x + p.r + 3, x1: p.x + p.r + 7 + w, y0: p.y - h / 2, y1: p.y + h / 2 } },
+      { anchor: "end" as const, x: p.x - p.r - 5, y: p.y, b: { x0: p.x - p.r - 7 - w, x1: p.x - p.r - 3, y0: p.y - h / 2, y1: p.y + h / 2 } },
+      { anchor: "middle" as const, x: p.x, y: p.y + p.r + h / 2 + 2, b: { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y + p.r + 2, y1: p.y + p.r + h + 2 } },
+      { anchor: "middle" as const, x: p.x, y: p.y - p.r - h / 2 - 2, b: { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y - p.r - h - 2, y1: p.y - p.r - 2 } },
+    ];
+    const ok = tries.find((t) => t.b.x0 >= bounds.x0 && t.b.x1 <= bounds.x1 && t.b.y0 >= bounds.y0 && t.b.y1 <= bounds.y1 && !taken.some((k) => hit(k, t.b)));
+    if (ok) { taken.push(ok.b); out.set(p.key, { x: ok.x, y: ok.y, anchor: ok.anchor }); }
+  }
+  return out;
+}
+
+export const usdTicks = (lo: number, hi: number) => [1e3, 1e4, 1e5, 1e6, 1e7, 1e8].filter((v) => v >= lo && v <= hi).map((v) => ({ v, text: v === 1e3 ? "$1千" : fmtUsd(v) }));
+
+/** 图标互相让开：重叠的往两边推，再被弹簧拉回原位。位置最多差一个图标，量级不变，换来每个都看得见、点得到 */
+export function spread<T extends { x: number; y: number; size: number }>(pts: T[], b: Box, gap = 5): T[] {
+  const o = pts.map((p) => ({ x: p.x, y: p.y }));
+  for (let k = 0; k < 140; k++) {
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const p = pts[i]!, q = pts[j]!, need = (p.size + q.size) / 2 + gap;
+      let dx = q.x - p.x, dy = q.y - p.y;
+      if (Math.abs(dx) >= need || Math.abs(dy) >= need) continue;
+      if (!dx && !dy) dx = 0.5 + (i % 3);
+      const d = Math.hypot(dx, dy), push = Math.max(0, need - d) / 2;
+      if (!push) continue;
+      p.x -= (dx / d) * push; q.x += (dx / d) * push; p.y -= (dy / d) * push; q.y += (dy / d) * push;
+    }
+    const pull = k < 110 ? 0.04 : 0;
+    pts.forEach((p, i) => {
+      p.x += (o[i]!.x - p.x) * pull; p.y += (o[i]!.y - p.y) * pull;
+      p.x = Math.min(b.x1 - p.size / 2, Math.max(b.x0 + p.size / 2, p.x)); p.y = Math.min(b.y1 - p.size / 2, Math.max(b.y0 + p.size / 2, p.y));
+    });
+  }
+  return pts;
+}

@@ -15,11 +15,11 @@ import { join } from "node:path";
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
-import { digestDue } from "./digest.ts";
-import { regroupDue } from "./regroup.ts";
-import { mechanismsDue } from "./mechanisms.ts";
-import { OPP_CARD_VERSION } from "./opps.ts";
+import { BRIEF_VERSION } from "./briefs.ts";
+import { unlabeled } from "./label.ts";
 import { log, onProgress } from "./runner.ts";
+import { REFRESH_DAYS, supplyTargets } from "./supply.ts";
+import { weeklyDue } from "./weekly.ts";
 
 const STATE_DIR = join(homedir(), "Library", "Application Support", "app-radar");
 const PID_FILE = join(STATE_DIR, "insights-auto.pid");
@@ -56,32 +56,30 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
   }
 }
 
-/** 有没有待办：评分数据比事件新、有事件没归到机会、有机会的卡片要写或重写、有事件到了复核日 */
+/** 查供给、写简报各管前多少个赛道 */
+export const SUPPLY_TOP = 150, BRIEFS_TOP = 100;
+
+/** 有没有待办。每日评分、商店页都由采集写入，采集比上次折算收入新，就把收入、赛道、事件重算一遍 */
 export async function pendingWork(db: Db, cfg: Config) {
-  const countries = cfg.countries as string[];
-  const checkDays = cfg.insights.events.check_days;
-  const [x] = await db.execute<{ events_stale: boolean; ungrouped: number; cards: number; checks: number; trends_stale: boolean; markets: number }>(sql`
-    with d as (select max(snapshot_date) d from app_rating_daily),
-    last as (select max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
-                    max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
-    select coalesce(last.events_at < last.apps_at, true) events_stale, -- 每日评分数由 apps 步骤写入
-           (select count(*) from opportunity_events where opportunity_id is null and country = any(${`{${countries.join(",")}}`}::text[]))::int ungrouped,
-           (select count(*) from opportunities o
-              join lateral (select array_agg(id order by id) ids from opportunity_events where opportunity_id = o.id) m on m.ids is not null
-             where o.card is null or o.card_version <> ${OPP_CARD_VERSION} or o.card_events is distinct from m.ids)::int cards,
-           (select count(*) from opportunity_events ev, unnest(${`{${checkDays.join(",")}}`}::int[]) n
-             where ev.detected_on <= d.d - n and not ev.checks ? n::text)::int checks,
-           coalesce((select max(snapshot_date) from opportunity_daily) < d.d, true) trends_stale,
-           -- 值得看 / 观察的机会，有搜索词却 7 天内没查过市场分母（或还没有搜索词）
-           (select count(*) from opportunities o where o.card->>'verdict' in ('follow', 'watch')
-              and (o.search_terms is null or exists (select 1 from unnest(${`{${countries.join(",")}}`}::text[]) cc(cc)
-                where not exists (select 1 from opportunity_markets k where k.opportunity_id = o.id and k.country = cc.cc and k.checked_on > current_date - 7))))::int markets
-    from d, last`);
-  const w = x ?? { events_stale: false, ungrouped: 0, cards: 0, checks: 0, trends_stale: false, markets: 0 };
-  const mechanisms = await mechanismsDue(db);
-  const digest = (await digestDue(db)) !== null;
-  const regroup = await regroupDue(db);
-  return { ...w, mechanisms, digest, regroup, any: w.events_stale || w.ungrouped > 0 || w.cards > 0 || w.checks > 0 || w.trends_stale || w.markets > 0 || mechanisms || digest || regroup };
+  const countries = `{${(cfg.countries as string[]).join(",")}}`;
+  const [x] = await db.execute<{ stale: boolean; unlabeled: number; supply: number; briefs: boolean; checks: number }>(sql`
+    with last as (select max(finished_at) filter (where stage = 'insights:money' and status = 'ok') money_at,
+                         max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
+                         max(finished_at) filter (where stage = 'insights:markets' and status = 'ok') markets_at,
+                         max(finished_at) filter (where stage = 'insights:briefs' and status = 'ok') briefs_at,
+                         max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
+    select coalesce(least(last.money_at, last.events_at) < last.apps_at, true) stale,
+           (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
+           (select count(*) from (${supplyTargets(SUPPLY_TOP)}) t where exists (select 1 from unnest(${countries}::text[]) cc(cc)
+              where not exists (select 1 from market_supply p where p.market_id = t.id and p.country = cc.cc and p.checked_on > current_date - ${REFRESH_DAYS}::int)))::int supply,
+           -- 赛道重算之后还没查过简报要不要改，或者写法版本变了
+           coalesce(last.briefs_at < last.markets_at, true) or exists (select 1 from market_briefs where version <> ${BRIEF_VERSION}) briefs,
+           (select count(*) from opportunity_events ev, unnest(${`{${cfg.insights.events.check_days.join(",")}}`}::int[]) n
+             where ev.detected_on <= (select max(snapshot_date) from app_rating_daily) - n and not ev.checks ? n::text)::int checks
+    from last`);
+  const w = x ?? { stale: true, unlabeled: 0, supply: 0, briefs: false, checks: 0 };
+  const weekly = (await weeklyDue(db)) !== null;
+  return { ...w, weekly, any: w.stale || w.unlabeled > 0 || w.supply > 0 || w.briefs || w.checks > 0 || weekly };
 }
 
 /**
@@ -108,9 +106,21 @@ export function startWatchdog() {
   t.unref();
 }
 
-/** 连续失败计数：偶尔一次中断（比如合盖断网）不打扰，连续 3 次才通知 */
+const NOTIFY_AFTER = 3;
+
+/**
+ * 连续失败计数：偶尔一次中断（比如合盖断网）不打扰，连续 3 次才通知；
+ * 通知过失败之后，第一次跑通再通知一次恢复，免得还要自己去查好了没有
+ */
+export function nextFailures(prev: number, ok: boolean, message: string): { n: number; notice: string | null } {
+  if (ok) return { n: 0, notice: prev >= NOTIFY_AFTER ? `自动分析恢复正常（之前连续失败 ${prev} 次）` : null };
+  const n = prev + 1;
+  return { n, notice: n === NOTIFY_AFTER ? `自动分析连续 ${NOTIFY_AFTER} 次失败：${message.slice(0, 120)}。日志在 ~/Library/Logs/app-radar/insights.log` : null };
+}
+
 export function recordOutcome(ok: boolean, message: string) {
-  const n = ok ? 0 : (existsSync(FAIL_FILE) ? Number(readFileSync(FAIL_FILE, "utf8")) || 0 : 0) + 1;
+  const prev = existsSync(FAIL_FILE) ? Number(readFileSync(FAIL_FILE, "utf8")) || 0 : 0;
+  const { n, notice } = nextFailures(prev, ok, message);
   writeFileSync(FAIL_FILE, String(n));
-  if (!ok && n === 3) notify(`自动分析连续 3 次失败：${message.slice(0, 120)}。日志在 ~/Library/Logs/app-radar/insights.log`);
+  if (notice) notify(notice);
 }

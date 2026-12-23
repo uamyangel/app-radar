@@ -1,73 +1,43 @@
 import type { ChartRow } from "../../functions/_lib/types.ts";
-import { fmtCount, fmtPrice, TAG_INFO, type Tags } from "../lib/format.ts";
+import { fmtCount, type Tags } from "../lib/format.ts";
 import { LEAD_INFO } from "../lib/leads.ts";
+import { fmtUsd, shortName } from "../lib/money.ts";
 import { onLinkClick } from "../lib/router.ts";
-import { AppIcon, Delta, Stars } from "./bits.tsx";
+import { AppIcon, Delta } from "./bits.tsx";
 
 type Row = ChartRow & { tags: Tags };
 
-export function ChartTable({ rows, country, historyDays }: { rows: Row[]; country: string; historyDays: number }) {
-  const hasHistory = historyDays > 0;
-  return (
-    <div className="overflow-x-auto rounded-lg border border-line">
-      <table className="w-full border-collapse text-sm">
-        <thead className="whitespace-nowrap bg-surface-2 text-left text-xs text-ink-2">
-          <tr>
-            <th className="w-10 px-2 py-2 text-right font-medium">#</th>
-            <th className="w-12 px-2 py-2 text-right font-medium" title="相对昨天">昨天</th>
-            <th className="w-12 px-2 py-2 text-right font-medium" title="相对 7 天前">7天</th>
-            <th className="px-2 py-2 font-medium">App</th>
-            <th className="hidden px-2 py-2 font-medium md:table-cell">开发者</th>
-            <th className="px-2 py-2 text-right font-medium">评分</th>
-            <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">评分数</th>
-            <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">价格</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.appId} className="border-t border-line hover:bg-surface-2">
-              <td className="tabular px-2 py-1.5 text-right text-ink-2">{r.rank}</td>
-              <td className="px-2 py-1.5 text-right text-xs"><Delta now={r.rank} prev={r.prevRank} hasHistory={hasHistory} /></td>
-              <td className="px-2 py-1.5 text-right text-xs"><Delta now={r.rank} prev={r.rank7d} hasHistory={historyDays >= 7} /></td>
-              <td className="px-2 py-1.5">
-                <a href={`/app/${r.appId}?country=${country}`} onClick={onLinkClick} className="flex min-w-0 items-center gap-2.5">
-                  <AppIcon url={r.iconUrl} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-medium text-ink">{r.name ?? `#${r.appId}`}</span>
-                      {r.tags.isNew && <Tag k="new" />}
-                      {r.tags.surge && <Tag k="surge" />}
-                      {r.tags.lowHigh && <Tag k="lowhigh" />}
-                      {r.signalTags?.filter((t) => t !== "大公司").map((t) => (
-                        <span key={t} title={LEAD_INFO[t]?.desc} className={`shrink-0 rounded border px-1 text-[11px] leading-4 ${t === "疑似刷分" ? "border-down/50 text-down" : "border-line text-ink-3"}`}>
-                          {LEAD_INFO[t]?.short ?? t}
-                        </span>
-                      ))}
-                    </div>
-                    {r.oneLiner
-                      ? <div className="truncate text-xs text-ink-2">{r.oneLiner}</div>
-                      : r.snippet && <div className="truncate text-xs text-ink-3" title={r.snippet}>{r.snippet}</div>}
-                    <div className="truncate text-xs text-ink-3 md:hidden">{r.developer}</div>
-                  </div>
-                </a>
-              </td>
-              <td className="hidden max-w-48 truncate px-2 py-1.5 text-ink-2 md:table-cell">{r.developer}</td>
-              <td className="px-2 py-1.5 text-right"><Stars value={r.ratingAvg} /></td>
-              <td className="tabular hidden px-2 py-1.5 text-right text-ink-2 sm:table-cell">{fmtCount(r.ratingCount)}</td>
-              <td className="tabular hidden px-2 py-1.5 text-right text-ink-2 sm:table-cell">{fmtPrice(r.price, r.currency)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+const COLS = "grid-cols-[2rem_minmax(0,1fr)_auto] gap-x-3 lg:grid-cols-[2.5rem_3rem_3rem_minmax(0,1fr)_12rem_8rem_6rem]";
 
-function Tag({ k }: { k: keyof typeof TAG_INFO }) {
-  const t = TAG_INFO[k];
+/** 榜单：名次、比昨天和 7 天前、它在哪个赛道、一个月大约赚多少 */
+export function ChartTable({ rows, country, historyDays }: { rows: Row[]; country: string; historyDays: number }) {
   return (
-    <span title={`${t.label}：${t.hint}`} aria-label={t.label} className="shrink-0 text-xs">
-      {t.icon}
-    </span>
+    <div>
+      <div className={`${COLS} hidden border-b border-line pb-2 text-right text-sm text-ink-3 lg:grid`}>
+        <span /><span>昨天</span><span>7天前</span><span /><span className="text-left">赛道</span><span>评分</span><span>一个月赚</span>
+      </div>
+      <ol className="tabular divide-y divide-line">
+        {rows.map((r) => (
+          <li key={r.appId} className={`grid ${COLS} items-center py-2 hover:bg-surface-2`}>
+            <span className="text-right text-ink-2">{r.rank}</span>
+            <span className="hidden text-right text-sm lg:block"><Delta now={r.rank} prev={r.prevRank} hasHistory={historyDays > 0} /></span>
+            <span className="hidden text-right text-sm lg:block"><Delta now={r.rank} prev={r.rank7d} hasHistory={historyDays >= 7} /></span>
+            <a href={`/app/${r.appId}?country=${country}`} onClick={onLinkClick} className="flex min-w-0 items-center gap-3 lg:pl-3">
+              <AppIcon url={r.iconUrl} size={40} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-medium">{r.name ? shortName(r.name) : `#${r.appId}`}</span>
+                  {r.signalTags?.includes("疑似刷分") && <span title={LEAD_INFO["疑似刷分"]?.desc} className="shrink-0 text-xs text-down">疑似刷分</span>}
+                </span>
+                <span className="block truncate text-sm text-ink-3">{r.snippet ?? r.developer}</span>
+              </span>
+            </a>
+            <span className="hidden truncate text-sm lg:block">{r.marketId && <a href={`/m/${r.marketId}`} onClick={onLinkClick} className="text-ink-2 underline decoration-line underline-offset-4 hover:text-ink">{r.market}</a>}</span>
+            <span className="hidden text-right text-sm text-ink-2 lg:block">{r.ratingCount ? `${r.ratingAvg?.toFixed(1)}星，${fmtCount(r.ratingCount)}` : "–"}</span>
+            <span className="text-right font-medium">{r.usd ? fmtUsd(r.usd) : <span className="font-normal text-ink-3">–</span>}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }

@@ -3,42 +3,42 @@
  *
  *   pnpm insights status
  *   pnpm insights auto    # 定时运行用：检查电源和待办，有活才按 config.yaml 的 insights.auto 跑默认步骤
- *   pnpm insights run --provider claude|cursor|codex [--model 模型名]   # 不指定模型时用 config.yaml 的 insights.default_models [--model-extract …] [--model-scenes …]
- *                     [--cards-provider … --model-cards …]   # 写卡片默认用 config.yaml 的 insights.card_writer，不跟 --provider 走
- *                     [--steps devs,events,checks,scenes,group,oppcards,trends,market,mechanisms,digest]   # 默认全部（docs/opportunity-method.md） [--opps 12,15 只写这几个机会的卡片]
- *                     [--max-searches 120 市场分母这次最多搜几次] [--force-mechanisms 不管到没到期都重建机制] [--force-digest 重新生成本周摘要并发送]
- *                     [--steps extract]  # 从评论提取提法（机会卡片的换用证据），需要时显式指定 [--country us,jp] [--genre 6007,6013]
- *                     [--max-calls 50] [--concurrency 3] [--redo-extract-since 2026-11-01]
+ *   pnpm insights run --provider claude|cursor|codex [--model 模型名]   # 不指定模型时用 config.yaml 的 insights.default_models
+ *                     [--cards-provider … --model-cards …]   # 写赛道简报默认用 config.yaml 的 insights.card_writer，不跟 --provider 走
+ *                     [--max-calls 50] [--concurrency 3]
+ *
+ * 默认步骤（docs/market-method.md）：
+ *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → markets 赛道汇总 → supply 近一年上架多少同类 → briefs 赛道简报
+ *   → events、checks、trends 机会事件的发现和复核（docs/opportunity-method.md，不调 AI，2026-12-28 第一次正式复核后决定去留）→ weekly 每周摘要
+ *     [--max-searches 120 商店搜索最多几次] [--markets-top 150 查前几个赛道的供给] [--briefs-top 100 写前几个赛道的简报] [--markets 12,15 只写这几个赛道的简报] [--force-weekly 重新生成本周摘要并发送]
+ * 要显式指定的旧步骤：extract、scenes、group、oppcards（[--opps 12,15]）、alerts（auto 每次都跑）
  */
 import { parseArgs } from "node:util";
 import { COUNTRY_CODES, GENRES } from "@app-radar/shared";
 import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";
+import type { ControlRow, ScoreRow } from "@app-radar/shared/digest";
 import { sql } from "@app-radar/shared/orm";
-import { acquireSingleton, notify, pendingWork, powerOk, recordOutcome, startWatchdog } from "./auto.ts";
+import { acquireSingleton, BRIEFS_TOP, pendingWork, powerOk, recordOutcome, startWatchdog, SUPPLY_TOP } from "./auto.ts";
 import { runDevs } from "./devs.ts";
 import { runChecks, runEvents } from "./events.ts";
 import { runGroup, runOppCards } from "./opps.ts";
 import { runTrends } from "./trends.ts";
-import { runMarket } from "./market.ts";
-import { loadPriority, passesTop } from "@app-radar/shared/priority";
-import { weekDigest } from "@app-radar/shared/digest";
 import { runAlerts } from "./alerts.ts";
-import { runFit } from "./fit.ts";
-import { runMechanisms } from "./mechanisms.ts";
-import { runRegroup } from "./regroup.ts";
-import { runDigest } from "./digest.ts";
+import { runWeekly } from "./weekly.ts";
+import { runLabel } from "./label.ts";
+import { runMoney } from "./money.ts";
+import { runMarkets } from "./markets.ts";
+import { runSupply } from "./supply.ts";
+import { runBriefs } from "./briefs.ts";
 import { runExtract } from "./extract.ts";
 import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel } from "./providers.ts";
 import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
-// 默认跑机会事件（docs/opportunity-method.md）。extract 需要时显式指定
-// 按代码里的固定顺序执行：先找事件，再给事件里的新 App 标场景，再归成机会、写卡片；
-// 然后算机会的每日序列和市场分母，到期时重建机制、生成每周摘要（这几步自己判断要不要做）
-const STEPS = ["devs", "extract", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest", "alerts"] as const;
-/** 新机会的先后分到这个数才发通知 */
-const DEFAULT_STEPS = ["devs", "events", "checks", "scenes", "group", "regroup", "oppcards", "fit", "trends", "market", "mechanisms", "digest"];
+// 按代码里的固定顺序执行，和这里写的先后一致
+const STEPS = ["devs", "label", "money", "markets", "supply", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
+const DEFAULT_STEPS = ["devs", "label", "money", "markets", "supply", "briefs", "events", "checks", "trends", "weekly"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -58,9 +58,10 @@ async function main() {
       "redo-extract-since": { type: "string" },
       opps: { type: "string" },
       "max-searches": { type: "string" },
-      "force-mechanisms": { type: "boolean", default: false },
-      "force-regroup": { type: "boolean", default: false },
-      "force-digest": { type: "boolean", default: false },
+      "markets-top": { type: "string" },
+      "briefs-top": { type: "string" },
+      markets: { type: "string" }, // 只写这几个赛道的简报
+      "force-weekly": { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
     },
   });
@@ -81,14 +82,15 @@ async function main() {
   const { db, client } = createDb(url, { max: 2 });
 
   try {
-    if (cmd === "status") return await status(db, cfg.insights.pipeline.window_days);
+    if (cmd === "status") return await status(db);
     if (cmd !== "run" && !auto) throw new Error(`未知命令 ${cmd}（可选：status、run、auto）`);
     if (auto) {
       // 竞品提醒只查库、不调 AI，每次都跑
       await runAlerts({ cfg, db, provider: "cursor", countries: cfg.countries, genres: null, maxCalls: 0, concurrency: 1, calls: 0, costUsd: 0, stopped: null } as RunCtx);
       const w = await pendingWork(db, cfg);
-      if (!w.any) { log("auto", "没有待办，这次不跑"); return; }
-      log("auto", `${w.events_stale ? "有新的评分数据，要重新找事件；" : ""}待归并的事件 ${w.ungrouped}，待写卡片的机会 ${w.cards}，待复核 ${w.checks}，待查市场分母 ${w.markets}${w.mechanisms ? "，机制要重建" : ""}${w.digest ? "，要生成本周摘要" : ""}`);
+      // 没有待办也算跑通：竞品提醒和查待办都连上数据库了。不清零的话，零散几次失败中间隔着正常运行，也会被算成「连续 3 次」
+      if (!w.any) { log("auto", "没有待办，这次不跑"); recordOutcome(true, ""); return; }
+      log("auto", [w.stale && "有新采的数据", w.unlabeled && `待归赛道的 App ${w.unlabeled}`, w.supply && `待查供给的赛道 ${w.supply}`, w.briefs && "赛道简报要更新", w.checks && `待复核 ${w.checks}`, w.weekly && "要生成本周摘要"].filter(Boolean).join("，"));
       startWatchdog();
     }
 
@@ -119,81 +121,51 @@ async function main() {
     const models = (["extract", "scenes"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
     log("run", `订阅 ${provider}，模型 ${models}，写卡片 ${cardProvider}/${cardModel ?? "默认"}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
 
-    const fresh: { id: number; title: string }[] = [];
     await withLock(db, async () => {
       const use = (m: string | undefined) => { ctx.model = m; };
-      if (steps.includes("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
-      if (steps.includes("extract") && !ctx.stopped) { use(modelFor("extract")); await runExtract(ctx, { redoSince: values["redo-extract-since"] ?? null }); }
-      // 找事件和复核不调用 AI，额度停下也照跑
-      if (steps.includes("events")) await runEvents(ctx);
-      if (steps.includes("checks")) await runChecks(ctx);
-      if (steps.includes("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
-      // 归并和标场景是同一类工作（按目录归类），用同一个模型
-      if (steps.includes("group") && !ctx.stopped) { use(modelFor("scenes")); await runGroup(ctx); }
-      // 每周回头查一次归并：重复的机会合并、放错的成员挪走（成员变了，后面的卡片步骤会重写）
-      if (steps.includes("regroup") && !ctx.stopped) { use(modelFor("scenes")); await runRegroup(ctx, { force: values["force-regroup"] }); }
-      if (steps.includes("oppcards") && !ctx.stopped) {
-        ctx.provider = cardProvider;
-        use(cardModel);
-        const r = await runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined);
-        fresh.push(...r.fresh);
-      }
-      if (steps.includes("fit") && !ctx.stopped) { ctx.provider = provider; use(modelFor("scenes")); await runFit(ctx); }
-      // 每日序列不调 AI，额度停下也照跑
-      if (steps.includes("trends")) await runTrends(ctx);
-      if (steps.includes("market") && !ctx.stopped) {
-        ctx.provider = provider;
+      const write = async (fn: () => Promise<unknown>) => { ctx.provider = cardProvider; use(cardModel); await fn(); ctx.provider = provider; };
+      const on = (s: (typeof STEPS)[number]) => steps.includes(s);
+      if (on("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
+      if (on("label") && !ctx.stopped) { use(modelFor("scenes")); await runLabel(ctx); }
+      // 折算收入和汇总赛道只做算术，额度停下也照跑
+      if (on("money")) await runMoney(ctx);
+      if (on("markets")) await runMarkets(ctx);
+      if (on("supply") && !ctx.stopped) {
         use(modelFor("scenes"));
-        await runMarket(ctx, { maxSearches: Number(values["max-searches"] ?? (auto ? 120 : 400)) });
+        await runSupply(ctx, { maxSearches: Number(values["max-searches"] ?? (auto ? 120 : 1500)), markets: Number(values["markets-top"] ?? SUPPLY_TOP) });
       }
-      // 机制和摘要的导语用写卡片的模型（要综合全部卡片，质量差距大）
-      if (steps.includes("mechanisms") && !ctx.stopped) {
-        ctx.provider = cardProvider;
-        use(cardModel);
-        await runMechanisms(ctx, { force: values["force-mechanisms"] });
-      }
-      if (steps.includes("digest") && !ctx.stopped) {
-        ctx.provider = cardProvider;
-        use(cardModel);
-        await runDigest(ctx, { force: values["force-digest"], siteUrl: cfg.insights.digest.site_url });
-      }
+      if (on("briefs") && !ctx.stopped) await write(() => runBriefs(ctx, { markets: Number(values["briefs-top"] ?? BRIEFS_TOP), only: values.markets?.split(",").map(Number) }));
+      // 找事件、复核和每日序列不调 AI，额度停下也照跑
+      if (on("events")) await runEvents(ctx);
+      if (on("checks")) await runChecks(ctx);
+      if (on("trends")) await runTrends(ctx);
+      if (on("extract") && !ctx.stopped) { use(modelFor("extract")); await runExtract(ctx, { redoSince: values["redo-extract-since"] ?? null }); }
+      if (on("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
+      if (on("group") && !ctx.stopped) { use(modelFor("scenes")); await runGroup(ctx); }
+      if (on("oppcards") && !ctx.stopped) await write(() => runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined));
+      if (on("weekly")) await runWeekly(ctx, { force: values["force-weekly"], siteUrl: cfg.insights.digest.site_url });
       // 自动运行时在开头已经跑过；手动指定才在这里跑
-      if (steps.includes("alerts") && !auto) await runAlerts(ctx);
+      if (on("alerts") && !auto) await runAlerts(ctx);
     });
-    if (auto) {
-      recordOutcome(true, "");
-      // 新机会进了本周页的「先看」（和首页同一套门槛和排序）才打扰你；固定分数线过线的最高也到不了，等于永远不响。每周摘要另外通知（digest 步骤）
-      if (fresh.length) {
-        const d = await weekDigest(db, { days: 7, watch: cfg.watch.filter((w) => w.rival), genreName: (g) => GENRES[g]?.zh ?? String(g) });
-        const inTop = new Set(d.top.map((t) => t.id));
-        const prio = await loadPriority(db, fresh.map((f) => f.id), (g) => GENRES[g]?.zh ?? String(g));
-        const hit = fresh.map((f) => ({ ...f, p: prio.get(f.id) })).filter((f) => inTop.has(f.id) && passesTop(f.p))
-          .sort((a, b) => b.p!.score! - a.p!.score!);
-        if (hit.length) notify(`新机会 ${hit[0]!.p!.score} 分${hit.length > 1 ? `（另有 ${hit.length - 1} 个）` : ""}：${hit[0]!.title.slice(0, 60)}｜${hit[0]!.p!.reasons.slice(0, 2).join("；")}`);
-      }
-    }
+    if (auto) recordOutcome(true, "");
     log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${ctx.stopped ? `；提前停止：${ctx.stopped}。再次运行会接着做` : ""}`);
   } finally {
     await client.end();
   }
 }
 
-async function status(db: ReturnType<typeof createDb>["db"], windowDays: number) {
-  const [r] = await db.execute<Record<string, number>>(sql`
-    select
-      (select count(*) from review_extractions)::int extracted,
-      (select count(*) from review_statements)::int statements,
-      (select count(*) from scenes)::int scenes,
-      (select count(*) from app_scenes)::int labeled`);
-  console.log(`近 ${windowDays} 天的数据：
-  已提取评论 ${r?.extracted}，提法 ${r?.statements}
-  场景 ${r?.scenes}（已标场景的 App ${r?.labeled}）`);
+async function status(db: ReturnType<typeof createDb>["db"]) {
+  const [r] = await db.execute<Record<string, number | string>>(sql`
+    select (select count(*) from app_markets)::int apps, (select count(*) from market_stats)::int markets, (select max(as_of)::text from market_stats) as_of,
+      (select count(distinct market_id) from market_supply)::int supply, (select count(*) from market_briefs)::int briefs, (select count(*) from market_marks where mark = 'follow')::int follow`);
+  console.log(`赛道：${r?.markets} 个有收入（数据到 ${r?.as_of}），已归类 App ${r?.apps}，查过供给 ${r?.supply}，写了简报 ${r?.briefs}，关注 ${r?.follow}`);
   const [ev] = await db.execute<Record<string, number>>(sql`
-    select count(*)::int total, count(*) filter (where kind = 'paid_new')::int paid_new, count(*) filter (where card is not null)::int carded,
-           count(*) filter (where card->>'verdict' = 'follow')::int follow, count(*) filter (where card->>'verdict' = 'watch')::int watch,
-           count(*) filter (where status = 'skip')::int skip, count(*) filter (where status = 'held')::int held, count(*) filter (where status = 'faded')::int faded
-    from opportunity_events`);
-  console.log(`机会事件 ${ev?.total}，其中付费新品 ${ev?.paid_new}（已写卡片 ${ev?.carded}）：值得跟进 ${ev?.follow}，观察 ${ev?.watch}，噪声 ${ev?.skip}；复核后站住 ${ev?.held}，没站住 ${ev?.faded}`);
+    select count(*)::int total, count(*) filter (where status = 'held')::int held, count(*) filter (where status = 'faded')::int faded from opportunity_events`);
+  console.log(`机会事件 ${ev?.total}：复核后站住 ${ev?.held}，没站住 ${ev?.faded}`);
+  const [sc] = await db.execute<{ value: { scorecard: ScoreRow[]; control: ControlRow[] } }>(sql`select value from insight_cache where key = 'scorecard'`);
+  const zh: Record<string, string> = { follow: "值得看", watch: "观察", skip: "噪声" };
+  for (const x of sc?.value.scorecard ?? []) console.log(`  ${zh[x.verdict] ?? x.verdict}：${x.events} 个，站住 ${x.held}（其中满 30 天的 ${x.formal} 个，站住 ${x.formalHeld}）`);
+  for (const x of sc?.value.control ?? []) console.log(`  对照组 ${x.kind}：${x.n} 个，站住 ${x.held}`);
   const runs = await db.execute<{ stage: string; status: string; at: string; stats: Record<string, unknown> }>(sql`
     select stage, status, to_char(finished_at at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') at, stats
     from job_runs where stage like 'insights:%' order by id desc limit 8`);
@@ -208,7 +180,8 @@ main().catch((e) => {
   const cause = e instanceof Error && e.cause instanceof Error ? `：${e.cause.message}` : "";
   const msg = (e instanceof Error ? e.message : String(e)).slice(0, 300) + cause;
   // 定时运行碰上手动运行（比如长时间的重建）：这次跳过，不算失败
-  if (e instanceof LockBusy && process.argv.includes("auto")) { log("auto", `${msg}；这次跳过`); process.exit(0); }
+  // GitHub Actions 里也一样：本机正在跑的话，它会把收入和赛道一起算好
+  if (e instanceof LockBusy && (process.argv.includes("auto") || process.env.CI)) { log("auto", `${msg}；这次跳过`); process.exit(0); }
   console.error(msg);
   if (process.argv.includes("auto")) recordOutcome(false, msg);
   process.exit(1);

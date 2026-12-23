@@ -67,3 +67,8 @@ export function onLinkClick(e: React.MouseEvent<HTMLAnchorElement>) {
   e.preventDefault();
   navigate(e.currentTarget.getAttribute("href")!);
 }
+
+/** 浏览器标签页的标题：开着好几个赛道时分得清 */
+export function useTitle(t: string | null | undefined) {
+  useEffect(() => { document.title = t ? `${t}，App Radar` : "App Radar"; }, [t]);
+}

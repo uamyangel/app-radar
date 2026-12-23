@@ -23,9 +23,9 @@ export function ReviewStar({ reviewId }: { reviewId: string }) {
         onClick={(e) => { e.preventDefault(); void save(!fav, null); }}
         aria-pressed={!!fav}
         title={fav ? "取消收藏这条评论" : "收藏这条评论"}
-        className={`rounded px-1 text-xs disabled:opacity-50 ${fav ? "text-accent" : "text-ink-3 hover:text-ink"}`}
+        className={`h-7 text-sm disabled:opacity-50 ${fav ? "font-medium text-ink" : "text-ink-3 hover:text-ink"}`}
       >
-        {fav ? "★ 已收藏" : "☆ 收藏"}
+        {fav ? "已收藏" : "收藏"}
       </button>
       {fav && (
         <input
@@ -33,12 +33,12 @@ export function ReviewStar({ reviewId }: { reviewId: string }) {
           onChange={(e) => setNote(e.target.value)}
           onBlur={() => { if (note !== (fav.note ?? "")) void save(true, note || null); }}
           onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-          placeholder="备注（可选）"
+          placeholder="记一句为什么" aria-label="备注"
           maxLength={500}
-          className="h-6 w-48 rounded border border-line bg-surface px-1.5 text-xs"
+          className="h-7 w-48 rounded-md border border-line bg-surface px-2 text-sm placeholder:text-ink-3"
         />
       )}
-      {error && <span className="text-xs text-down">{error}</span>}
+      {error && <span className="text-sm text-down">{error}</span>}
     </span>
   );
 }
