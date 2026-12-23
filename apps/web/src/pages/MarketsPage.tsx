@@ -6,7 +6,7 @@ import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
 import { CC_ZH, fmtUsd, thin } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
-import { oddsOf, ScopeTabs, scopeOf, setParam, ShareBar, Trend, type Scope } from "../market/bits.tsx";
+import { NONE, oddsOf, ScopeTabs, scopeOf, setParam, ShareBar, Trend, type Scope } from "../market/bits.tsx";
 import { MoneyMap } from "../market/MoneyMap.tsx";
 
 const PAGE = 40;
@@ -24,7 +24,6 @@ const VIEWS: View[] = ["all", "two", "gap", "drop"];
 export const rivalsQs = `rivals=${watch.filter((w) => w.rival).map((w) => w.id).join(",")}`;
 
 type Item = { r: MarketRow; s: MarketSide; /** gap 里：别国做得最好的那个 */ abroad?: NonNullable<MarketSide["second"]> };
-const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, first: 0, second: null, top: 0, p3: null, p10: null };
 /** 别的国家里第二名新人赚得最多的；上榜没几天的不算，免得把刚露头的当成做成了 */
 const abroadOf = (r: MarketRow, here: Cc) => (Object.values(r.by) as MarketSide[]).flatMap((s) => (s.second && s.second.cc !== here && s.second.usd >= 5000 && !thin(s.second.days) ? [s.second] : [])).sort((a, b) => b.usd - a.usd)[0];
 
@@ -158,9 +157,9 @@ function GapRow({ x: { r, s, abroad }, i, here }: { x: Item; i: number; here: Cc
         <span className="tabular hidden pl-1 text-sm text-ink-3 lg:block">{i}</span>
         <Name r={r} scope={abroad!.cc} icons={topOf(r, abroad!.cc, 5)} />
         <span className="tabular text-right"><span className="block text-[17px] font-semibold">{fmtUsd(abroad!.usd)}</span><span className="block text-sm text-ink-3">{CC_ZH[abroad!.cc]} <Trend now={abroad!.usd} prev={abroad!.prev} /></span></span>
-        <span className="tabular hidden text-right text-sm lg:block">{s.usd ? fmtUsd(s.usd) : "没有App上畅销榜"}</span>
+        <span className="tabular hidden text-right text-sm lg:block">{s.usd ? fmtUsd(s.usd) : "没有App在畅销榜"}</span>
         <span className="tabular hidden text-right text-sm lg:block">{t ? `${t.capped ? "至少" : "约"}${t.n}个` : <span className="text-ink-3">没查过</span>}</span>
-        <span className="tabular col-span-2 text-sm text-ink-3 lg:hidden">{CC_ZH[here]}{s.usd ? `整个赛道${fmtUsd(s.usd)}` : "没有App上畅销榜"}{t && `，近一年上架${t.capped ? "至少" : "约"}${t.n}个`}</span>
+        <span className="tabular col-span-2 text-sm text-ink-3 lg:hidden">{CC_ZH[here]}{s.usd ? `整个赛道${fmtUsd(s.usd)}` : "没有App在畅销榜"}{t && `，近一年上架${t.capped ? "至少" : "约"}${t.n}个`}</span>
       </a>
     </li>
   );

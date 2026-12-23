@@ -47,6 +47,7 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - 不写收入金额、名次、评分数、涨跌：页面上每天更新，写进来第二天就对不上。可以写价格和上架多久，价格照抄输入里的写法。
 - new 里的每个 App 都要写 angle（bait 里的不写），从简介和评论里看它具体做了什么，不照抄它的宣传语。
 - bait 不为空，或几个新人名字、描述几乎一样，在 risks 里直说这个赛道有人靠投放和诱导订阅赚钱，写清是哪几个；它们占大头时写进 headline。「评论集中骂扣费」只能用来说 bait 里的；别的 App 有人抱怨扣费，写「有人说」。
+- 有的 AI App 被夸「没限制」「什么都不拒绝」：这是放松了内容管控，不是可以照着做的卖点。不写进 headline、by、angle；在 risks 里点名写清，说明苹果可能因此下架它、收入不能当成正常需求。评论里提到它能改真人照片的衣服、或者绕过未成年人限制的，直接写出来，但不引用那条评论。
 - gone 不为空时，看看是不是有好几个在差不多同一天掉出去，或者掉出去的比留下的还多：是的话写进 risks，点名、写日期。原因不知道就说不知道。
 - new 为空时，headline 写新人为什么留不住或者进不来，newcomers 给空数组。
 - new_total 比 new 里的多时，不能写成「新人都……」「五个新人都……」，要写明说的是收入最高的几个。
@@ -56,6 +57,8 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - 只依据输入；你确知的平台背景只能写在 risks 里，单独成一条，以「背景：」开头（页面会把它们和有依据的分开放）。引用的数字必须是输入里的原数。id 只能用输入里出现过的，正文里不出现 id。
 - 汉字和数字、字母之间不加空格；英文产品名内部的空格保留（Camera Coach、Pixel 10）。`;
 
+/** 把放松内容管控说成优点的写法 */
+const LAX = /(?:没|无|少|不)[^，。、；]{0,4}(?:限制|审查|拒绝)|尺度大/;
 /** 在说从哪看到这个 App 的评论：买量还是自然来的，只有评论里看得出一点 */
 const FOUND = "(saw|seen|see) (an? |the |this |your |their )?(ads?|advert|commercial)|(from|on) (an? )?(ad|advertisement|tiktok|instagram|reddit|youtube)( |[.]|,|$)|刷到|广告里|看.{0,4}广告.{0,6}(下载|来的|装)|(抖音|小红书|微博|b站).{0,8}(看到|推荐|来的)|広告(で|を)見|広告から|(TikTok|インスタ|Twitter).{0,6}(見|知)";
 
@@ -137,6 +140,7 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     if (texts(o).some((x) => /(百万|十万|万|千)美元级/.test(x))) bad.push("写了收入量级，页面上已经有");
     if (/^(先|最该|最先|首先)/.test(o.check)) bad.push("check 不要以「先弄清」「最该先」开头，直接写那件事");
     if (texts(o).filter((x) => !o.risks.includes(x)).some((x) => x.includes("背景："))) bad.push("「背景：」只能写在 risks 里");
+    if ([o.headline, ...Object.values(o.by), ...o.newcomers.map((n) => n.angle)].some((x) => x && LAX.test(x))) bad.push("「没限制、不拒绝」说的如果是内容管控，不能写成卖点，移到 risks 里写清");
     if (o.risks.some((x) => x.indexOf("背景：") > 0)) bad.push("risks 里的背景要单独成一条，不要接在有依据的后面");
     // 点了名的 App 要有它自己的评论
     for (const g of [...o.gap, ...(o.source ? [o.source] : [])]) {

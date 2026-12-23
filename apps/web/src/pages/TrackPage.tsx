@@ -74,6 +74,7 @@ function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[
       <div className="min-w-0">
         <a href={`/m/${r.id}`} onClick={onLinkClick} className="text-2xl font-semibold tracking-tight hover:underline">{r.name}</a>
         {r.mark?.note && <p className="mt-1">{r.mark.note}</p>}
+        {r.headline && <p className="mt-1 text-pretty">{r.headline}</p>}
         <p className="tabular mt-1 text-ink-2">每月约{fmtUsd(r.total.usd)}，新人拿走{fmtUsd(r.total.newUsd)}{r.total.prev !== null && <>，比三周前<Trend now={r.total.usd} prev={r.total.prev} /></>}</p>
         <div className="mt-3"><LineChart height={150} yDomain={[0, top * 1.1]} format={(v) => (v ? fmtUsd(v) : "0")} series={[
           { key: "all", label: "整个赛道", color: "var(--ink-3)", points: r.daily!.map((d) => ({ date: d.d, value: d.usd })) },
@@ -90,7 +91,16 @@ function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[
             </a>
           </li>
         ))}
-        {!shown.length && <li className="text-ink-3">还没有新人在赚钱。</li>}
+        {r.gone.slice(0, Math.max(0, 5 - shown.length)).map((a) => (
+          <li key={a.id}>
+            <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="tabular grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 hover:bg-surface-2">
+              <AppIcon url={a.icon} size={40} />
+              <span className="min-w-0"><span className="block truncate font-medium">{a.name}</span><span className="block truncate text-sm text-ink-3">{[chartNote(a, asOf), a.about].filter(Boolean).join("，")}</span></span>
+              {a.prev ? <span className="text-right text-sm text-ink-3"><span className="block">三周前</span><span className="block">{fmtUsd(a.prev)}</span></span> : <span />}
+            </a>
+          </li>
+        ))}
+        {!shown.length && !r.gone.length && <li className="text-ink-3">还没有新人在赚钱。</li>}
       </ul>
     </li>
   );

@@ -1,4 +1,4 @@
-import { baits, type Brief, type Cc, type MarketApp, type MarketData } from "@app-radar/shared/markets";
+import { baits, spotOf, type Brief, type Cc, type MarketApp, type MarketData } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api } from "../../_lib/api.ts";
@@ -26,13 +26,18 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
     const f = apps.filter((a) => a.indie && a.usdSum > 0 && !baits(a.reviews));
     return [...new Set([...f.slice(0, 5), ...(["us", "jp", "cn"] as Cc[]).flatMap((cc) => f.filter((a) => a.usd[cc]).sort((a, b) => b.usd[cc]! - a.usd[cc]!).slice(0, 4))])].map(mini);
   };
+  const goneOf = (apps: MarketApp[]): MarketRow["gone"] => apps.filter((a) => a.indie && !a.usdSum && !baits(a.reviews)).flatMap((a) => {
+    const s = spotOf(a.by, "all"), cc = (Object.entries(a.by) as [Cc, { last: string }][]).sort((x, y) => y[1].last.localeCompare(x[1].last))[0]?.[0];
+    return s && cc && ((s.prev ?? 0) >= 1000 || s.days > 1) ? [{ id: a.id, cc, name: a.name, icon: a.icon, about: a.about, prev: s.prev, days: s.days, last: s.last }] : [];
+  }).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 5);
   const out = rows.map((r): MarketRow => {
+    const mine = r.rival || r.mark === "follow";
     add("all", r.data.total);
     for (const [cc, s] of Object.entries(r.data.by)) add(cc as Cc, s);
     return {
       id: r.id, name: r.name, kind: r.kind, desc: r.desc, headline: r.headline, heads: r.heads ?? {}, total: r.data.total, by: r.data.by,
       fresh: heads(r.data.apps), tried: triedOf(r.supply ?? []), mark: r.mark ? { mark: r.mark, note: r.note } : null, rival: r.rival,
-      daily: r.rival || r.mark === "follow" ? r.data.daily : null,
+      daily: mine ? r.data.daily : null, gone: mine ? goneOf(r.data.apps) : [],
     };
   }).sort((a, b) => (b.total.second?.usd ?? 0) - (a.total.second?.usd ?? 0));
   return { asOf: rows[0]?.as_of ?? null, since: rows[0]?.data.daily[0]?.d ?? null, totals, rows: out };

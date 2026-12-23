@@ -8,7 +8,7 @@ import { ageOf, CC_ZH, chartNote, fmtUsd, shortName, thin } from "../lib/money.t
 import { goBack, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { fmtCount } from "../lib/format.ts";
 import { AgeChart, baitText } from "../market/AgeChart.tsx";
-import { Phrases, MarkButtons, oddsOf, pct, ScopeTabs, scopeOf, ShareBar, Shots, Trend } from "../market/bits.tsx";
+import { MarkButtons, NONE, oddsOf, pct, Phrases, ScopeTabs, scopeOf, ShareBar, Shots, Trend } from "../market/bits.tsx";
 import { PriceStrip } from "../market/PriceStrip.tsx";
 import { rivalsQs } from "./MarketsPage.tsx";
 
@@ -161,7 +161,8 @@ function PlayerRows({ apps, sub, asOf, was = false }: { apps: P[]; sub: (a: P) =
 
 /** 三国并排：钱多少、新人拿多少、第二名新人多少、上架的人里几个赚到 */
 function Countries({ d }: { d: MarketResp }) {
-  const cols = CCS.filter((c) => d.data.by[c]?.usd).map((cc) => ({ cc, s: d.data.by[cc]! }));
+  // 没有收入、但查过上架了多少同类的国家也列出来：没人赚到钱也是一个答案
+  const cols = CCS.filter((c) => d.data.by[c]?.usd || d.tried[c]?.n).map((cc) => ({ cc, s: d.data.by[cc] ?? NONE }));
   const usd = (n: number | null | undefined) => (n ? fmtUsd(n) : "–");
   type Line = [string, (c: (typeof cols)[number]) => string];
   const rows: Line[] = [
@@ -169,10 +170,10 @@ function Countries({ d }: { d: MarketResp }) {
     ...(cols.some((c) => c.s.baitUsd) ? [["差评骂扣费的新App", (c) => usd(c.s.baitUsd)] as Line] : []),
     ...(cols.some((c) => c.s.second) ? [["第二名新人", (c) => usd(c.s.second?.usd)] as Line] : []),
     ...(cols.some((c) => c.s.p10) ? [["赛道第10名", (c) => usd(c.s.p10)] as Line] : []),
-    ["在赚钱的新人", (c) => `${c.s.newEarn}个`],
+    ["在赚钱的新人", (c) => (c.s.usd ? `${c.s.newEarn}个` : "–")],
     ...(cols.some((c) => oddsOf(d.tried[c.cc], c.s.newEarn)) ? [["近一年上架的同类", (c) => { const t = oddsOf(d.tried[c.cc], c.s.newEarn); return t ? `${t.capped ? "至少" : "约"}${t.n}个` : "–"; }] as Line] : []),
   ];
-  if (!cols.length) return null;
+  if (!cols.some((c) => c.s.usd)) return null;
   return (
     <>
     <table className={`tabular mt-10 w-full table-fixed text-right text-[13px] sm:text-[15px] ${["", "max-w-xl", "max-w-3xl", ""][cols.length]}`}>
@@ -185,9 +186,11 @@ function Countries({ d }: { d: MarketResp }) {
           <th scope="row" className="pt-1 text-left align-top font-normal text-ink-2 sm:pt-3">整个赛道一个月</th>
           {cols.map((c) => (
             <td key={c.cc} className="pb-3 pl-2 sm:pl-8">
-              <span className="block text-base font-semibold tracking-tight whitespace-nowrap sm:text-[26px]">{fmtUsd(c.s.usd)}</span>
-              <span className="block text-xs sm:text-sm"><Trend now={c.s.usd} prev={c.s.prev} /></span>
-              <ShareBar side={c.s} className="mt-1.5" />
+              {c.s.usd ? <>
+                <span className="block text-base font-semibold tracking-tight whitespace-nowrap sm:text-[26px]">{fmtUsd(c.s.usd)}</span>
+                <span className="block text-xs sm:text-sm"><Trend now={c.s.usd} prev={c.s.prev} /></span>
+                <ShareBar side={c.s} className="mt-1.5" />
+              </> : <span className="block pt-1 text-ink-3 sm:pt-2">没有App在畅销榜</span>}
             </td>
           ))}
         </tr>

@@ -153,6 +153,8 @@ export type MarketRow = {
   mark: MarketMark; rival: boolean;
   /** 整个赛道每天折成的月收入，只有关注的和竞品所在的赛道才带 */
   daily: MarketData["daily"] | null;
+  /** 最近掉出畅销榜的新人，同样只有这几个赛道才带 */
+  gone: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; prev: number | null; days: number; last: string }[];
 };
 export type MarketsResp = {
   asOf: string | null; since: string | null;
