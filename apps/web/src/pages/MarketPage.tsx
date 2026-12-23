@@ -103,7 +103,7 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
       </div>
       <p className="mt-2 max-w-3xl text-lg leading-relaxed text-pretty">{(scope === "all" ? d.brief?.headline : d.brief?.by?.[scope] ?? (abroad.length ? d.brief?.headline : null)) ?? d.desc}</p>
       {d.brief?.caution && (scope === "all" || d.brief.caution.cc.includes(scope)) && <p className="mt-1 max-w-3xl text-pretty text-down">{d.brief.caution.text}</p>}
-      {d.brief?.payer && <p className="mt-2 max-w-4xl text-pretty text-ink-2">{(scope !== "all" && d.brief.payerBy?.[scope]) || d.brief.payer}</p>}
+      {d.brief?.payer && <p className="mt-2 max-w-4xl text-pretty text-ink-2">{d.brief.payer}{scope !== "all" && d.brief.payerBy?.[scope]}</p>}
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
         <h2 className="min-w-0 flex-1 basis-72 text-xl font-semibold text-pretty">{title}</h2>
@@ -380,23 +380,23 @@ function SearchFirst({ d, scope }: { d: MarketResp; scope: Cc | "all" }) {
   const cols = CCS.flatMap((cc) => (showSearch(d, cc, scope) ? [{ cc, page: d.supply[cc]!.pages[0]! }] : []));
   if (!cols.length) return null;
   const yearAgo = new Date(Date.parse(d.asOf) - 365 * 86_400_000).toISOString().slice(0, 10);
-  // 缩短以后和正文里另一个 App 重名的，写全名
-  const named = new Map(d.data.apps.map((a) => [a.name.toLowerCase(), a.id])), nameOf = (a: { id: number; name: string }) => { const s = shortName(a.name), id = named.get(s.toLowerCase()); return id !== undefined && id !== a.id ? a.name : s; };
+  // 缩短以后和正文里、同一张表里另一个 App 重名的，写全名
+  const named = new Map(d.data.apps.map((a) => [a.name.toLowerCase(), a.id])), nameOf = (a: { id: number; name: string }, page: { top: { id: number; name: string }[] }) => { const s = shortName(a.name), id = named.get(s.toLowerCase()); return (id !== undefined && id !== a.id) || page.top.some((x) => x.id !== a.id && shortName(x.name) === s) ? a.name : s; };
   return (
     <section id="search" className={SEC}>
       <h2 className="text-xl font-semibold">在商店里搜，前10名是谁</h2>
-      <div className="mt-4 grid gap-x-8 gap-y-8 md:grid-cols-3">
+      <div className={`mt-4 grid gap-x-8 gap-y-8 ${cols.length > 2 ? "md:grid-cols-3" : cols.length === 2 ? "md:grid-cols-2" : ""}`}>
         {cols.map(({ cc, page }) => {
           const n = page.top.filter((a) => a.released && a.released >= yearAgo).length;
           return (
             <div key={cc}>
               <h3 className="font-medium">{CC_ZH[cc]}搜「{page.term}」</h3>
               <p className="text-sm text-ink-2">{n ? `${n}个是近一年上架的` : "没有一个是近一年上架的"}</p>
-              <ol className="tabular mt-2 space-y-1 text-sm">
+              <ol className={`tabular mt-2 text-sm *:mb-1 ${cols.length === 1 ? "gap-x-8 md:columns-2" : ""}`}>
                 {page.top.map((a, i) => (
                   <li key={a.id} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-1">
                     <span className="text-ink-3">{i + 1}</span>
-                    <span className={`truncate ${a.released && a.released >= yearAgo ? "font-semibold text-new" : ""}`}>{nameOf(a)}</span>
+                    <span className={`truncate ${a.released && a.released >= yearAgo ? "font-semibold text-new" : ""}`}>{nameOf(a, page)}</span>
                     <span className="text-ink-3">{fmtCount(a.ratings)}评分，{a.released?.slice(0, 4)}</span>
                   </li>
                 ))}

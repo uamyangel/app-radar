@@ -178,7 +178,7 @@ function Row({ r, s, i, scope, sort, two }: Item & { i: number; scope: Scope; so
           {sec ? <><span className="flex items-center justify-end gap-3">{sec.line.length > 1 && <Spark data={sec.line} seen={seenOf(sec.on)} w={56} h={20} color={weak ? "var(--ink-3)" : "var(--new)"} />}<span className={`text-[17px] font-semibold ${weak ? "text-ink-3" : ""}`}>{fmtUsd(sec.usd)}</span></span><span className="block text-sm">{who}</span>{note && <span className="block text-sm text-ink-3">{note}</span>}</> : <span className="text-ink-3">–</span>}
         </span>
         <span className="col-span-2 flex items-center gap-3 lg:col-span-1 lg:block">
-          <span className="tabular order-3 text-sm text-pretty text-ink-3 sm:ml-auto sm:text-right lg:block lg:shrink-0 lg:text-ink"><span className="lg:hidden">新人一共</span>{fmtUsd(s.newUsd)}<span className="lg:hidden">，整个赛道{fmtUsd(s.usd)}{floor ? `，门槛${fmtUsd(floor)}` : ""}，站稳{s.steady}个{tried && `，近一年${tried.capped ? "至少" : "约"}上架${tried.n}个`}</span></span>
+          <span className="tabular order-3 text-sm text-pretty text-ink-3 sm:ml-auto sm:text-right lg:block lg:shrink-0 lg:text-ink"><span className="lg:hidden">{[tried && `近一年上架${tried.capped ? "至少" : "约"}${tried.n}个`, sort !== "count" && `站稳${s.steady}个`, s.solo > 0 && `${s.solo}个是个人做的`].filter(Boolean).map((x) => `${x}，`)}新人一共</span>{fmtUsd(s.newUsd)}<span className="lg:hidden">，整个赛道{fmtUsd(s.usd)}{floor ? `，门槛${fmtUsd(floor)}` : ""}</span></span>
           <ShareBar side={s} className="order-2 hidden sm:flex lg:mt-1.5" height={6} />
         </span>
         <span className="tabular hidden text-right text-sm text-ink-3 lg:block">{floor ? fmtUsd(floor) : "–"}</span>
