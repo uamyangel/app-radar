@@ -106,7 +106,7 @@ function LikedOpps() {
   const res = useApi<OppsResp>("/api/opportunities");
   useScrollRestore(!!res.data);
   return (
-    <main className="mx-auto max-w-3xl px-4 pb-20">
+    <main className="mx-auto max-w-6xl px-4 pb-20 [&>article]:max-w-3xl">
       {res.error && <div className="mt-6"><ErrorBox msg={res.error} /></div>}
       {!res.data && !res.error && <div className="mt-6 h-64 animate-pulse rounded-xl bg-surface-2" />}
       {res.data && res.data.rows.length === 0 && <p className="mt-8 text-ink-3">没有标为有用的卡片。</p>}
