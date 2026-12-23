@@ -105,7 +105,7 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
 
       {old.length > 0 && (
         <section className="mt-14">
-          <h2 className="text-xl font-semibold">老产品</h2>
+          <h2 className="text-xl font-semibold">{old.some((a) => a.released && a.released >= new Date(Date.parse(d.asOf) - 365 * 86_400_000).toISOString()) ? "老产品和大团队的新品" : "老产品"}</h2>
           <PlayerRows {...row} apps={old} sub={(a) => `${baits(a.reviews) ? `${baitText(a.reviews!)}。` : ""}${a.about ?? a.subtitle ?? ""}`} />
         </section>
       )}
