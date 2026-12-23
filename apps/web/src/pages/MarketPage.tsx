@@ -304,7 +304,7 @@ function Fresh({ a, angle, asOf, line, where }: { a: P; angle: string | undefine
         <AppIcon url={a.icon} size={52} alt="" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-semibold hover:underline">{a.name}</span>
-          <span className="block text-sm text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), where, starText(a.stars, a.starsN), priceOf(a)].filter(Boolean).join("，")} /></span>
+          <span className="block text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), where, starText(a.stars, a.starsN), priceOf(a)].filter(Boolean).join("，")} /></span>
           {note && <span className="block text-sm text-ink-3 lg:truncate">{note}</span>}
         </span>
         <span className="tabular shrink-0 text-right"><span className={`block text-[17px] font-semibold ${thin(a.spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(a.spot.usd)}</span><span className="block text-sm"><Trend now={a.spot.usd} prev={a.spot.prev} week={a.spot.week} days={a.spot.days} /></span>{line && <span className="mt-1 flex justify-end"><Spark data={line.data} seen={line.seen} /></span>}</span>

@@ -51,7 +51,7 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 - 「投放」「买量」「靠广告」只有评论里有人说在广告里看到它才能写，并写明是谁说的；「诱导」只能用来说 bait 里的。榜单看不出钱是怎么来的，没有依据就不猜。「评论集中骂扣费」只能用来说 bait 里的；别的 App 有人抱怨扣费，写「有人说」。
 - 有的 AI App 被夸「没限制」「什么都不拒绝」：这是放松了内容管控，不是可以照着做的卖点。不写进 headline、by、angle；在 risks 里点名写清，说明苹果可能因此下架它、收入不能当成正常需求。评论里提到它能改真人照片的衣服、或者绕过未成年人限制的，直接写出来，但不引用那条评论。
 - 看不到收入不等于没赚到钱。floor 是万美元级以上的国家，低于它的 App 赚多少谁也不知道：不能写「没人赚到钱」「新人进不来」「没有人付费」，只能写「没有新人进过畅销榜前 100 名」「还没有新人站上去」。trying 里的 App 正在有人下载，要当成在场的人来写。
-- gone 里 30 天只上榜几天的，是露过一面，写「没站稳过」，不写「掉队」「站不住」「流失」；上榜二十天以上又掉的，才算站住过又掉了。写到它们时带上国家和最高时的量级之外的事实（哪国、几天、哪天掉的）。有好几个差不多同一天掉出去，或者掉的比留下的还多，写进 risks。原因不知道就说不知道；简介里写着能解释它为什么起来的事（作者自己有几十万粉丝、是某个网红做的），一定写出来。
+- 「站稳」在页面上有固定的意思：近 30 天上榜满 8 天。gone 里 days_on_chart_in_30 不到 8 的，写「只上榜几天，没站稳过」；满 8 天的站稳过，写「站稳过，又掉了出去」，不能写没站稳。都不写「掉队」「站不住」「流失」。写到它们时带上国家和最高时的量级之外的事实（哪国、几天、哪天掉的）。有好几个差不多同一天掉出去，或者掉的比留下的还多，写进 risks。原因不知道就说不知道；简介里写着能解释它为什么起来的事（作者自己有几十万粉丝、是某个网红做的），一定写出来。
 - new 为空时，newcomers 给空数组，headline 写 gone 和 trying 里的人做到了哪一步。
 - 价格里写了几档的，买断价只认 price 里标「买断」的那个。
 - 写「收入最高的几个」「前几个」时，先对照 new_facts 里的顺序：点了名的必须真的排在那几个里，说「都」的必须那几个每一个都成立。by 里的那句对照自己国家的顺序。写到带 days_on_chart_in_30 的新人，说明它刚上榜。
@@ -213,6 +213,8 @@ async function write(ctx: RunCtx, t: Target): Promise<Brief | null> {
     const bare = [...o.gap, ...(o.source ? [o.source] : [])].flatMap((g) => g.quotes).filter((q) => !q.zh && foreign(reviews.find((r) => r.id === q.id)?.text ?? ""));
     if (bare.length) bad.push(`评论 ${bare.map((q) => q.id).join("、")} 原文不是中文，缺 zh 译文`);
     if (texts(o).some((x) => /(百万|十万|万|千)美元级/.test(x))) bad.push("写了收入量级，页面上已经有");
+    const stood = gone.filter((g) => g.charts.some((c) => c.days_on_chart_in_30 >= THIN_DAYS));
+    for (const x of texts(o).flatMap((y) => y.split(/[。；]/)).filter((y) => /没有?站稳|没站住/.test(y))) for (const g of stood) if (x.includes(g.name)) bad.push(`${g.name}上榜满 ${THIN_DAYS} 天，站稳过又掉了，不能写没站稳`);
     if (/^(先|最该|最先|首先)/.test(o.check)) bad.push("check 不要以「先弄清」「最该先」开头，直接写那件事");
     if (texts(o).filter((x) => !o.risks.includes(x)).some((x) => x.includes("背景："))) bad.push("「背景：」只能写在 risks 里");
     if ([o.headline, ...Object.values(o.by), ...o.newcomers.map((n) => n.angle)].some((x) => x && LAX.test(x))) bad.push("「没限制、不拒绝」说的如果是内容管控，不能写成卖点，移到 risks 里写清");

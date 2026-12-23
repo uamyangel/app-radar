@@ -73,7 +73,7 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
       </div>
       <div className="tabular mt-2 flex items-end justify-between gap-3 text-sm">
         <span className="min-w-0">
-          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), starText(a.stars, a.starsN), a.price].filter(Boolean).join("，")} /></span>
+          <span className="block text-ink-3"><Phrases text={[ageOf(a.released, asOf), starText(a.stars, a.starsN), a.price].filter(Boolean).join("，")} /></span>
           {(note || a.bait) && <span className="block text-ink-3 lg:truncate">{[a.bait && baitText(a.bait), note].filter(Boolean).join("，")}</span>}
           <span className="block truncate">
             {a.market && a.market.kind !== "other" && <a href={`/m/${a.market.id}`} onClick={onLinkClick} className="underline decoration-line underline-offset-4 hover:decoration-ink">{a.market.name}</a>}

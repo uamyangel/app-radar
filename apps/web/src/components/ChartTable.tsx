@@ -38,6 +38,7 @@ export function ChartTable({ rows, country, historyDays }: { rows: Row[]; countr
           </li>
         ))}
       </ol>
+      <p className="mt-4 text-sm text-ink-3">一个月赚多少按最近7天的平均折算，所以和当天的名次不完全同序。</p>
     </div>
   );
 }

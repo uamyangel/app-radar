@@ -150,7 +150,7 @@ function Row({ r, s, i, scope, sort, two }: Item & { i: number; scope: Scope; so
   const floor = floorOf(r, s, sec), who = sec && <span className="flex justify-end"><span className="truncate">{sec.name}</span>{scope === "all" && <span className="shrink-0">，{CC_ZH[sec.cc]}</span>}</span>;
   // 这个数靠不靠得住，要说的才说；这周刚冒出第二家的，给它自己一周前的数
   const note = sec ? [two && (sec.week >= 500 ? `一周前${fmtUsd(sec.week)}` : "一周前还没有"), (weak || two) && (thin(sec.days) ? `只上榜${sec.days}天` : sec.stars && sec.stars < 3 ? `评分${sec.stars.toFixed(1)}星` : weak ? "第一名没站稳" : ""),
-    sec.paid ? "按付费榜估" : sec.usd < floor ? "断续上榜，估的" : "", !weak && sec.ratings < 20 ? (sec.ratings ? `${sec.ratings}个评分` : "还没有评分") : ""].filter(Boolean).slice(0, 2).join("，") : "";
+    sec.paid ? "按付费榜估" : sec.usd < floor && !thin(sec.days) ? "断续上榜" : "", !weak && sec.ratings < 20 ? (sec.ratings ? `${sec.ratings}个评分` : "还没有评分") : ""].filter(Boolean).slice(0, 2).join("，") : "";
   const big = sort === "count" ? `${s.steady}个` : fmtUsd(sort === "second" ? sec?.usd ?? 0 : sort === "new" ? s.newUsd : s.usd);
   return (
     <li>
