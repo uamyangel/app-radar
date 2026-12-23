@@ -150,7 +150,7 @@ function Row({ r, s, i, scope, sort, two }: Item & { i: number; scope: Scope; so
 
 /** 别国做成了、这里还没有：那边第二名新人赚多少，这边有多大、有多少人在试 */
 function GapRow({ x: { r, s, abroad }, i, here }: { x: Item; i: number; here: Cc }) {
-  const t = r.tried[here];
+  const t = oddsOf(r.tried[here], 0);
   return (
     <li>
       <a href={`/m/${r.id}?cc=${abroad!.cc}`} onClick={onLinkClick} className={`${GAP} grid items-center gap-y-1 py-3 hover:bg-surface-2`}>
@@ -158,7 +158,7 @@ function GapRow({ x: { r, s, abroad }, i, here }: { x: Item; i: number; here: Cc
         <Name r={r} scope={abroad!.cc} icons={topOf(r, abroad!.cc, 5)} />
         <span className="tabular text-right"><span className="block text-[17px] font-semibold">{fmtUsd(abroad!.usd)}</span><span className="block text-sm text-ink-3">{CC_ZH[abroad!.cc]} <Trend now={abroad!.usd} prev={abroad!.prev} /></span></span>
         <span className="tabular hidden text-right text-sm lg:block">{s.usd ? fmtUsd(s.usd) : "没有App在畅销榜"}</span>
-        <span className="tabular hidden text-right text-sm lg:block">{t ? `${t.capped ? "至少" : "约"}${t.n}个` : <span className="text-ink-3">没查过</span>}</span>
+        <span className="tabular hidden text-right text-sm lg:block">{t ? `${t.capped ? "至少" : "约"}${t.n}个` : <span className="text-ink-3">{r.tried[here] ? "–" : "没查过"}</span>}</span>
         <span className="tabular col-span-2 text-sm text-ink-3 lg:hidden">{CC_ZH[here]}{s.usd ? `整个赛道${fmtUsd(s.usd)}` : "没有App在畅销榜"}{t && `，近一年上架${t.capped ? "至少" : "约"}${t.n}个`}</span>
       </a>
     </li>

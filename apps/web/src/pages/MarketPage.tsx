@@ -162,7 +162,7 @@ function PlayerRows({ apps, sub, asOf, was = false }: { apps: P[]; sub: (a: P) =
 /** 三国并排：钱多少、新人拿多少、第二名新人多少、上架的人里几个赚到 */
 function Countries({ d }: { d: MarketResp }) {
   // 没有收入、但查过上架了多少同类的国家也列出来：没人赚到钱也是一个答案
-  const cols = CCS.filter((c) => d.data.by[c]?.usd || d.tried[c]?.n).map((cc) => ({ cc, s: d.data.by[cc] ?? NONE }));
+  const cols = CCS.filter((c) => d.data.by[c]?.usd || oddsOf(d.tried[c], 0)).map((cc) => ({ cc, s: d.data.by[cc] ?? NONE }));
   const usd = (n: number | null | undefined) => (n ? fmtUsd(n) : "–");
   type Line = [string, (c: (typeof cols)[number]) => string];
   const rows: Line[] = [

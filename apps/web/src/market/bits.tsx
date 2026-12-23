@@ -41,10 +41,10 @@ export function ShareBar({ side, height = 8, className = "" }: { side: Pick<Mark
     </div>
   );
 }
-/** 上架过多少同类、几个赚到钱：没查过，或者搜到的还没有在赚的多，就不说 */
 /** 这个国家没有一个 App 在畅销榜时的数 */
 export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, first: 0, second: null, top: 0, p3: null, p10: null };
-export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(5, earn) ? tried : null);
+/** 上架过多少同类、几个赚到钱：没查过、搜到的还没有在赚的多，或者搜满了却数不出几个（新品被老产品挤在后面），就不说 */
+export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(tried.capped ? 20 : 5, earn) ? tried : null);
 export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };
 
 /** dash：表格里没有数时占位；别处没有就什么都不显示 */
