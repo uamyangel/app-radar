@@ -58,7 +58,7 @@ export function MarketsPage({ search }: { search: string }) {
     return out;
   }, [res.data, scope]);
   const only = q.get("only")?.split(",") ?? [], filters = FILTERS.filter((f) => only.includes(f.key)), filterable = view === "all" || view === "drop";
-  const rows = useMemo(() => sets[view].filter(({ r, s }) => !filterable || filters.every((f) => f.ok(r, s))).sort((a, b) => (view === "gap" ? b.abroad!.usd - a.abroad!.usd : view === "two" ? b.s.just!.usd - a.s.just!.usd : sort.val(b.s) - sort.val(a.s) || b.s.newUsd - a.s.newUsd)), [sets, view, sort, only.join()]);
+  const rows = useMemo(() => sets[view].filter(({ r, s }) => !filterable || filters.every((f) => f.ok(r, s))).sort((a, b) => (view === "gap" ? b.abroad!.usd - a.abroad!.usd : view === "two" && sort.key === "second" ? b.s.just!.usd - a.s.just!.usd : sort.val(b.s) - sort.val(a.s) || b.s.newUsd - a.s.newUsd)), [sets, view, sort, only.join()]);
   // 按第二名新人排时分三段：站稳的、刚露头的、还没有第二家的
   const cut = (x: Item) => (!x.s.second ? 2 : x.s.second.solid ? 0 : 1);
   const parts = view === "all" && sort.key === "second";
@@ -276,7 +276,7 @@ function Method({ since, asOf }: { since: string | null; asOf: string | null }) 
         <p>掉出去的日子按门槛的三成到八成补，平时上榜越少补得越低，一周里逐日减到0；连着7天看不见，就算没有收入，退出排名。近30天上榜不到8天的，数最不准，都标出了天数；评分不到3星的，赚到了钱但用户不认。这两种都不算站稳，不拿来当第二名，除非没有别的新人。</p>
         <p>美国和49个公开过收入的App核对，典型误差1.6倍。日本和中国公开的数字只有4个，误差可能到3倍：同一国里比高低可以信，绝对数只当量级看。</p>
         <p>新人是上架不到一年、开发者名下老产品每月不到$5万的App。差评集中骂扣费，指近4个月至少4条一两星评论在说被扣费、被骗或要退款，并且占全部评论两成以上；这类App靠诱导订阅赚钱，不算进新人。</p>
-        <p>第二名新人说的是做成了能赚多少，站稳的新人有几个说的是进不进得去，两列都能点着排。拿11月29日、12月4日、12月8日之前的数据各排一次，看之后冒出来的新人落在哪：按第二名排的前30个赛道，接住了他们收入的45%到48%，每个新人的中位数是$1.3万到1.9万；按有几个新人排，接住45%到54%，中位数约$9,800；按整个赛道的钱排是39%到42%，随便挑30个是5%。能验证的时间只有一个月，几种排法差得不多，还不算定论。</p>
+        <p>第二名新人说的是做成了能赚多少，站稳的新人有几个说的是进不进得去，两列都能点着排。拿11月29日、12月4日、12月8日之前的数据各排一次，看之后冒出来的新人落在哪：按第二名排的前30个赛道，接住了他们收入的45%到48%，每个新人的中位数是$1.3万到1.9万；按站稳的新人有几个排，接住43%到47%，中位数约$1万；按整个赛道的钱排是39%到42%，随便挑30个是5%。能验证的时间只有一个月，几种排法差得不多，还不算定论。</p>
       </div>
     </details>
   );
