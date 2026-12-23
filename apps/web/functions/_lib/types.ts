@@ -105,7 +105,7 @@ export type FavoriteResp = { favorite: Favorite | null };
 export type FavoriteRow = {
   appId: number; country: string; name: string | null; developer: string | null; iconUrl: string | null; subtitle: string | null; note: string | null; createdAt: string;
   /** 三国合计估算的月收入；从来没上过畅销榜是 null */
-  usd: number | null; prev: number | null; last: string | null; market: { id: number; name: string } | null;
+  usd: number | null; prev: number | null; /** 一周前的 */ week: number | null; last: string | null; market: { id: number; name: string } | null;
 };
 export type FavoriteReviewRow = {
   reviewId: string; note: string | null; createdAt: string;
@@ -129,7 +129,7 @@ export type WatchApp = {
   /** 评分增量和实际相隔天数（基准是 7 天前，没有就用最早有记录的一天） */
   ratingsAdded: number | null; addedDays: number | null;
   bestRank: number | null; bestGenreId: number | null; bestChart: string | null; rank7d: number | null; had7d: boolean; reviews7d: number;
-  about: string | null; usd: number | null; prev: number | null; days: number | null; last: string | null; paid: number | null;
+  about: string | null; usd: number | null; prev: number | null; /** 一周前的 */ week: number | null; days: number | null; last: string | null; paid: number | null;
 };
 export type WatchFeedItem = {
   kind: "version" | "review"; appId: number; at: string; version: string | null; text: string | null;

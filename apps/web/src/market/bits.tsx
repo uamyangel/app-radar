@@ -56,8 +56,8 @@ export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: 
 export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };
 
 /** dash：表格里没有数时占位；别处没有就什么都不显示 */
-export function Trend({ now, prev, week, className = "", dash = false }: { now: number; prev: number | null; week?: number; className?: string; dash?: boolean }) {
-  const t = trend(now, prev, week);
+export function Trend({ now, prev, week, className = "", dash = false }: { now: number; prev: number | null; week?: number | null; className?: string; dash?: boolean }) {
+  const t = trend(now, prev, week ?? undefined);
   if (!t) return dash ? <span className={`text-ink-3 ${className}`}>–</span> : null;
   return <span className={`${t.dir === 0 ? "text-ink-3" : "text-ink"} ${className}`}>{t.dir !== 0 && <span aria-hidden="true" className="mr-0.5 text-[0.75em]">{t.dir > 0 ? "▲" : "▼"}</span>}{t.text}</span>;
 }

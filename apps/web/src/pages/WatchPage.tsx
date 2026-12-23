@@ -80,7 +80,7 @@ function AppRow({ a, country, rank }: { a: WatchApp; country: string; rank: stri
           <span className="block text-sm text-ink-2 lg:hidden"><Phrases text={[!a.usd && a.last ? off : "", rank ?? "不在榜", added !== "–" && added !== "0" ? `近${a.addedDays}天${added}评分` : ""].filter(Boolean).join("，")} /></span>
         </span>
         <span className="text-right font-medium">{a.usd ? <>{fmtUsd(a.usd)}{a.paid && <span className="block text-sm font-normal text-ink-3">按付费榜估</span>}</> : <span className="hidden text-sm font-normal text-ink-3 lg:block">{off}</span>}</span>
-        <span className="hidden text-right text-sm lg:block">{a.usd ? <Trend now={a.usd} prev={a.prev} dash /> : ""}</span>
+        <span className="hidden text-right text-sm lg:block">{a.usd ? <Trend now={a.usd} prev={a.prev} week={a.week} dash /> : ""}</span>
         <span className="hidden text-right text-sm lg:block">{added}</span>
         <span className="hidden text-right text-sm lg:block">{rank ?? <span className="text-ink-3">不在榜</span>}{moved && <span className="block text-ink-3">{moved}</span>}</span>
         <span className="hidden text-right text-sm text-ink-3 lg:block">{fmtDate(a.versionDate)}</span>

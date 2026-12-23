@@ -108,7 +108,7 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
       {trying.length > 0 && <Down key={scope} xs={trying} asOf={d.asOf} />}
       {d.unseen.length > 0 && (
         <section className="mt-12">
-          <h2 className="text-xl font-semibold">你跟踪的竞品里，还没上过榜的</h2>
+          <h2 className="text-xl font-semibold">你跟踪的竞品里，最近在榜上看不到的</h2>
           <ul className="mt-3 grid gap-x-8 md:grid-cols-2">
             {d.unseen.map((a) => <li key={a.id} className="border-b border-line"><a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 py-2.5 hover:bg-surface-2"><AppIcon url={a.icon} size={40} alt="" /><span className="min-w-0"><span className="block truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3">{[ageOf(a.released, d.asOf), a.ratings ? `${fmtCount(a.ratings)}个评分` : "还没有评分"].filter(Boolean).join("，")}</span></span><span className="block truncate text-sm text-ink-3">{a.about}</span></span></a></li>)}
           </ul>
