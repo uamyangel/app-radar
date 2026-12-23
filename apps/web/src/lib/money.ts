@@ -28,9 +28,12 @@ export function ageOf(released: string | null, asOf: string): string {
 /** 上榜天数太少的，收入多半是补出来的 */
 export const thin = (days: number) => days < THIN_DAYS;
 
+/** 最后在榜那天的第二天，写成「12-17」 */
+export const dayAfter = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(5, 10);
+
 /** 收入靠不靠得住，要说的才说：哪天起不在榜；近 30 天没上榜几天 */
 export function chartNote(s: { days: number; last: string } | null | undefined, asOf: string): string {
   if (!s) return "";
-  const off = s.last < asOf ? `${new Date(Date.parse(s.last) + 86_400_000).toISOString().slice(5, 10)}起不在畅销榜` : "";
+  const off = s.last < asOf ? `${dayAfter(s.last)}起不在畅销榜` : "";
   return [off, s.days > 0 && thin(s.days) ? `近30天只上榜${s.days}天` : ""].filter(Boolean).join("，");
 }

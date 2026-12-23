@@ -54,13 +54,13 @@ export function MarketsPage({ search }: { search: string }) {
 
   if (res.error) return <main className="mx-auto max-w-6xl px-4 pt-6"><ErrorBox msg={res.error} /></main>;
   const t = res.data?.totals[scope];
-  const tabs = ([["all", "全部"], ["two", "这周刚有第二家做成"], ["gap", `别国做成了，${CC_ZH[scope]}还没有`], ["drop", "不做"]] as [View, string][]).filter(([k]) => k === "all" || k === view || sets[k].length > 0);
+  const tabs = ([["all", "全部"], ["two", "这周刚冒出第二家"], ["gap", `别国做成了，${CC_ZH[scope]}还没有`], ["drop", "不做"]] as [View, string][]).filter(([k]) => k === "all" || k === view || sets[k].length > 0);
   const place = scope === "all" ? "" : `在${CC_ZH[scope]}`;
   return (
     <main className="mx-auto max-w-6xl px-4 pb-20">
       <div className="mt-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-4 sm:mt-10">
-        <h1 className="min-w-0 flex-1 basis-72 text-[26px] leading-[1.35] font-semibold tracking-tight sm:basis-[36rem] sm:text-[32px]">
-          {t ? [`一年内上架的小团队App，`, `有${t.newEarn.toLocaleString("en-US")}个${place}`, `每月赚到$${EARN.toLocaleString("en-US")}以上`].map((x) => <span key={x} className="inline-block">{x}</span>) : <span className="text-ink-3">正在读赛道…</span>}
+        <h1 className="min-w-0 flex-1 basis-72 text-[22px] leading-[1.4] font-semibold tracking-tight sm:basis-[36rem] sm:text-[32px] sm:leading-[1.35]">
+          {t ? [`一年内上架的小团队App，`, `有${t.newEarn.toLocaleString("en-US")}个${place}`, `每月赚到$${EARN.toLocaleString("en-US")}以上`].map((x) => <span key={x} className="whitespace-nowrap">{x}</span>) : <span className="text-ink-3">正在读赛道…</span>}
         </h1>
         <ScopeTabs value={scope} />
       </div>
@@ -120,7 +120,7 @@ function Name({ r, scope, icons }: { r: MarketRow; scope: Scope; icons: MarketRo
 
 function Row({ r, s, i, scope, sort, two }: Item & { i: number; scope: Scope; sort: SortKey; two: boolean }) {
   const tried = oddsOf(r.tried[scope], s.newEarn), sec = s.second, weak = sec && thin(sec.days);
-  // 这周刚有第二家：直接给一周前和现在，同一个算法
+  // 这周刚冒出第二家：直接给一周前和现在，同一个算法
   const move = sec && (two ? <>一周前{sec.week >= 500 ? fmtUsd(sec.week) : "还没有"}</> : weak ? <>只上榜{sec.days}天</> : <Trend now={sec.usd} prev={sec.prev} />);
   const where = sec && scope === "all" ? CC_ZH[sec.cc] : "";
   const big = sort === "count" ? `${s.newEarn}个` : fmtUsd(sort === "second" ? sec?.usd ?? 0 : sort === "new" ? s.newUsd : s.usd);

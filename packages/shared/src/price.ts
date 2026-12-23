@@ -1,16 +1,28 @@
 /** 内购价格表 → 周、月、年、买断各卖多少。商店页只给名称和价格，周期从名称里认；认不出的不猜 */
 export type IapItem = { name: string; price: number; priceText: string };
-export type Period = "week" | "month" | "quarter" | "year" | "lifetime";
-export const PERIOD_ZH: Record<Period, string> = { week: "周", month: "月", quarter: "季", year: "年", lifetime: "买断" };
+export type Period = "week" | "month" | "quarter" | "half" | "year" | "lifetime";
+export const PERIOD_ZH: Record<Period, string> = { week: "周", month: "月", quarter: "季", half: "半年", year: "年", lifetime: "买断" };
 
 const RULES: [Period, RegExp][] = [
   ["lifetime", /life\s?-?time|永久|终身|終身|買い?切|买断|無期限|forever|permanent|one[- ]time purchase/i],
-  ["year", /year|annual|\b1[- ]?yr\b|12\s*(个月|か月|ヶ月|months)|年/i],
-  ["quarter", /quarter|季|\b3[- ]?months?\b|3\s*(个月|か月|ヶ月|月)/i],
+  ["half", /half[- ]?year|semi-?annual|半年/i],
+  ["year", /year|annual|\b1[- ]?yr\b|年/i],
+  ["quarter", /quarter|季/i],
   ["month", /month|月/i],
   ["week", /week|周|週|7\s*(日|天|days?)/i],
 ];
-export const periodOf = (name: string): Period | null => RULES.find(([, re]) => re.test(name))?.[0] ?? null;
+const MONTHS: Record<number, Period> = { 1: "month", 3: "quarter", 6: "half", 12: "year" };
+/** 带着周、季、年字样但说的不是订阅周期的 */
+const NOISE = /有效期\s*\d+\s*天|\d+[-\s]*(?:天|日間?|days?)\s*(?:の?お?(?:免费|無料|free)\s*(?:试用|trial)?|の?お?(?:试用|試し)|trial|轨迹|チェックイン)|yearbook|四季|年度[^会員vV]*报告/gi;
+export function periodOf(raw: string): Period | null {
+  const name = raw.replace(NOISE, " ");
+  if (RULES[0]![1].test(name)) return "lifetime";
+  // 写了几个月、几年的以数字为准：「12-Month Plan」是年费，「2年」「2 months」归不进任何一档
+  const n = [...name.matchAll(/(\d+)\s*-?\s*(?:个月|個月|[かヶケカ箇]月|months?|月)/gi)].map((m) => +m[1]!);
+  if (n.length) return MONTHS[Math.max(...n)] ?? null;
+  const y = name.match(/(?<!\d)([2-9]|10)\s*-?\s*(?:年|years?|yrs?)/i);
+  return y ? null : RULES.find(([, re]) => re.test(name))?.[0] ?? null;
+}
 
 /** 每个周期一个价：同一周期有好几档时取中间那档（最低价常是老用户挽留价，最高价常是试错价） */
 export function ladder(iap: IapItem[] | null | undefined): Partial<Record<Period, { price: number; text: string }>> {
@@ -33,7 +45,7 @@ export const CURRENCY = { us: "USD", jp: "JPY", cn: "CNY" } as const;
 export function priceLine(x: { iap: IapItem[] | null | undefined; iapCc: keyof typeof CURRENCY | null; price: number | null; currency: string | null }): string {
   const cur = x.iapCc ? CURRENCY[x.iapCc] : x.currency, l = ladder(x.iap), parts: string[] = [];
   if (x.price) parts.push(`下载${money(x.price, x.currency)}`);
-  for (const p of ["week", "month", "quarter", "year", "lifetime"] as Period[]) if (l[p]) parts.push(`${PERIOD_ZH[p]}${money(l[p]!.price, cur)}`);
+  for (const p of ["week", "month", "quarter", "half", "year", "lifetime"] as Period[]) if (l[p]) parts.push(`${PERIOD_ZH[p]}${money(l[p]!.price, cur)}`);
   const other = (x.iap ?? []).filter((i) => i.price > 0 && !periodOf(i.name)).map((i) => i.price);
   if (other.length) parts.push(`${parts.length ? "另有" : ""}内购${money(Math.min(...other), cur)}${other.length > 1 ? "起" : ""}`);
   return parts.join("，");

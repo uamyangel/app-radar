@@ -15,6 +15,9 @@ export function setParam(key: string, value: string | null) {
 }
 export const scopeOf = (search: string): Scope => { const v = new URLSearchParams(search).get("cc") as Scope; return SCOPES.includes(v) ? v : "all"; };
 
+/** 逗号隔开的一串短语：只在逗号后面折行，「季」和「¥128」不拆开 */
+export const Phrases = ({ text }: { text: string }) => <>{text.split(/(?<=，)/).map((x, i) => <span key={i} className="whitespace-nowrap">{x}</span>)}</>;
+
 /** 看三国合计还是某一国 */
 export function ScopeTabs({ value, available }: { value: Scope; available?: Scope[] }) {
   const go = (cc: Scope) => setParam("cc", cc === "all" ? null : cc);

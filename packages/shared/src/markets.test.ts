@@ -9,7 +9,7 @@ test("扣费投诉集中：至少 4 条，并且占两成以上", () => {
   assert.equal(baits({ n: 20, charged: 4 }), true);
 });
 
-test("刚有第二家做成：到了 5000 美元，一周前还不到一半", () => {
+test("刚冒出第二家：到了 5000 美元，一周前还不到一半", () => {
   const second = (usd: number, week: number): Second => ({ cc: "us", id: 1, usd, prev: null, days: 12, week });
   assert.equal(justTwo({ second: second(19000, 0) }), true);
   assert.equal(justTwo({ second: second(4900, 0) }), false);

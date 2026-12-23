@@ -7,7 +7,7 @@ import { useApi } from "../lib/api.ts";
 import { ageOf, CC_ZH, chartNote, fmtUsd, thin } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { baitText } from "../market/AgeChart.tsx";
-import { ScopeTabs, scopeOf, setParam, Shots, Spark, Trend, type Scope } from "../market/bits.tsx";
+import { Phrases, ScopeTabs, scopeOf, setParam, Shots, Spark, Trend, type Scope } from "../market/bits.tsx";
 
 const PAGE = 24;
 type When = "all" | "week" | "m1" | "m3" | "bait";
@@ -73,8 +73,8 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
       </div>
       <div className="tabular mt-2 flex items-end justify-between gap-3 text-sm">
         <span className="min-w-0">
-          <span className="block truncate text-ink-3">{[ageOf(a.released, asOf), price].filter(Boolean).join("，")}</span>
-          {(note || a.bait) && <span className="block truncate text-ink-3">{[a.bait && baitText(a.bait), note].filter(Boolean).join("，")}</span>}
+          <span className="block text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), price].filter(Boolean).join("，")} /></span>
+          {(note || a.bait) && <span className="block text-ink-3 lg:truncate">{[a.bait && baitText(a.bait), note].filter(Boolean).join("，")}</span>}
           <span className="block truncate">
             {a.market && a.market.kind !== "other" && <a href={`/m/${a.market.id}`} onClick={onLinkClick} className="underline decoration-line underline-offset-4 hover:decoration-ink">{a.market.name}</a>}
             {scope === "all" && <span className="ml-3 text-ink-3">{split.length > 1 ? split.map(([cc, v]) => `${CC_ZH[cc]}${fmtUsd(v.usd)}`).join("，") : split[0] && CC_ZH[split[0][0]]}</span>}

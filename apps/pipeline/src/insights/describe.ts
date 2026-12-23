@@ -25,9 +25,8 @@ const SYSTEM = `你在整理一批 App Store 的 App，给做产品的人看。�
 
 每个 App 都要出现，id 原样返回。只输出 JSON：{"apps":[{"id":123,"brand":"iko","about":"情侣在同一张地图上攒想去的店、排约会路线","fits":true}]}`;
 
-/** 要整理的：归了类、上过畅销榜的，收入高的在前 */
-export const undescribed = sql`
-  select x.app_id from app_markets x join app_money m on m.app_id = x.app_id where x.described_at is null group by 1`;
+/** 要整理的：归了类的都要（只上过免费榜的、追踪的竞品也在列表里露面），收入高的在前 */
+export const undescribed = sql`select app_id from app_markets where described_at is null`;
 
 type Row = { id: number; market: string; scope: string | null; names: { cc: string; name: string; subtitle: string | null }[]; developer: string | null; about: string | null; relabeled: boolean };
 const norm = (t: string) => t.toLowerCase().replace(/\s+/g, "");
@@ -35,7 +34,7 @@ const norm = (t: string) => t.toLowerCase().replace(/\s+/g, "");
 export async function runDescribe(ctx: RunCtx) {
   const started = new Date();
   const rows = await ctx.db.execute<Row>(sql`
-    with t as (select x.app_id, x.market_id, x.model like ${`%${RELABELED}`} relabeled, sum(m.usd) usd from app_markets x join app_money m on m.app_id = x.app_id where x.described_at is null group by 1, 2, 3)
+    with t as (select x.app_id, x.market_id, x.model like ${`%${RELABELED}`} relabeled, coalesce(sum(m.usd), 0) usd from app_markets x left join app_money m on m.app_id = x.app_id where x.described_at is null group by 1, 2, 3)
     select t.app_id::float8 id, k.name market, k.description scope, t.relabeled,
            jsonb_agg(jsonb_build_object('cc', a.country, 'name', a.name, 'subtitle', a.subtitle) order by coalesce(m.usd, 0) desc, coalesce(m.usd_30, 0) desc) names,
            (array_agg(a.developer order by coalesce(m.usd, 0) desc))[1] developer,

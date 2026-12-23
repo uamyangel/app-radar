@@ -14,7 +14,7 @@ export type Supply = {
 /** 扣费投诉集中：近 120 天至少 4 条一两星评论在说被扣费、被骗，并且占全部评论两成以上。这种 App 靠诱导订阅赚钱，不算进新人 */
 export const baits = (r: { n: number; charged: number } | undefined) => !!r && r.charged >= 4 && r.charged / r.n >= 0.2;
 
-/** 这周刚有第二家做成：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45% */
+/** 这周刚冒出第二家：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45% */
 export const justTwo = (s: Pick<MarketSide, "second"> | undefined) => !!s?.second && s.second.usd >= 5000 && s.second.week <= s.second.usd * 0.45;
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */

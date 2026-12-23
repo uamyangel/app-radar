@@ -59,6 +59,7 @@ export const marketUniverse = (cfg: RunCtx["cfg"]) => sql`
     and (coalesce(d.type, 'normal') in ('normal', 'major') and (t.gd >= 3 or t.pd >= 3 or (t.nd >= 3 and a.release_date > now() - interval '365 days'))
       or d.type in ('platform', 'content') and t.gd >= 3)
   union select app_id from opportunity_events
+  union select unnest(${`{${cfg.watch.map((w) => w.id).join(",")}}`}::bigint[])
   union select app_id from favorites
   union select unnest(${`{${cfg.watch.map((w) => w.id).join(",")}}`}::bigint[])`;
 

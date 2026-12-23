@@ -8,7 +8,7 @@ import { ageOf, CC_ZH, chartNote, fmtUsd, shortName, thin } from "../lib/money.t
 import { goBack, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
 import { fmtCount } from "../lib/format.ts";
 import { AgeChart, baitText } from "../market/AgeChart.tsx";
-import { MarkButtons, oddsOf, pct, ScopeTabs, scopeOf, ShareBar, Shots, Trend } from "../market/bits.tsx";
+import { Phrases, MarkButtons, oddsOf, pct, ScopeTabs, scopeOf, ShareBar, Shots, Trend } from "../market/bits.tsx";
 import { PriceStrip } from "../market/PriceStrip.tsx";
 import { rivalsQs } from "./MarketsPage.tsx";
 
@@ -145,7 +145,7 @@ function PlayerRows({ apps, sub, asOf, was = false }: { apps: P[]; sub: (a: P) =
           <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 hover:bg-surface-2 sm:grid-cols-[auto_minmax(0,1fr)_18rem_7rem]">
             <AppIcon url={a.icon} size={44} alt="" />
             <span className="min-w-0">
-              <span className="block truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3">{[ageOf(a.released, asOf), chartNote(a.spot, asOf)].filter(Boolean).join("，")}</span></span>
+              <span className="block lg:truncate"><span className="font-medium">{a.name}</span><span className="ml-2 text-sm text-ink-3"><Phrases text={[ageOf(a.released, asOf), chartNote(a.spot, asOf)].filter(Boolean).join("，")} /></span></span>
               <span className="line-clamp-2 text-sm text-ink-2 sm:line-clamp-1">{sub(a)}</span>
             </span>
             <span className="hidden truncate text-sm text-ink-3 sm:block">{priceOf(a)}</span>
@@ -209,8 +209,8 @@ function Fresh({ a, angle, asOf }: { a: P; angle: string | undefined; asOf: stri
         <AppIcon url={a.icon} size={52} alt="" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-semibold hover:underline">{a.name}</span>
-          <span className="block truncate text-sm text-ink-3">{[ageOf(a.released, asOf), priceOf(a)].filter(Boolean).join("，")}</span>
-          {note && <span className="block truncate text-sm text-ink-3">{note}</span>}
+          <span className="block text-sm text-ink-3 lg:truncate"><Phrases text={[ageOf(a.released, asOf), priceOf(a)].filter(Boolean).join("，")} /></span>
+          {note && <span className="block text-sm text-ink-3 lg:truncate">{note}</span>}
         </span>
         <span className="tabular shrink-0 text-right"><span className={`block text-[17px] font-semibold ${thin(a.spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(a.spot.usd)}</span><span className="block text-sm"><Trend now={a.spot.usd} prev={a.spot.prev} /></span></span>
       </a>

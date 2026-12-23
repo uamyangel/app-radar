@@ -4,9 +4,9 @@ import type { MetaResp, WatchApp, WatchFeedItem, WatchResp } from "../../functio
 import { AppIcon, Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate } from "../lib/format.ts";
-import { ageOf, fmtUsd } from "../lib/money.ts";
+import { ageOf, dayAfter, fmtUsd } from "../lib/money.ts";
 import { onLinkClick, useScrollRestore } from "../lib/router.ts";
-import { Trend } from "../market/bits.tsx";
+import { Phrases, Trend } from "../market/bits.tsx";
 
 type Filter = "all" | "version" | "low";
 const FILTERS: { key: Filter; text: string }[] = [
@@ -68,6 +68,7 @@ function AppRow({ a, country, rank }: { a: WatchApp; country: string; rank: stri
   const move = a.bestRank !== null && a.rank7d !== null ? a.rank7d - a.bestRank : null;
   const moved = move ? `${move > 0 ? "升" : "降"}${Math.abs(move)}名` : a.bestRank && a.rank7d === null && a.had7d ? "7天前不在榜" : "";
   const added = a.ratingsAdded !== null && a.addedDays !== null ? `${a.ratingsAdded > 0 ? "+" : ""}${a.ratingsAdded}` : "–";
+  const off = a.last ? `${dayAfter(a.last)}起不在畅销榜` : "没进畅销榜";
   return (
     <li>
       <a href={`/app/${a.appId}?country=${country}`} onClick={onLinkClick} className={`tabular grid ${COLS} items-center py-3 hover:bg-surface-2`}>
@@ -76,9 +77,9 @@ function AppRow({ a, country, rank }: { a: WatchApp; country: string; rank: stri
           <span className="block truncate font-medium">{a.name}</span>
           <span className="block truncate text-sm text-ink-2">{a.about}</span>
           <span className="block truncate text-sm text-ink-3">{[ageOf(a.releaseDate, new Date().toISOString()), a.ratingCount ? `${a.ratingAvg?.toFixed(1)}星，${fmtCount(a.ratingCount)}个评分` : "没有评分"].filter(Boolean).join("，")}</span>
-          <span className="block text-sm text-ink-2 lg:hidden">{[rank ?? "不在榜", added !== "–" && added !== "0" ? `近${a.addedDays}天${added}评分` : ""].filter(Boolean).join("，")}</span>
+          <span className="block text-sm text-ink-2 lg:hidden"><Phrases text={[!a.usd && a.last ? off : "", rank ?? "不在榜", added !== "–" && added !== "0" ? `近${a.addedDays}天${added}评分` : ""].filter(Boolean).join("，")} /></span>
         </span>
-        <span className="text-right font-medium">{a.usd ? fmtUsd(a.usd) : <span className="text-sm font-normal text-ink-3">{a.last ? `${a.last.slice(5)}以后不在畅销榜` : "没进畅销榜"}</span>}</span>
+        <span className="text-right font-medium">{a.usd ? fmtUsd(a.usd) : <span className="hidden text-sm font-normal text-ink-3 lg:block">{off}</span>}</span>
         <span className="hidden text-right text-sm lg:block">{a.usd ? <Trend now={a.usd} prev={a.prev} dash /> : ""}</span>
         <span className="hidden text-right text-sm lg:block">{added}</span>
         <span className="hidden text-right text-sm lg:block">{rank ?? <span className="text-ink-3">不在榜</span>}{moved && <span className="block text-ink-3">{moved}</span>}</span>

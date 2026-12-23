@@ -1,7 +1,7 @@
 /**
  * 每周摘要：周一榜单采完后，把这周的变化拼成一段文字，存进 digests、发本机通知；
  * 设了环境变量 DIGEST_EMAIL 时发一封邮件给自己。全部是查库和拼句子，不调 AI。
- *   新人：这周第一次冲进畅销榜的  赛道：这周刚有第二家做成的  关注：关注的赛道和竞品所在的赛道
+ *   新人：这周第一次冲进畅销榜的  赛道：这周刚冒出第二家的  关注：关注的赛道和竞品所在的赛道
  */
 import { digests } from "@app-radar/shared";
 import { baits, justTwo, usdText, type MarketData } from "@app-radar/shared/markets";
@@ -47,13 +47,13 @@ export async function buildWeekly(ctx: RunCtx): Promise<Weekly | null> {
 }
 
 export const leadOf = (w: Weekly): string => {
-  const parts = [w.two[0] && `${w.two.length}个赛道刚有第二家做成：${w.two.slice(0, 3).map((x) => x.text.split(/[：（]/)[0]).join("、")}`, w.fresh[0] && `新上榜最多的是${w.fresh[0].text}`].filter(Boolean);
+  const parts = [w.two[0] && `${w.two.length}个赛道刚冒出第二家：${w.two.slice(0, 3).map((x) => x.text.split(/[：（]/)[0]).join("、")}`, w.fresh[0] && `新上榜最多的是${w.fresh[0].text}`].filter(Boolean);
   return parts.length ? parts.join("。") : "这周没有新赛道、新人冒头";
 };
 
 export function weeklyBody(w: Weekly, site: string): string {
   const sec = (title: string, xs: Line[]) => (xs.length ? [title, ...xs.map((x) => `- ${x.text}${x.url ? `\n  ${site}${x.url}` : ""}`), ""] : []);
-  return [...sec("这周刚有第二家做成的赛道", w.two), ...sec("这周第一次冲进畅销榜的新人", w.fresh), ...sec("你关注的赛道", w.mine), `全部赛道：${site}/`, "收入按畅销榜名次估算，美国误差约1.6倍，日本和中国可能到3倍。"].join("\n");
+  return [...sec("这周刚冒出第二家的赛道", w.two), ...sec("这周第一次冲进畅销榜的新人", w.fresh), ...sec("你关注的赛道", w.mine), `全部赛道：${site}/`, "收入按畅销榜名次估算，美国误差约1.6倍，日本和中国可能到3倍。"].join("\n");
 }
 
 export async function runWeekly(ctx: RunCtx, opts: { force?: boolean; siteUrl: string }) {

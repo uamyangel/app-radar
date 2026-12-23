@@ -9,6 +9,22 @@ test("内购名称里认周期，认不出的不猜", () => {
   assert.equal(periodOf("永久会员"), "lifetime");
   assert.equal(periodOf("3 months"), "quarter");
   assert.equal(periodOf("100 credits"), null);
+  assert.equal(periodOf("12-Month Plan (Basic)"), "year");
+  assert.equal(periodOf("ペアケアプレミアム 12ヶ月プラン 1ヶ月無料"), "year");
+  assert.equal(periodOf("6-Month Plan"), "half");
+  assert.equal(periodOf("半年会员"), "half");
+  assert.equal(periodOf("个人版·大会员-3年SVIP"), null);
+  assert.equal(periodOf("1-month plan"), "month");
+  assert.equal(periodOf("1 Year Pro"), "year");
+  assert.equal(periodOf("2026年度会员"), "year");
+  assert.equal(periodOf("5500豆（有效期7天）"), null);
+  assert.equal(periodOf("Yearbook Express LE"), null);
+  assert.equal(periodOf("年度运势报告"), null);
+  assert.equal(periodOf("恢复7天轨迹"), null);
+  assert.equal(periodOf("CleanX: 7 Day FREE Trial"), null);
+  assert.equal(periodOf("7日間のお試し"), null);
+  assert.equal(periodOf("连续包季（7天免费）"), "quarter");
+  assert.equal(periodOf("EPIK PRO 7日間登録"), "week");
 });
 
 test("同一周期几档价取中间那档，免费的不算", () => {
