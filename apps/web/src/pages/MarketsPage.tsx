@@ -158,7 +158,7 @@ function Row({ r, s, i, scope, sort, two }: Item & { i: number; scope: Scope; so
 }
 
 const CHART = { free: "免费榜", paid: "付费榜" } as const;
-const tryText = (t: Tries["top"][number]) => (t.chart ? `${CHART[t.chart]}最好第${t.best}` : t.usd ? `每月${fmtUsd(t.usd)}` : `${dayAfter(t.last)}起不在榜`);
+const tryText = (t: Tries["top"][number]) => ((t.peak ?? 0) >= EARN ? `最高${fmtUsd(t.peak!)}，${dayAfter(t.last)}掉出` : t.chart ? `${CHART[t.chart]}最好第${t.best}` : t.usd ? `每月${fmtUsd(t.usd)}` : `${dayAfter(t.last)}起不在榜`);
 
 /** 别国做成了、这里还没人做成：那边第二名新人赚多少，这边有多大，谁试过、结果怎样 */
 function GapRow({ x: { r, s, abroad }, i, here }: { x: Item; i: number; here: Cc }) {

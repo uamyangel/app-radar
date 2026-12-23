@@ -40,7 +40,9 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
   }).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 5);
   /** 还没有新人做成的国家：谁试过。先列看见过收入的，再列只在下载榜上的 */
   const triesOf = (cc: Cc, quiet: Quiet[], trying: NonNullable<(typeof rows)[number]["trying"]>): Tries => {
-    const paid = quiet.flatMap((a) => { const s = a.by[cc]; return s ? [{ id: a.id, name: a.name, icon: a.icon, usd: s.usd, last: s.last, days: s.days }] : []; }).sort((a, b) => b.usd - a.usd || b.last.localeCompare(a.last));
+    // 收入可以忽略的，写它在下载榜上的名次更说明问题
+    const on = (id: number) => { const t = trying.find((t) => t.cc === cc && t.id === id); return t ? { chart: t.chart, best: t.best } : {}; };
+    const paid = quiet.flatMap((a) => { const s = a.by[cc]; return s ? [{ id: a.id, name: a.name, icon: a.icon, usd: s.usd, last: s.last, ...(s.peak ? { peak: s.peak } : {}), ...(s.usd < 500 ? on(a.id) : {}) }] : []; }).sort((a, b) => b.usd - a.usd || (b.peak ?? 0) - (a.peak ?? 0));
     const down = trying.filter((t) => t.cc === cc && !paid.some((p) => p.id === t.id)).map((t) => ({ id: t.id, name: t.name, icon: t.icon, usd: 0, last: t.last, chart: t.chart, best: t.best }));
     return { n: paid.length + down.length, top: [...paid, ...down].slice(0, 3) };
   };

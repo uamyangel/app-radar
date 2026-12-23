@@ -145,7 +145,7 @@ export type MiniApp = { id: number; name: string; icon: string | null; usd: Part
 /** 近一年上架的同类有多少个（商店搜索数出来的） */
 export type Tried = Partial<Record<Cc | "all", { n: number; capped: boolean }>>;
 /** 试过的新人：看见过收入的带 usd 和天数；只在下载榜上的带榜单和 14 天里最好的名次 */
-export type Tries = { n: number; top: { id: number; name: string; icon: string | null; usd: number; last: string; days?: number; chart?: "free" | "paid"; best?: number }[] };
+export type Tries = { n: number; top: { id: number; name: string; icon: string | null; usd: number; last: string; /** 掉出去的：最高一天折成一个月赚多少 */ peak?: number; chart?: "free" | "paid"; best?: number }[] };
 export type MarketRow = {
   id: number; name: string; kind: string; desc: string | null; headline: string | null; /** 只说一个国家的那句 */ heads: NonNullable<Brief["by"]>;
   total: MarketSide; by: Partial<Record<Cc, MarketSide>>;
