@@ -55,7 +55,7 @@ export const leadOf = (w: Weekly): string => {
 
 export function weeklyBody(w: Weekly, site: string): string {
   const sec = (title: string, xs: Line[]) => (xs.length ? [title, ...xs.map((x) => `- ${x.text}${x.url ? `\n  ${site}${x.url}` : ""}`), ""] : []);
-  return [...sec("这周刚冒出第二家的赛道", w.two), ...sec("这周第一次冲进畅销榜的新人", w.fresh), ...sec("你关注的赛道", w.mine), `全部赛道：${site}/`, "收入按畅销榜名次估算，美国误差约1.6倍，日本和中国可能到3倍。"].join("\n");
+  return [...sec("这周刚冒出第二家的赛道", w.two), ...sec("这周第一次上榜的新人", w.fresh), ...sec("你关注的赛道", w.mine), `全部赛道：${site}/`, "收入按畅销榜名次估算，美国误差约1.6倍，日本和中国可能到3倍。"].join("\n");
 }
 
 export async function runWeekly(ctx: RunCtx, opts: { force?: boolean; siteUrl: string }) {
