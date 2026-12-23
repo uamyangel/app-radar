@@ -13,8 +13,8 @@ const CCS: Cc[] = ["us", "jp", "cn"];
 
 /** 全部赛道的数：流水线算好的一行一个，这里只从里面挑列表和图要用的字段（在数据库里就挑好，不把整份明细搬过来）。带你的标注，所以不缓存 */
 export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
-  const rows = await db.execute<{ id: number; name: string; kind: string; desc: string | null; as_of: string; total: MarketSide; by: MarketData["by"]; fresh: Fresh[] | null; quiet: Quiet[] | null; trying: Pick<Trying, "id" | "cc" | "name" | "icon" | "chart" | "best" | "rank" | "last">[] | null; daily: MarketData["daily"]["all"] | null; days: string[] | null; headline: string | null; heads: Brief["by"] | null; supply: Parameters<typeof triedOf>[0] | null; mark: "follow" | "drop" | null; note: string | null; rival: boolean }>(sql`
-    select m.id::float8 id, m.name, m.kind, m.description "desc", s.as_of::text as_of, s.data->'total' total, s.data->'by' "by",
+  const rows = await db.execute<{ id: number; name: string; kind: string; local: boolean; desc: string | null; as_of: string; total: MarketSide; by: MarketData["by"]; fresh: Fresh[] | null; quiet: Quiet[] | null; trying: Pick<Trying, "id" | "cc" | "name" | "icon" | "chart" | "best" | "rank" | "last">[] | null; daily: MarketData["daily"]["all"] | null; days: string[] | null; headline: string | null; heads: Brief["by"] | null; supply: Parameters<typeof triedOf>[0] | null; mark: "follow" | "drop" | null; note: string | null; rival: boolean }>(sql`
+    select m.id::float8 id, m.name, m.kind, coalesce(m.local, false) local, m.description "desc", s.as_of::text as_of, s.data->'total' total, s.data->'by' "by",
            (select jsonb_agg(jsonb_build_object('id', a->'id', 'name', a->'name', 'icon', a->'icon', 'usd', a->'usd', 'usdSum', a->'usdSum', 'reviews', a->'reviews'))
             from jsonb_array_elements(s.data->'apps') a where a->'indie' = 'true'::jsonb and (a->>'usdSum')::float8 > 0) fresh,
            (select jsonb_agg(jsonb_build_object('id', a->'id', 'name', a->'name', 'icon', a->'icon', 'about', a->'about', 'by', a->'by', 'reviews', a->'reviews'))
@@ -48,13 +48,13 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {
   };
   const out = rows.map((r): MarketRow => {
     const mine = r.rival || r.mark === "follow", fresh = (r.fresh ?? []).filter((a) => !baits(a.reviews)), quiet = (r.quiet ?? []).filter((a) => !baits(a.reviews));
-    if (r.kind === "consumer") { totals.all += r.total.newEarn; for (const cc of CCS) totals[cc] += r.by[cc]?.newEarn ?? 0; }
+    if (r.kind === "consumer") { totals.all += r.total.steady; for (const cc of CCS) totals[cc] += r.by[cc]?.steady ?? 0; }
     // 只有别的国家有第二家做成、这里还没有的才要列谁试过
     const open = CCS.filter((cc) => !r.by[cc]?.newEarn && Object.values(r.by).some((s) => s.second && s.second.cc !== cc && s.second.usd >= EARN));
     return {
       id: r.id, name: r.name, kind: r.kind, desc: r.desc, headline: r.headline, heads: r.heads ?? {}, total: r.total, by: r.by,
       fresh: heads(fresh), tried: triedOf(r.supply ?? []), tries: Object.fromEntries(open.map((cc) => [cc, triesOf(cc, quiet, r.trying ?? [])])),
-      mark: r.mark ? { mark: r.mark, note: r.note } : null, rival: r.rival,
+      local: r.local, mark: r.mark ? { mark: r.mark, note: r.note } : null, rival: r.rival,
       daily: r.daily && r.days ? { days: r.days, ...r.daily } : null, gone: mine ? goneOf(quiet) : [],
     };
   });

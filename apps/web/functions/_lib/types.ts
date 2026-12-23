@@ -154,6 +154,8 @@ export type MarketRow = {
   tried: Tried;
   /** 别国有第二家做成、这一国还没有的：在这里试过的新人 */
   tries: Partial<Record<Cc, Tries>>;
+  /** 各国各一套、搬不过去的（考试、报税） */
+  local: boolean;
   mark: MarketMark; rival: boolean;
   /** 三国合计每天折成的月收入，只有关注的和竞品所在的赛道才带 */
   daily: ({ days: string[] } & MarketData["daily"]["all"]) | null;
@@ -162,7 +164,7 @@ export type MarketRow = {
 };
 export type MarketsResp = {
   asOf: string | null; since: string | null;
-  /** 每月赚到 EARN 以上的新人有几个，不含你不做的 */
+  /** 每月赚到 EARN 以上、站稳了的新人有几个，不含你不做的 */
   totals: Record<Cc | "all", number>;
   /** 和前一天比的变化，只有消费者赛道、没标不做的；赛道名在 rows 里 */
   today: Change[];
@@ -177,7 +179,7 @@ export type MarketResp = {
   data: MarketData; tried: Tried; supply: Partial<Record<Cc, Supply & { checkedOn: string }>>;
   players: MarketPlayer[];
   brief: Brief | null; briefAt: string | null; quotes: MarketQuote[];
-  mark: MarketMark; rival: boolean; opps: { id: number; title: string }[];
+  mark: MarketMark; rival: boolean; opps: { id: number; title: string; /** 写卡片那天 */ date: string }[];
   next: { id: number; name: string } | null;
   /** 你跟踪的竞品里，在这个赛道、但畅销榜和下载榜上都没见过的 */
   unseen: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; released: string | null; ratings: number }[];

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Cc, MarketMark, MarketSide } from "../../functions/_lib/types.ts";
 import { Lightbox } from "../components/Lightbox.tsx";
 import { clearCache, postJson } from "../lib/api.ts";
-import { CC_ZH, fmtUsd, trend } from "../lib/money.ts";
+import { CC_ZH, fmtUsd, thin, trend } from "../lib/money.ts";
 import { navigate } from "../lib/router.ts";
 
 export type Scope = Cc | "all";
@@ -50,17 +50,20 @@ export const BarLegend = ({ className = "" }: { className?: string }) => (
 /** 看得见的还不到一家上榜门槛：真正多大看不出来，只能说至少 */
 export const atLeast = (s: MarketSide) => s.usd > 0 && s.usd < s.floor;
 /** 这个国家没有一个 App 在畅销榜时的数 */
-export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
+export const NONE: MarketSide = { usd: 0, prev: null, newUsd: 0, baitUsd: 0, thinUsd: 0, apps: 0, newEarn: 0, steady: 0, first: 0, second: null, just: null, floor: 0, top: 0, p3: null, p10: null };
 /** 上架过多少同类、几个赚到钱：没查过、搜到的还没有在赚的多，或者搜满了却数不出几个（新品被老产品挤在后面），就不说 */
 export const oddsOf = (tried: { n: number; capped: boolean } | undefined, earn: number) => (tried && tried.n >= Math.max(tried.capped ? 20 : 5, earn) ? tried : null);
 export const pct = (a: number, b: number) => { const p = b ? (100 * a) / b : 0; return p > 0 && p < 1 ? "不到1%" : `${Math.round(p)}%`; };
 
-/** dash：表格里没有数时占位；别处没有就什么都不显示 */
-export function Trend({ now, prev, week, className = "", dash = false }: { now: number; prev: number | null; week?: number | null; className?: string; dash?: boolean }) {
-  const t = trend(now, prev, week ?? undefined);
+/** dash：表格里没有数时占位；别处没有就什么都不显示。days：近 30 天上榜几天，没站稳的收入多半是补的，不说涨跌 */
+export function Trend({ now, prev, week, days, className = "", dash = false }: { now: number; prev: number | null; week?: number | null; days?: number; className?: string; dash?: boolean }) {
+  const t = days !== undefined && thin(days) ? null : trend(now, prev, week ?? undefined);
   if (!t) return dash ? <span className={`text-ink-3 ${className}`}>–</span> : null;
   return <span className={`${t.dir === 0 ? "text-ink-3" : "text-ink"} ${className}`}>{t.dir !== 0 && <span aria-hidden="true" className="mr-0.5 text-[0.75em]">{t.dir > 0 ? "▲" : "▼"}</span>}{t.text}</span>;
 }
+
+/** 流水线存的「那天在不在榜」，一天一个 0 或 1 */
+export const seenOf = (on: string | undefined) => (on ? [...on].map((c) => c === "1") : undefined);
 
 /** 小走势。seen：那天在不在榜，不在榜的日子收入是补的，画成浅色 */
 export function Spark({ data, seen, w = 72, h = 24, color = "var(--new)" }: { data: number[]; seen?: boolean[]; w?: number; h?: number; color?: string }) {

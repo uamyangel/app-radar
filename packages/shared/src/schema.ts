@@ -649,6 +649,8 @@ export const markets = pgTable("markets", {
   name: text("name").notNull(),
   kind: text("kind").notNull(), // consumer；company：企业给自己客户用的附属 App；developer、religion：你不做的领域；content：靠版权内容或人际网络的平台，小团队照做不了；other：兜底的「其他」
   description: text("description"),
+  aliases: text("aliases"), // 英文、日文里怎么搜它，空格隔开；只给搜索用。null 是还没写过
+  local: boolean("local"), // 各国各一套、搬不过去的（考试、报税、彩票）：不进「别国做成了，这里还没有」
   mergedInto: id64("merged_into"),
   provider: text("provider").notNull(),
   model: text("model").notNull(),

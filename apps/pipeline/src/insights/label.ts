@@ -150,6 +150,30 @@ export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
   return into.size;
 }
 
+const Traits = z.object({ markets: z.array(z.object({ id: z.coerce.number(), aliases: z.string().transform((t) => t.trim().slice(0, 200)), local: z.boolean().catch(false) })) });
+const TRAITS_SYSTEM = `给你一批 App 赛道（编号 名称：界定）。每个写两样：
+- aliases：在美国、日本的 App Store 里找这类 App 会搜的词，英文 3–5 个、日文 2–4 个，再加中文里另外的常见叫法 1–3 个（名称里已经有的不重复），空格隔开，英文小写。例：卡路里与饮食记录 → calorie counter macro tracker food diary カロリー計算 食事記録 减肥 热量。
+- local：这类产品的内容或数据是不是只对一个国家有用，在一个国家做成了搬不到另一个国家。考试题库、报税、彩票、赛马、政务办事、本国公交票务是 true；语言学习、健身、修图、记账、星座、AI 工具这类换个语言就能卖的是 false。拿不准填 false。
+只输出 JSON：{"markets":[{"id":1,"aliases":"…","local":false}]}`;
+
+/** 每个赛道的别名和能不能跨国：新建的赛道第一次归完类就补上 */
+export async function describeMarkets(ctx: RunCtx): Promise<number> {
+  const rows = await ctx.db.execute<{ id: number; name: string; description: string | null }>(sql`
+    select id::float8 id, name, description from markets where merged_into is null and kind <> 'other' and aliases is null order by id`);
+  let done = 0, next = 0;
+  const batches = Array.from({ length: Math.ceil(rows.length / 60) }, (_, i) => rows.slice(i * 60, i * 60 + 60));
+  const worker = async () => {
+    while (!ctx.stopped && next < batches.length) {
+      const batch = batches[next++]!, want = new Set(batch.map((r) => r.id));
+      const out = await ask(ctx, Traits, TRAITS_SYSTEM, batch.map((r) => `${r.id} ${r.name}${r.description ? `：${r.description}` : ""}`).join("\n"));
+      for (const m of out?.markets ?? []) if (want.has(m.id)) { await ctx.db.execute(sql`update markets set aliases = ${m.aliases}, local = ${m.local} where id = ${m.id}`); done++; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(ctx.concurrency, Math.max(1, batches.length)) }, worker));
+  if (done) log("label", `补了 ${done} 个赛道的别名`);
+  return done;
+}
+
 async function assign(ctx: RunCtx, rows: Row[], s: Stat, wrong?: Map<number, string>) {
   // 同品类放在一批里，模型对照着判断更稳
   const todo = [...rows].sort((a, b) => (a.genre ?? 0) - (b.genre ?? 0));
@@ -204,4 +228,5 @@ async function assign(ctx: RunCtx, rows: Row[], s: Stat, wrong?: Map<number, str
   };
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, Math.max(1, batches.length)) }, worker));
   s.new_markets -= await dedupe(ctx, [...made]);
+  await describeMarkets(ctx);
 }

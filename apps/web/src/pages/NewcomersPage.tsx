@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { EARN, spotOf, type Spot } from "@app-radar/shared/markets";
+import { EARN, spotOf, steady, type Spot } from "@app-radar/shared/markets";
 import type { Cc, Newcomer, NewcomersResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
@@ -9,8 +9,8 @@ import { baitText } from "../market/AgeChart.tsx";
 import { Phrases, ScopeTabs, scopeOf, setParam, Shots, Spark, Trend, type Scope } from "../market/bits.tsx";
 
 const PAGE = 24;
-type When = "all" | "week" | "m1" | "m3" | "bait";
-const WHEN: { key: When; text: string }[] = [{ key: "all", text: "全部" }, { key: "week", text: "这周第一次上榜" }, { key: "m1", text: "上架一个月内" }, { key: "m3", text: "上架三个月内" }, { key: "bait", text: "差评集中骂扣费的" }];
+type When = "all" | "week" | "m1" | "m3" | "weak" | "bait";
+const WHEN: { key: When; text: string }[] = [{ key: "all", text: "站稳的" }, { key: "week", text: "这周第一次上榜" }, { key: "m1", text: "上架一个月内" }, { key: "m3", text: "上架三个月内" }, { key: "weak", text: "还没站稳的" }, { key: "bait", text: "差评集中骂扣费的" }];
 type Item = { a: Newcomer; spot: Spot };
 
 /** 新人：一年内上架、已经在赚钱的小团队 App，看它们长什么样、收多少钱 */
@@ -26,7 +26,8 @@ export function NewcomersPage({ search }: { search: string }) {
     const ago = (d: number) => new Date(Date.parse(asOf) - d * 86_400_000).toISOString().slice(0, 10);
     return res.data!.rows.flatMap((a): Item[] => { const spot = spotOf(a.by, scope); return spot && spot.usd >= EARN && (!a.market || a.market.kind === "consumer") ? [{ a, spot }] : []; })
       .filter(({ a }) => (when === "bait") === !!a.bait)
-      .filter(({ a }) => when === "all" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
+      .filter(({ a, spot }) => (when !== "all" && when !== "weak") || steady({ days: spot.days, stars: a.stars, ratings: a.starsN }) === (when === "all"))
+      .filter(({ a }) => when === "all" || when === "weak" || when === "bait" || (when === "week" ? (scope === "all" ? Object.values(a.by) : [a.by[scope]!]).every((x) => x.first > ago(7)) : (a.released ?? "") > ago(when === "m1" ? 31 : 92)))
       .sort((x, y) => y.spot.usd - x.spot.usd);
   }, [res.data, scope, when, asOf]);
   return (
@@ -67,7 +68,7 @@ function Card({ a, spot, scope, asOf }: Item & { scope: Scope; asOf: string }) {
         </a>
         <span className="tabular shrink-0 text-right">
           <span className={`block text-[17px] font-semibold ${thin(spot.days) ? "text-ink-3" : ""}`}>{fmtUsd(spot.usd)}</span>
-          <span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} week={spot.week} /></span>
+          <span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} week={spot.week} days={spot.days} /></span>
         </span>
       </div>
       <div className="tabular mt-2 flex items-end justify-between gap-3 text-sm">

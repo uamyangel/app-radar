@@ -115,7 +115,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
         {mine && (
           <div className="tabular sm:text-right">
             {mine.usd > 0 && <div className={`text-[26px] leading-tight font-semibold tracking-tight ${thin(mine.days) ? "text-ink-3" : ""}`}>{fmtUsd(mine.usd)}<span className="text-sm font-normal text-ink-3">/月</span></div>}
-            <div className="text-sm"><Trend now={mine.usd} prev={mine.prev} week={mine.series.slice(-14, -7).reduce((n, x) => n + Math.max(0, x), 0) / 7} /></div>
+            <div className="text-sm"><Trend days={mine.days} now={mine.usd} prev={mine.prev} week={mine.series.slice(-14, -7).reduce((n, x) => n + Math.max(0, x), 0) / 7} /></div>
             {note && <div className="text-sm text-ink-3">{note}{!mine.usd && !!mine.prev && `，三周前${fmtUsd(mine.prev)}`}</div>}
             {rest.length > 0 && <div className="text-sm text-ink-3">{rest.map((m) => `${CC_ZH[m.cc]}${fmtUsd(m.usd)}`).join("，")}</div>}
           </div>

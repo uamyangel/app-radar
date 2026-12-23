@@ -39,8 +39,8 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
     select r.review_id id, r.app_id::float8 "appId", coalesce(x.brand, a.name) app, r.rating::int stars, r.reviewed_at::date::text date, trim(concat_ws(' ', r.title, r.content)) "text", r.country
     from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country left join app_markets x on x.app_id = r.app_id where r.review_id in (${sql.join(qids.map((x) => sql`${x}`), sql`, `)})`) : [];
   // 成员 App 至少一半在这个赛道的旧卡片，只沾到一两个 App 的不算
-  const opps = await db.execute<{ id: number; title: string }>(sql`
-    select o.id::float8 id, max(o.card->>'title') title from opportunities o join (select distinct opportunity_id, app_id from opportunity_events) e on e.opportunity_id = o.id join app_markets x on x.app_id = e.app_id
+  const opps = await db.execute<{ id: number; title: string; date: string }>(sql`
+    select o.id::float8 id, max(o.card->>'title') title, max(o.created_at)::date::text date from opportunities o join (select distinct opportunity_id, app_id from opportunity_events) e on e.opportunity_id = o.id join app_markets x on x.app_id = e.app_id
     where o.card->>'verdict' in ('follow', 'watch') and o.card->>'title' is not null group by o.id having count(*) filter (where x.market_id = ${m.id}) * 2 >= count(*) order by 1 desc limit 6`);
   const [next] = await db.execute<{ id: number; name: string }>(sql`
     select k.id::float8 id, k.name from market_stats s join markets k on k.id = s.market_id

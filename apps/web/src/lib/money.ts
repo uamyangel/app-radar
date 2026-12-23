@@ -12,7 +12,7 @@ export function trend(now: number, prev: number | null, week?: number): { text: 
   if (fell && (prev === null || r >= 0.92)) return { text: "冲高后回落", dir: 0 };
   if (prev === null) return null;
   if (rose && r <= 0.92) return { text: "跌后回升", dir: 0 };
-  if (r >= 3) return { text: r >= 10 ? "三周涨到10倍以上" : `三周涨到${r.toFixed(1)}倍`, dir: 1 };
+  if (r >= 3) return { text: r >= 10 ? "三周涨到10倍以上" : `三周涨到${+r.toFixed(1)}倍`, dir: 1 };
   const p = Math.round((r - 1) * 100);
   if (Math.abs(p) < 8) return { text: "三周持平", dir: 0 };
   return { text: `三周${p > 0 ? "涨" : "跌"}${Math.abs(p)}%`, dir: p > 0 ? 1 : -1 };

@@ -17,8 +17,11 @@ export const baits = (r: { n: number; charged: number } | undefined) => !!r && r
 /** 评分低于 3 星（至少 5 个评分）：钱是赚到了，用户不认，不能拿它说明路走得通 */
 export const poor = (r: { stars?: number | null; ratings: number }) => r.stars != null && r.stars > 0 && r.stars < 3 && r.ratings >= 5;
 
-/** 这周刚冒出第二家：第二名新人的月收入到了 5000 美元，一周前的第二名还不到现在的 45%；两家今天都还在榜，第二家至少上榜 3 天 */
-export const justTwo = (x: Second | null | undefined) => !!x && x.usd >= 5000 && x.days >= 3 && x.week <= x.usd * 0.45;
+/** 上榜不到这些天的，收入多半是补出来的 */
+export const THIN_DAYS = 8;
+
+/** 站稳：近 30 天上榜满 THIN_DAYS 天，评分不低于 3 星。标题里的个数、第二名、站稳的新人，全站只用这一条 */
+export const steady = (r: { days: number; stars?: number | null; ratings: number }) => r.days >= THIN_DAYS && !poor(r);
 
 /** 估计值只留两位有效数字：误差在两倍上下，写得更细是假精确 */
 export function usdText(n: number): string {
@@ -38,8 +41,12 @@ export const EARN = 2000;
 export type Cc = "us" | "jp" | "cn";
 export const CCS: Cc[] = ["us", "jp", "cn"];
 
-/** 上榜不到这些天的，收入多半是补出来的 */
-export const THIN_DAYS = 8;
+/** 画走势时哪些天算看得见：榜单那天没采到（-1）不等于掉出去了，照前一天算 */
+export function seenDays(seen: boolean[], series: number[]): boolean[] {
+  const out: boolean[] = [];
+  seen.forEach((s, i) => out.push(s || (series[i]! < 0 && (i ? out[i - 1]! : !!seen[i + 1]))));
+  return out;
+}
 
 /** App 名称去掉堆在后面的关键词：「水印相机-时间地点和工作水印,相机记录」→「水印相机」。没有整理过品牌名时用它 */
 export function shortName(name: string): string {
@@ -110,9 +117,14 @@ export function spotOf(by: MarketApp["by"], scope: Cc | "all"): Spot | null {
 
 /**
  * 第二名新人。只在同一个国家里排：美国第一加日本第一，不等于有第二家也做成了。
- * solid：两家都上榜满 THIN_DAYS 天、评分不低于 3 星；凑不够两个才看其余的，solid 是 false
+ * solid：在站稳的新人里排；凑不够两个站稳的才看其余的，solid 是 false
  */
-export type Second = { cc: Cc; id: number; usd: number; prev: number | null; days: number; /** 一周前第二名的月收入 */ week: number; solid: boolean; stars: number | null; ratings: number; /** 最近 35 天每天折成的月收入 */ line: number[] };
+export type Second = {
+  cc: Cc; id: number; name: string; icon: string | null; usd: number; prev: number | null; days: number; /** 这个 App 自己一周前的月收入 */ week: number; solid: boolean; stars: number | null; ratings: number;
+  /** 今天不在畅销榜，收入是按付费榜估的 */ paid: boolean;
+  /** 最近 35 天每天折成的月收入；on 是那天看不看得见，一天一个 0 或 1 */ line: number[]; on: string;
+  /** 收入比它高、但没站稳所以没算的 */ skipped: { id: number; name: string; days: number; stars: number | null }[];
+};
 
 /** 一天里的变化：谁第一次上榜，谁掉了出去，哪个赛道的第二名换了人 */
 export type Change = { kind: "in" | "out" | "second"; market: number; cc: Cc; id: number; name: string; icon: string | null; about: string | null; usd: number; /** 换下来的那个；原来没有第二名就没有 */ was?: { id: number; name: string; usd: number } };
@@ -127,14 +139,18 @@ export type MarketSide = {
   /** 新人的钱里，有多少来自上榜不到 THIN_DAYS 天的 */
   thinUsd: number;
   apps: number;
-  /** 每月赚到 EARN 美元以上的新人数 */
+  /** 每月赚到 EARN 美元以上的新人数，其中站稳的 */
   newEarn: number;
+  steady: number;
   /** 第一名新人的月收入；第二名用来排序。三国合计时取第二名最高的那一国 */
   first: number;
   second: Second | null;
   /** 看得见的最低收入：品类畅销榜第 100 名一个月多少。赚得比这少的，多半看不到 */
   floor: number;
-  /** 第一次冒出第二家：不管上榜几天，现在的第二名和一周前比 */
+  /**
+   * 这周刚冒出的第二家，没有就是 null。不管站没站稳：现在的第二名新人每月到了 5000 美元、今天还在榜、至少上榜 3 天，
+   * 一周前的第二名还不到它的 45%，而且它自己一周以前从没到过现在的六成（老早就赚过这么多、跌下去又回来的不算冒出来）
+   */
   just: Second | null;
   /** 第 1、3、10 名的月收入 */
   top: number;
@@ -159,6 +175,8 @@ export type MarketData = {
   trying: Trying[];
   /** 新人每天折成的月收入，和 days 对齐；赚得最多的和最近掉出去的才有 */
   lines: Record<string, Partial<Record<Cc, number[]>>>;
+  /** 和 lines 对齐：那天看不看得见，一天一个 0 或 1 */
+  on: Record<string, Partial<Record<Cc, string>>>;
   /** 每一国看得见的最低收入（见 MarketSide.floor）；这个赛道在那里一个 App 都看不见时，按它最常在的品类算 */
   floors: Partial<Record<Cc, number>>;
 };

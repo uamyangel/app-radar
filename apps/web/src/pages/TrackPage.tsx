@@ -83,7 +83,7 @@ function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[
             <a href={`/app/${a.id}?country=${a.cc}`} onClick={onLinkClick} className="tabular grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 hover:bg-surface-2">
               <AppIcon url={a.icon} size={40} />
               <span className="min-w-0"><span className="block truncate font-medium">{a.name}</span><span className="block truncate text-sm text-ink-3">{[isNew(a) ? "这周第一次上榜" : chartNote(spot, asOf), a.about].filter(Boolean).join("，")}</span></span>
-              <span className="text-right"><span className="block font-medium">{fmtUsd(spot.usd)}</span><span className="block text-sm"><Trend now={spot.usd} prev={spot.prev} week={spot.week} /></span></span>
+              <span className="text-right"><span className="block font-medium">{fmtUsd(spot.usd)}</span><span className="block text-sm"><Trend days={spot.days} now={spot.usd} prev={spot.prev} week={spot.week} /></span></span>
             </a>
           </li>
         ))}

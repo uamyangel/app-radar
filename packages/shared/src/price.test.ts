@@ -37,6 +37,8 @@ test("一行写清怎么收费：下载价、各周期、认不出周期的最�
   const x = (name: string, price: number) => ({ name, price, priceText: "" });
   assert.equal(priceLine({ iap: [x("Weekly", 6.99), x("Lifetime", 49), x("Coins", 4.99), x("Subscription", 1.99)], iapCc: "us", price: 0, currency: "USD" }), "周$6.99，买断$49，另有内购$1.99起");
   assert.equal(priceLine({ iap: [x("年間プラン", 5800)], iapCc: "jp", price: 0, currency: "JPY" }), "年5,800日元");
+  assert.equal(priceLine({ iap: [x("Annual", 29.99), x("Yearly Pro", 39.99), x("Monthly", 9.9), x("Monthly Max", 999)], iapCc: "us", price: 0, currency: "USD" }), "月$9.90起，年$29.99–39.99");
+  assert.equal(priceLine({ iap: [x("年間A", 5800), x("年間B", 9800)], iapCc: "jp", price: 0, currency: "JPY" }), "年5,800–9,800日元");
   assert.equal(priceLine({ iap: null, iapCc: null, price: 15, currency: "CNY" }), "下载¥15");
   assert.equal(priceLine({ iap: null, iapCc: null, price: 0, currency: "USD" }), "");
 });
