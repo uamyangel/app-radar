@@ -11,9 +11,9 @@ import { sendMailViaClaude } from "./providers.ts";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
 const CC: Record<string, string> = { us: "美国", jp: "日本", cn: "中国" };
-type M = { id: number; name: string; headline: string | null; followed: boolean; rival: boolean; asOf: string; data: MarketData };
+type M = { id: number; name: string; headline: string | null; by: Partial<Record<string, string>> | null; followed: boolean; rival: boolean; asOf: string; data: MarketData };
 type Line = { text: string; url?: string };
-export type Weekly = { from: string; to: string; fresh: Line[]; two: Line[]; mine: Line[] };
+export type Weekly = { from: string; to: string; fresh: Line[]; two: Line[]; /** 刚冒出第二家的一共几个，two 只列前几个 */ twoN: number; mine: Line[] };
 
 const pct = (now: number, prev: number | null) => { if (!prev || Math.max(now, prev) < 2000) return ""; const p = Math.round((now / prev - 1) * 100); return Math.abs(p) < 8 ? "，和三周前持平" : `，比三周前${p > 0 ? "涨" : "跌"}${Math.abs(p)}%`; };
 
@@ -28,7 +28,7 @@ export async function weeklyDue(db: RunCtx["db"]): Promise<string | null> {
 export async function buildWeekly(ctx: RunCtx): Promise<Weekly | null> {
   const rivals = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
   const ms = await ctx.db.execute<M>(sql`
-    select m.id::float8 id, m.name, b.brief->>'headline' headline, coalesce(k.mark = 'follow', false) followed, s.as_of::text "asOf", s.data,
+    select m.id::float8 id, m.name, b.brief->>'headline' headline, b.brief->'by' "by", coalesce(k.mark = 'follow', false) followed, s.as_of::text "asOf", s.data,
            (select count(*) from app_markets x where x.market_id = m.id and x.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) >= 3 rival
     from market_stats s join markets m on m.id = s.market_id left join market_briefs b on b.market_id = m.id left join market_marks k on k.market_id = m.id
     where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop'`);
@@ -37,17 +37,19 @@ export async function buildWeekly(ctx: RunCtx): Promise<Weekly | null> {
   const first = new Map((await ctx.db.execute<{ id: number; f: string }>(sql`select app_id::float8 id, min(first_on)::text f from app_money where newcomer group by 1 having min(first_on) >= ${from}::date`)).map((r) => [r.id, r.f]));
   const fresh = ms.flatMap((m) => m.data.apps.filter((a) => first.has(a.id) && !baits(a.reviews)).map((a) => ({ a, m }))).filter(({ a }) => a.usdSum > 0).sort((x, y) => y.a.usdSum - x.a.usdSum).slice(0, 8)
     .map(({ a, m }) => ({ text: `${a.name}（${m.name}）：${Object.keys(a.usd).map((c) => CC[c]).join("、")}，每月约${usdText(a.usdSum)}${a.about ? `。${a.about}` : ""}`, url: `/app/${a.id}?country=${Object.entries(a.usd).sort((x, y) => y[1] - x[1])[0]![0]}` }));
-  const two = ms.flatMap((m) => (justTwo(m.data.total) ? [{ ...m, two: m.data.total.second! }] : [])).sort((a, b) => b.two.usd - a.two.usd).slice(0, 6)
-    .map((m) => ({ text: `${m.name}（${CC[m.two.cc]}）：${m.two.week >= 500 ? `第二名新人的月收入一周里从${usdText(m.two.week)}涨到${usdText(m.two.usd)}` : `一周前还只有一家，现在第二名新人每月${usdText(m.two.usd)}`}${m.headline ? `。${m.headline}` : ""}`, url: `/m/${m.id}` }));
+  const risen = ms.flatMap((m) => (justTwo(m.data.total) ? [{ ...m, two: m.data.total.second! }] : [])).sort((a, b) => b.two.usd - a.two.usd);
+  const two = risen.slice(0, 6).map((m) => ({ text: `${m.name}（${CC[m.two.cc]}）：${m.two.week >= 500 ? `第二名新人的月收入一周里从${usdText(m.two.week)}涨到${usdText(m.two.usd)}` : `一周前还只有一家，现在第二名新人每月${usdText(m.two.usd)}`}${(m.by?.[m.two.cc] ?? m.headline) ? `。${m.by?.[m.two.cc] ?? m.headline}` : ""}`, url: `/m/${m.id}?cc=${m.two.cc}` }));
   const mine = ms.filter((m) => m.followed || m.rival).map((m) => {
     const t = m.data.total, news = m.data.apps.filter((a) => first.has(a.id) && a.usdSum > 0).map((a) => a.name);
-    return { text: `${m.name}：整个赛道每月约${usdText(t.usd)}${pct(t.usd, t.prev)}，在赚钱的新人${t.newEarn}个${news.length ? `，这周新上榜${news.slice(0, 3).join("、")}` : ""}`, url: `/m/${m.id}` };
+    // 这周算没了收入的新人：最后一次在榜在 7 到 13 天前
+    const lost = m.data.apps.filter((a) => a.indie && !a.usdSum && Object.values(a.by).some((s) => Date.parse(to) - Date.parse(s.last) < 14 * 86_400_000)).map((a) => a.name);
+    return { text: `${m.name}：整个赛道每月约${usdText(t.usd)}${pct(t.usd, t.prev)}，在赚钱的新人${t.newEarn}个${news.length ? `，这周新上榜${news.slice(0, 3).join("、")}` : ""}${lost.length ? `，最近掉出畅销榜的有${lost.slice(0, 3).join("、")}` : ""}`, url: `/m/${m.id}` };
   });
-  return { from, to, fresh, two, mine };
+  return { from, to, fresh, two, twoN: risen.length, mine };
 }
 
 export const leadOf = (w: Weekly): string => {
-  const parts = [w.two[0] && `${w.two.length}个赛道刚冒出第二家：${w.two.slice(0, 3).map((x) => x.text.split(/[：（]/)[0]).join("、")}`, w.fresh[0] && `新上榜最多的是${w.fresh[0].text}`].filter(Boolean);
+  const parts = [w.two[0] && `${w.twoN}个赛道刚冒出第二家：${w.two.slice(0, 3).map((x) => x.text.split(/[：（]/)[0]).join("、")}`, w.fresh[0] && `新上榜最多的是${w.fresh[0].text}`].filter(Boolean);
   return parts.length ? parts.join("。") : "这周没有新赛道、新人冒头";
 };
 

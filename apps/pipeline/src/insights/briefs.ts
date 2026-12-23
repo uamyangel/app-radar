@@ -1,6 +1,7 @@
 /**
  * 赛道简报（docs/market-method.md 第 6 节）：给排在前面的赛道写判断材料。数字页面上每天更新，简报只写数字背后的原因。
  * 写法沿用 2026-12-06 定稿的机会卡片：结论先行、每句有信息量、引评论原话、不替老板想做什么。
+ * 写哪些：排在前面的 N 个，加上已经写过的（掉出前 N 也要跟着数据更新）。
  * 重写条件：写法版本变了；赚得最多的 5 个新人换了 2 个以上；写了超过 45 天。
  */
 import { marketBriefs } from "@app-radar/shared";
@@ -72,13 +73,14 @@ const lv = (n: number) => (n >= 1e6 ? "百万美元级" : n >= 1e5 ? "十万美�
 export const briefTargets = (limit: number, rivals: number[] = []) => sql`
   with r as (
     select s.market_id::float8 id, m.name, m.description, s.data, k.mark, b.version, b.basis, b.created_at,
+           (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1) live,
            row_number() over (order by (mine or coalesce(k.mark, '') = 'follow') desc, coalesce((s.data->'total'->'second'->>'usd')::float8, 0) desc, (s.data->'total'->>'newUsd')::float8 desc) rn
     from market_stats s join markets m on m.id = s.market_id left join market_marks k on k.market_id = m.id left join market_briefs b on b.market_id = m.id
     cross join lateral (select count(*) >= 3 mine from app_markets x where x.market_id = m.id and x.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) q
-    where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop' and (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1))
-  select * from r where rn <= ${limit} order by rn`;
+    where m.kind = 'consumer' and m.merged_into is null and coalesce(k.mark, '') <> 'drop' and (mine or coalesce(k.mark, '') = 'follow' or coalesce((s.data->'total'->>'newEarn')::int, 0) >= 1 or b.market_id is not null))
+  select * from r where rn <= ${limit} or version is not null order by rn`;
 
-type Target = { id: number; name: string; description: string | null; data: MarketData; version: string | null; basis: { fresh: number[] } | null; created_at: string | Date | null };
+type Target = { live: boolean; id: number; name: string; description: string | null; data: MarketData; version: string | null; basis: { fresh: number[] } | null; created_at: string | Date | null };
 export function needsBrief(t: Pick<Target, "data" | "version" | "basis" | "created_at">): boolean {
   if (t.version !== BRIEF_VERSION || !t.basis) return true;
   const top = freshOf(t.data).slice(0, 5).map((a) => a.id);
@@ -88,8 +90,11 @@ export function needsBrief(t: Pick<Target, "data" | "version" | "basis" | "creat
 export async function runBriefs(ctx: RunCtx, opts: { markets: number; only?: number[] }) {
   const started = new Date();
   const all = await ctx.db.execute<Target>(briefTargets(opts.only ? 100_000 : opts.markets, ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id)));
-  const todo = all.filter((t) => (opts.only ? opts.only.includes(t.id) : needsBrief(t)));
-  const s = { targets: all.length, todo: todo.length, written: 0, failed: 0 };
+  const todo = all.filter((t) => t.live && (opts.only ? opts.only.includes(t.id) : needsBrief(t)));
+  // 已经没有新人在赚钱的赛道，过时的简报删掉，页面退回到赛道界定和数字：旧话不如没有
+  const gone = opts.only ? [] : all.filter((t) => !t.live && needsBrief(t));
+  if (gone.length) await ctx.db.execute(sql`delete from market_briefs where market_id = any(${`{${gone.map((t) => t.id).join(",")}}`}::bigint[])`);
+  const s = { targets: all.length, todo: todo.length, written: 0, failed: 0, removed: gone.length };
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, Math.max(1, todo.length)) }, async () => {
     while (!ctx.stopped && next < todo.length) {
