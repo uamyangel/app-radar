@@ -69,13 +69,13 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
   }
 
   const rivals = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
-  const joined = await ctx.db.execute<{ id: number; name: string; market: string; usd: number }>(sql`
-    select m.app_id::float8 id, max(a.name) name, k.name market, sum(m.usd)::float8 usd
+  const joined = await ctx.db.execute<{ id: number; name: string; market: string; usd: number; days: number }>(sql`
+    select m.app_id::float8 id, max(a.name) name, k.name market, sum(m.usd)::float8 usd, max(m.days)::int days
     from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id join apps a on a.app_id = m.app_id and a.country = m.country
     where m.newcomer and (exists (select 1 from market_marks mk where mk.market_id = k.id and mk.mark = 'follow')
        or (select count(*) from app_markets y where y.market_id = k.id and y.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) >= 3)
     group by m.app_id, k.name having min(m.first_on) >= current_date - 3 and sum(m.usd) >= 2000`);
-  for (const j of joined) found.push({ key: `new:${j.id}`, text: `${j.market}来了新人 ${j.name}，每月约${usdText(j.usd)}` });
+  for (const j of joined) found.push({ key: `new:${j.id}`, text: `${j.market}来了新人 ${j.name}，上榜 ${j.days} 天，按现在的名次折每月约${usdText(j.usd)}` });
 
   const sent: string[] = [];
   for (const f of found) {
