@@ -10,6 +10,7 @@
  * 默认步骤（docs/market-method.md）：
  *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → makers 新人的开发者是个人还是有大公司、大额融资撑着 → presence 掉榜的还在不在商店 → describe 品牌名和一句话说明 → markets 赛道汇总 → supply 近一年上架多少同类 → briefs 赛道简报
  *   → events、checks、trends 机会事件的发现和复核（docs/opportunity-method.md，不调 AI，2026-12-28 第一次正式复核后决定去留）→ weekly 每周摘要
+ *   → health 自检：数据齐不齐、页面上的话和数字对不对得上、有没有步骤一直失败（health.ts）
  *     [--max-searches 120 商店搜索最多几次] [--markets-top 150 查前几个赛道的供给] [--briefs-top 100 写前几个赛道的简报] [--markets 12,15 只写这几个赛道的简报] [--force-weekly 重新生成本周摘要并发送]
  * 要显式指定的旧步骤：extract、scenes、group、oppcards（[--opps 12,15]）、alerts（auto 每次都跑）
  */
@@ -19,7 +20,8 @@ import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";
 import type { ControlRow, ScoreRow } from "@app-radar/shared/digest";
 import { sql } from "@app-radar/shared/orm";
-import { acquireSingleton, BRIEFS_TOP, pendingWork, powerOk, recordOutcome, startWatchdog, SUPPLY_TOP } from "./auto.ts";
+import { acquireSingleton, BRIEFS_TOP, LOGIN_OUT, loginNotice, notifyDaily, pendingWork, powerOk, recordOutcome, startWatchdog, stepsFor, SUPPLY_TOP } from "./auto.ts";
+import { runHealth } from "./health.ts";
 import { runDevs, runMakers } from "./devs.ts";
 import { runChecks, runEvents } from "./events.ts";
 import { runGroup, runOppCards } from "./opps.ts";
@@ -32,16 +34,16 @@ import { runMoney } from "./money.ts";
 import { runMarkets } from "./markets.ts";
 import { runRefile } from "./refile.ts";
 import { runSupply } from "./supply.ts";
-import { runBriefs } from "./briefs.ts";
+import { noteBriefsDue, runBriefs } from "./briefs.ts";
 import { runPresence } from "./presence.ts";
 import { runExtract } from "./extract.ts";
-import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel } from "./providers.ts";
-import { LockBusy, log, withLock, type RunCtx } from "./runner.ts";
+import { PROVIDERS, type Provider, CURSOR_DEFAULT_MODEL, checkCursorModel, claudeLogin } from "./providers.ts";
+import { LockBusy, log, makeCtx, withLock, type RunCtx } from "./runner.ts";
 import { runScenes } from "./scenes.ts";
 
 // 按代码里的固定顺序执行，和这里写的先后一致
-const STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts"] as const;
-const DEFAULT_STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "weekly"];
+const STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "extract", "scenes", "group", "oppcards", "weekly", "alerts", "health"] as const;
+const DEFAULT_STEPS = ["devs", "label", "money", "makers", "presence", "describe", "markets", "supply", "refile", "briefs", "events", "checks", "trends", "weekly", "health"];
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -83,17 +85,23 @@ async function main() {
     values.concurrency = String(cfg.insights.auto.concurrency);
   }
   const { db, client } = createDb(url, { max: 2 });
+  let claudeOut: string | null = null;
 
   try {
     if (cmd === "status") return await status(db);
     if (cmd !== "run" && !auto) throw new Error(`未知命令 ${cmd}（可选：status、run、auto）`);
     if (auto) {
       // 竞品提醒只查库、不调 AI，每次都跑
-      await runAlerts({ cfg, db, provider: "cursor", countries: cfg.countries, genres: null, maxCalls: 0, concurrency: 1, calls: 0, costUsd: 0, stopped: null } as RunCtx);
-      const w = await pendingWork(db, cfg);
+      await runAlerts(makeCtx({ cfg, db, provider: "cursor", model: undefined, countries: cfg.countries, genres: null, maxCalls: 0, concurrency: 1 }));
+      // 登录快到期、已失效的，提前说；失效了就不去试，其余步骤照跑
+      const login = claudeLogin(), notice = loginNotice(login);
+      if (notice && notifyDaily(notice.key, notice.text)) log("auto", notice.text);
+      if (login && !login.ok) claudeOut = "没有登录";
+      const w = await pendingWork(db, cfg), steps = stepsFor(w, !claudeOut);
       // 没有待办也算跑通：竞品提醒和查待办都连上数据库了。不清零的话，零散几次失败中间隔着正常运行，也会被算成「连续 3 次」
-      if (!w.any) { log("auto", "没有待办，这次不跑"); recordOutcome(true, ""); return; }
-      log("auto", [w.stale && "有新采的数据", w.unlabeled && `待归赛道的 App ${w.unlabeled}`, w.undescribed && `待写名字和说明的 App ${w.undescribed}`, w.supply && `待查供给的赛道 ${w.supply}`, w.briefs && "赛道简报要更新", w.checks && `待复核 ${w.checks}`, w.weekly && "要生成本周摘要"].filter(Boolean).join("，"));
+      if (!steps.length) { log("auto", claudeOut && w.briefs ? `有 ${w.briefs} 篇简报要写，等 Claude 登录` : "没有待办，这次不跑"); recordOutcome(true, ""); return; }
+      values.steps = steps.join(",");
+      log("auto", [w.stale && "有新采的数据", w.unlabeled && `待归赛道的 App ${w.unlabeled}`, w.undescribed && `待写名字和说明的 App ${w.undescribed}`, w.supply && `待查供给的赛道 ${w.supply}`, w.briefs && `要写的简报 ${w.briefs}`, w.checks && `待复核 ${w.checks}`, w.weekly && "要生成本周摘要"].filter(Boolean).join("，"));
       startWatchdog();
     }
 
@@ -117,32 +125,35 @@ async function main() {
     if (provider === "cursor") for (const k of ["extract", "scenes"] as const) checkCursorModel(modelFor(k));
     if (cardProvider === "cursor") checkCursorModel(cardModel);
 
-    const ctx: RunCtx = {
+    const ctx: RunCtx = makeCtx({
       cfg, db, provider, model: values.model, countries, genres,
-      maxCalls: Number(values["max-calls"]), concurrency: Math.max(1, Math.min(8, Number(values.concurrency))), calls: 0, costUsd: 0, stopped: null,
-    };
+      maxCalls: Number(values["max-calls"]), concurrency: Math.max(1, Math.min(8, Number(values.concurrency))),
+    });
+    if (claudeOut) ctx.halts.claude = { kind: "login", reason: claudeOut };
     const models = (["extract", "scenes"] as const).map((k) => `${k}=${modelFor(k) ?? (provider === "cursor" ? CURSOR_DEFAULT_MODEL : "默认")}`).join(" ");
     log("run", `订阅 ${provider}，模型 ${models}，写卡片 ${cardProvider}/${cardModel ?? "默认"}，步骤 ${steps.join(" → ")}，国家 ${countries.join(",")}${genres ? `，品类 ${genres.map((g) => GENRES[g]?.zh).join(",")}` : ""}，最多调用 ${ctx.maxCalls} 次`);
 
     await withLock(db, async () => {
       const use = (m: string | undefined) => { ctx.model = m; };
       const write = async (fn: () => Promise<unknown>) => { ctx.provider = cardProvider; use(cardModel); await fn(); ctx.provider = provider; };
-      const on = (s: (typeof STEPS)[number]) => steps.includes(s);
+      const on = (s: (typeof STEPS)[number]) => steps.includes(s), writer = () => !ctx.halts.all && !ctx.halts[cardProvider]; // 写简报那个订阅还能不能用：Cursor 用不了，Claude 的步骤照跑
       if (on("devs") && !ctx.stopped) { use(modelFor("extract")); await runDevs(ctx); }
       if (on("label") && !ctx.stopped) { use(modelFor("scenes")); await runLabel(ctx); }
       // 折算收入和汇总赛道只做算术，额度停下也照跑
       if (on("money")) await runMoney(ctx);
       // 融资、关联公司要靠知识判断，用写简报的那个模型；判成大公司的，新人要重算
-      if (on("makers") && !ctx.stopped) { let changed = 0; await write(async () => { changed = await runMakers(ctx); }); if (changed && on("money")) await runMoney(ctx); }
+      if (on("makers") && writer()) { let changed = 0; await write(async () => { changed = await runMakers(ctx); }); if (changed && on("money")) await runMoney(ctx); }
       if (on("presence")) await runPresence(ctx);
       if (on("describe") && !ctx.stopped) { use(modelFor("scenes")); await runDescribe(ctx); }
-      if (on("markets")) await runMarkets(ctx);
+      // 赛道一重算，就按新数字列出哪些简报要写：不管是云端还是本机算的，本机看这份名单决定跑不跑
+      const briefsTop = Number(values["briefs-top"] ?? BRIEFS_TOP), remarket = async () => { await runMarkets(ctx); await noteBriefsDue(ctx, briefsTop); };
+      if (on("markets")) await remarket();
       if (on("supply") && !ctx.stopped) {
         use(modelFor("scenes"));
         await runSupply(ctx, { maxSearches: Number(values["max-searches"] ?? (auto ? 120 : 1500)), markets: Number(values["markets-top"] ?? SUPPLY_TOP) });
       }
-      if (on("refile") && !ctx.stopped) { let moved = 0; await write(async () => { moved = await runRefile(ctx); }); if (moved && on("markets")) await runMarkets(ctx); }
-      if (on("briefs") && !ctx.stopped) await write(() => runBriefs(ctx, { markets: Number(values["briefs-top"] ?? BRIEFS_TOP), only: values.markets?.split(",").map(Number) }));
+      if (on("refile") && writer()) { let moved = 0; await write(async () => { moved = await runRefile(ctx); }); if (moved && on("markets")) await remarket(); }
+      if (on("briefs") && writer()) await write(() => runBriefs(ctx, { markets: briefsTop, only: values.markets?.split(",").map(Number) }));
       // 找事件、复核和每日序列不调 AI，额度停下也照跑
       if (on("events")) await runEvents(ctx);
       if (on("checks")) await runChecks(ctx);
@@ -150,13 +161,23 @@ async function main() {
       if (on("extract") && !ctx.stopped) { use(modelFor("extract")); await runExtract(ctx, { redoSince: values["redo-extract-since"] ?? null }); }
       if (on("scenes") && !ctx.stopped) { use(modelFor("scenes")); await runScenes(ctx); }
       if (on("group") && !ctx.stopped) { use(modelFor("scenes")); await runGroup(ctx); }
-      if (on("oppcards") && !ctx.stopped) await write(() => runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined));
+      if (on("oppcards") && writer()) await write(() => runOppCards(ctx, values.opps ? values.opps.split(",").map(Number) : undefined));
       if (on("weekly")) await runWeekly(ctx, { force: values["force-weekly"], siteUrl: cfg.insights.digest.site_url });
       // 自动运行时在开头已经跑过；手动指定才在这里跑
       if (on("alerts") && !auto) await runAlerts(ctx);
+      if (on("health")) for (const x of await runHealth(ctx)) {
+        // 云端跑的，查出问题就让任务失败，GitHub 会发邮件；本机跑的，发通知，一天一次
+        if (process.env.CI) process.exitCode = 1; else if (auto) notifyDaily(x.key, x.text);
+      }
     });
-    if (auto) recordOutcome(true, "");
-    log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${ctx.stopped ? `；提前停止：${ctx.stopped}。再次运行会接着做` : ""}`);
+    if (auto) {
+      const halts = Object.entries(ctx.halts).filter(([k]) => k !== "all");
+      // 跑到一半才发现登录失效的（本机状态说登录着，服务端不认；Cursor 只有调用时才知道）
+      for (const [k, h] of halts) if (h.kind === "login") notifyDaily(LOGIN_OUT(k), `${k} 登录已失效，靠它做的步骤停了。在终端运行 ${k === "claude" ? "claude auth login" : k === "cursor" ? "cursor-agent login" : `${k} login`} 重新登录`);
+      // 额度用完过几个小时自己会恢复，不算失败；一直不恢复的，自检会说
+      recordOutcome(!halts.some(([, h]) => h.kind === "down"), halts.map(([k, h]) => `${k} ${h.reason}`).join("；"));
+    }
+    log("run", `结束：调用 ${ctx.calls} 次${ctx.costUsd ? `，按 API 价折算约 $${ctx.costUsd.toFixed(3)}（订阅内不额外扣费）` : ""}${Object.entries(ctx.halts).map(([k, h]) => `；${k === "all" ? "提前停止" : `${k} 停用`}：${h.reason}`).join("")}`);
   } finally {
     await client.end();
   }

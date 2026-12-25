@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
-import { BRIEF_VERSION } from "./briefs.ts";
+import { BRIEF_VERSION, BRIEFS_DUE } from "./briefs.ts";
 import { undescribed } from "./describe.ts";
 import { unlabeled } from "./label.ts";
 import { log, onProgress } from "./runner.ts";
@@ -31,6 +31,31 @@ export function notify(text: string) {
   try {
     execFileSync("osascript", ["-e", `display notification ${JSON.stringify(text)} with title "App Radar"`], { stdio: "ignore", timeout: 10_000 });
   } catch { /* 通知失败不影响运行 */ }
+}
+
+const TOLD_FILE = join(STATE_DIR, "insights-auto.told.json");
+/** 同一件事一天只提醒一次。返回这次有没有提醒 */
+export function notifyDaily(key: string, text: string, today = new Date().toLocaleDateString("sv")): boolean {
+  let told: Record<string, string> = {};
+  try { told = JSON.parse(readFileSync(TOLD_FILE, "utf8")) as Record<string, string>; } catch { /* 还没有，或者写坏了：当成都没提醒过 */ }
+  if (told[key] === today) return false;
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(TOLD_FILE, JSON.stringify({ ...Object.fromEntries(Object.entries(told).filter(([, d]) => d === today)), [key]: today }));
+  notify(text);
+  return true;
+}
+
+/** 快到期、已失效、是哪个订阅，各记各的：当天提醒过快到期，失效时还要再说 */
+export const LOGIN_OUT = (provider: string) => `login:${provider}:out`;
+/** 登录还剩这么久就开始提醒，一天一次 */
+const LOGIN_WARN_H = 72;
+const at = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+/** Claude 登录要人处理时该说的话；不用处理是 null。写简报、判断开发者、复查归类都靠它 */
+export function loginNotice(x: { ok: boolean; expires: Date | null } | null, now = Date.now()): { key: string; text: string } | null {
+  if (!x) return null;
+  const left = x.expires ? (x.expires.getTime() - now) / 3_600_000 : Infinity;
+  if (!x.ok || left <= 0) return { key: LOGIN_OUT("claude"), text: "Claude 登录已失效，赛道简报停在旧的。在终端运行 claude auth login 重新登录" };
+  return left <= LOGIN_WARN_H ? { key: "login:claude:soon", text: `Claude 登录${at(x.expires!)}到期，到时赛道简报会停更。在终端运行 claude auth login 重新登录` } : null;
 }
 
 /** 上一次还在跑就返回 false；否则占住 PID 文件，进程退出时释放 */
@@ -60,28 +85,46 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
 /** 查供给、写简报各管前多少个赛道 */
 export const SUPPLY_TOP = 150, BRIEFS_TOP = 100;
 
-/** 有没有待办。每日评分、商店页都由采集写入，采集比上次折算收入新，就把收入、赛道、事件重算一遍 */
+/**
+ * 有没有待办。每一项都数真正没做的事，不拿「上次什么时候跑过」猜：
+ * 2026-12-24 的教训是云端每次重算赛道，本机都以为简报要改，整套步骤白跑一遍。
+ * stale 是采到了新的一天，收入、事件还停在旧的；briefs 是重算赛道时按最新数字算出来要写的（noteBriefsDue）。
+ */
 export async function pendingWork(db: Db, cfg: Config) {
   const countries = `{${(cfg.countries as string[]).join(",")}}`;
-  const [x] = await db.execute<{ stale: boolean; unlabeled: number; undescribed: number; supply: number; briefs: boolean; checks: number }>(sql`
+  const [x] = await db.execute<{ stale: boolean; unlabeled: number; undescribed: number; supply: number; briefs: number; checks: number }>(sql`
     with last as (select max(finished_at) filter (where stage = 'insights:money' and status = 'ok') money_at,
                          max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
-                         max(finished_at) filter (where stage = 'insights:markets' and status = 'ok') markets_at,
-                         max(finished_at) filter (where stage = 'insights:briefs' and status = 'ok') briefs_at,
                          max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
     select coalesce(least(last.money_at, last.events_at) < last.apps_at, true) stale,
            (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
            (select count(*) from (${undescribed}) u)::int undescribed,
            (select count(*) from (${supplyTargets(SUPPLY_TOP)}) t where exists (select 1 from unnest(${countries}::text[]) cc(cc)
               where not exists (select 1 from market_supply p where p.market_id = t.id and p.country = cc.cc and p.checked_on > current_date - ${REFRESH_DAYS}::int)))::int supply,
-           -- 赛道重算之后还没查过简报要不要改，或者写法版本变了
-           coalesce(last.briefs_at < last.markets_at, true) or exists (select 1 from market_briefs where version <> ${BRIEF_VERSION}) briefs,
+           coalesce((select case when value->>'version' = ${BRIEF_VERSION} then jsonb_array_length(value->'ids') end from insight_cache where key = ${BRIEFS_DUE}), 1)::int briefs,
            (select count(*) from opportunity_events ev, unnest(${`{${cfg.insights.events.check_days.join(",")}}`}::int[]) n
              where ev.detected_on <= (select max(snapshot_date) from app_rating_daily) - n and not ev.checks ? n::text)::int checks
     from last`);
-  const w = x ?? { stale: true, unlabeled: 0, undescribed: 0, supply: 0, briefs: false, checks: 0 };
+  const w = x ?? { stale: true, unlabeled: 0, undescribed: 0, supply: 0, briefs: 0, checks: 0 };
   const weekly = (await weeklyDue(db)) !== null;
-  return { ...w, weekly, any: w.stale || w.unlabeled > 0 || w.undescribed > 0 || w.supply > 0 || w.briefs || w.checks > 0 || weekly };
+  return { ...w, weekly };
+}
+export type Pending = Awaited<ReturnType<typeof pendingWork>>;
+
+/** 这次跑哪些步骤；没有要做的是空。claude 用不了时，只剩它才能做的活不算待办，免得每 30 分钟白跑一遍 */
+export function stepsFor(w: Pending, claude: boolean): string[] {
+  const briefs = claude && w.briefs > 0;
+  if (!w.stale && !w.unlabeled && !w.undescribed && !w.supply && !briefs && !w.checks && !w.weekly) return [];
+  const data = w.stale || w.unlabeled > 0 || w.undescribed > 0;
+  return [
+    // 归类或数据变了，收入和赛道才要重算
+    ...(data ? ["devs", "label", "money", "makers", "presence", "describe", "markets"] : []),
+    ...(data || w.supply ? ["supply", "refile"] : []),
+    ...(data || briefs ? ["briefs"] : []),
+    // 事件和复核只看榜单和评分，没有新的一天就不会变；三步合计 10 分钟
+    ...(w.stale || w.checks ? ["events", "checks", "trends"] : []),
+    "weekly", "health",
+  ];
 }
 
 /**

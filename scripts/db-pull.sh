@@ -13,7 +13,8 @@ trap 'rm -f "$DUMP"' EXIT
 echo "从 Railway 导出…"
 pg_dump "${REMOTE}${SEP}sslmode=require" --format=custom --no-owner --no-privileges --schema=public --schema=drizzle -f "$DUMP"
 echo "导入本地 $LOCAL …"
-pg_restore --no-owner --no-privileges --clean --if-exists -d "$LOCAL" "$DUMP"
+# Railway 的 Postgres 给新建的表加了自己的列参数 pg_attver，本地的不认，会整张表建不出来：去掉那几行再导。有一句失败就停，不留下缺表的库
+pg_restore --no-owner --no-privileges --clean --if-exists -f - "$DUMP" | sed '/^ALTER TABLE ONLY .* SET (pg_attver=[0-9]*);$/d' | psql "$LOCAL" -X -q -v ON_ERROR_STOP=1 -o /dev/null
 # --clean 会重建表，--no-privileges 不带授权：本地前端用的两个角色要重新授权，否则查询报 relation does not exist
 psql "$LOCAL" -q -v ON_ERROR_STOP=1 <<'SQL'
 do $$ begin

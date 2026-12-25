@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dailyUsd, fitMoney, floorUsd, monthlyUsd, nowUsd, offChart, OVERALL, paidUsd, steady, type MoneyModel, type Snapshot } from "./money.ts";
+import { beforeUsd, dailyUsd, evenLine, evenUsd, fitMoney, floorUsd, monthlyUsd, nowUsd, offChart, OVERALL, paidUsd, steady, type MoneyModel, type Snapshot } from "./money.ts";
 
 const model: MoneyModel = { curves: { "us:6023": { usd10: 100_000, beta: 1, cut: 80, links: 5, jitter: null }, "us:6008": { usd10: 90_000_000, beta: 1, cut: 200, links: 5, jitter: null } } };
 
@@ -86,4 +86,28 @@ test("付费榜：没有内购的 App 反推一天卖几份；畅销榜线偏高
 test("今天刚上榜的，不和上榜前的 0 取平均", () => {
   const live = ["2026-12-21", "2026-12-22", "2026-12-23"];
   assert.deepEqual(dailyUsd(live, new Map([["2026-12-23", 40_000]]), 30_000), [0, 0, 40_000]);
+});
+
+// 2026-12-25 用户自己的赛道写着「三周涨86%」：老产品没变，一个刚上榜两天的 App 被当成三周前赚 0
+const days35 = (f: (i: number) => number) => Array.from({ length: 35 }, (_, i) => f(i));
+const steadyApp = (usd: number) => ({ series: days35(() => usd), seen: days35(() => 1).map(Boolean), floor: 1000, from: 0 });
+test("涨跌：老产品没变、一个新面孔刚上榜，不说整个赛道大涨", () => {
+  const late = { series: days35((i) => (i >= 33 ? 3000 : 0)), seen: days35((i) => Number(i >= 33)).map(Boolean), floor: 2000, from: 0 };
+  const now = 103_000, before = beforeUsd(now, [steadyApp(100_000), late])!;
+  assert.ok(Math.abs(now / before - 1) < 0.02, String(now / before));
+  // 大半的钱来自刚上榜的，看不准，不说
+  assert.equal(beforeUsd(200_000, [steadyApp(5000), { ...late, series: late.series.map((x) => x * 60), floor: 100_000 }]), null);
+});
+test("涨跌：真涨真跌照样说；这三周才上架的，上架前就是 0", () => {
+  const up = { ...steadyApp(1), series: days35((i) => (i < 20 ? 10_000 : 20_000)) };
+  assert.equal(beforeUsd(20_000, [up]), 10_000);
+  const born = { series: days35((i) => (i >= 15 ? 50_000 : 0)), seen: days35((i) => Number(i >= 15)).map(Boolean), floor: 1000, from: 15 };
+  assert.equal(beforeUsd(100_000, [steadyApp(50_000), born]), 50_000);
+  assert.equal(beforeUsd(50_000, [born]), null);
+});
+test("补看不见的日子：两头用同一张表，没采到的那天还是 -1，上架前还是 0", () => {
+  const r = { series: [0, 0, -1, 0, 5000, 5000, 0], seen: [false, false, false, false, true, true, false], floor: 1000, from: 1 }, xs = evenLine(r);
+  assert.deepEqual([xs[0], xs[2], xs[4], xs[5]], [0, -1, 5000, 5000]);
+  assert.ok(xs[3]! > 0 && xs[3] === xs[6] && xs[1]! > 0 && xs[1]! < xs[3]!);
+  assert.deepEqual(evenUsd([7, 7], [true, true], 1000), [7, 7]);
 });

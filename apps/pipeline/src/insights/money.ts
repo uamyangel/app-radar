@@ -4,7 +4,7 @@
  */
 import { appMoney } from "@app-radar/shared";
 import type { Cc } from "@app-radar/shared/markets";
-import { dailyUsd, fitMoney, floorUsd, FX, monthlyUsd, nowUsd, paidUsd, type Snapshot } from "@app-radar/shared/money";
+import { dailyUsd, evenUsd, fitMoney, floorUsd, FX, monthlyUsd, nowUsd, paidUsd, type Snapshot } from "@app-radar/shared/money";
 import { sql } from "@app-radar/shared/orm";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
@@ -103,14 +103,16 @@ export function moneyRows({ snaps, paid, price, pure, info }: { snaps: Snapshot[
     const caps = [...(floor > 0 ? [floor] : []), last, ...(a.rank.size ? [] : a.at.values())].filter(Number.isFinite), below = caps.length ? Math.min(...caps) : 0;
     const day = dailyUsd(live, a.at, below), usd = new Map(live.map((d, i) => [d, day[i]!]));
     const series = window.map((d) => (!dates[a.cc]?.has(d) ? -1 : usd.get(d) ?? 0));
-    const part = (from: number, to: number) => avg(series.slice(DAYS - to, DAYS - from).filter((x) => x >= 0));
+    const part = (from: number, to: number, xs = series) => avg(xs.slice(DAYS - to, DAYS - from).filter((x) => x >= 0));
+    // 三周前的用来比涨跌：那 7 天里还没第一次上榜的日子也要补，当成 0 会把涨幅算大几倍
+    const evened = evenUsd(day, live.map((d) => a.at.has(d)), below), even = new Map(live.map((d, i) => [d, evened[i]!])), evenly = window.map((d) => (!dates[a.cc]?.has(d) ? -1 : even.get(d) ?? 0));
     const on = window.slice(-30).filter((d) => a.at.has(d));
     if (!on.length) return [];
     const ranks = on.flatMap((d) => a.rank.get(d) ?? []);
     const prevOn = window.slice(DAYS - 28, DAYS - 21).some((d) => a.at.has(d)), seen = [...a.at.keys()].sort();
     return [{
       appId: a.id, country: a.cc, genreId: a.genre,
-      usd: Math.round(nowUsd(live, a.at, day, asOf)), usd30: Math.round(part(0, 30) ?? 0), usdPrev: prevOn ? Math.round(part(21, 28) ?? 0) : null,
+      usd: Math.round(nowUsd(live, a.at, day, asOf)), usd30: Math.round(part(0, 30) ?? 0), usdPrev: prevOn ? Math.round(part(21, 28, evenly) ?? 0) : null,
       rank: a.rank.get(asOf) ?? null, paidRank: a.rank.has(asOf) ? null : a.paid.get(asOf) ?? null, bestRank: ranks.length ? Math.min(...ranks) : null, days: on.length, floor: Math.round(floor),
       firstOn: seen[0]!, lastOn: seen.at(-1)!, released: rel, newcomer: false, series: series.map(Math.round), seen: window.map((d) => a.at.has(d)), asOf,
     }];

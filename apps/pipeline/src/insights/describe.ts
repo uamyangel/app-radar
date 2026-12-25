@@ -79,5 +79,5 @@ export async function runDescribe(ctx: RunCtx) {
   const moved = wrong.size && !ctx.stopped ? await relabel(ctx, wrong) : 0;
   if (wrong.size && !ctx.stopped) await ctx.db.execute(sql`update app_markets set described_at = now() where app_id = any(${`{${[...wrong.keys()].join(",")}}`}::bigint[])`);
   if (wrong.size) log("describe", `${wrong.size} 个重新归类，${moved} 个换了赛道`);
-  await recordStep(ctx, "describe", started, { ...s, moved }, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "describe", started, { ...s, moved });
 }

@@ -172,7 +172,7 @@ export async function runGroup(ctx: RunCtx) {
   }
   const [left] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from opportunity_events where opportunity_id is null`);
   s.left = left?.n ?? 0;
-  await recordStep(ctx, "group", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "group", started, s);
   return s;
 }
 
@@ -449,6 +449,6 @@ export async function runOppCards(ctx: RunCtx, only?: number[]) {
   };
   const worker = async () => { while (!ctx.stopped && next < todo.length) await write(todo[next++]!); };
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, todo.length) }, worker));
-  await recordStep(ctx, "oppcards", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "oppcards", started, s);
   return { ...s, newFollow, fresh };
 }

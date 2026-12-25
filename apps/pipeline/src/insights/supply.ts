@@ -124,6 +124,6 @@ export async function runSupply(ctx: RunCtx, opts: { maxSearches: number; market
   }
   await Promise.all(jobs);
   log("supply", `写入 ${s.saved} 个赛道×国家，失败 ${s.failed}${s.left ? `，还剩 ${s.left} 个下次接着查` : ""}`);
-  await recordStep(ctx, "supply", started, s, ctx.stopped || s.left ? "partial" : "ok");
+  await recordStep(ctx, "supply", started, s, s.left ? "partial" : undefined);
   return s;
 }

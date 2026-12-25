@@ -25,24 +25,33 @@ export function stripBoilerplate(text: string): string {
   }).join("").replace(/；。/g, "。").trim();
 }
 
-/** 两次商店页之间改了什么：副标题、买断价、内购（新增、去掉、改价） */
-export function storeDiff(c: { sub: string | null; sub0: string | null; iap: Iap[] | null; iap0: Iap[] | null; price: number | null; price0: number | null; currency: string | null }): string[] {
-  const out: string[] = [];
-  if ((c.sub ?? "") !== (c.sub0 ?? "")) out.push(`副标题「${c.sub0 ?? "无"}」→「${c.sub ?? "无"}」`);
-  if (c.price !== null && c.price0 !== null && c.price !== c.price0) out.push(`买断价 ${c.price0} → ${c.price}${c.currency ? ` ${c.currency}` : ""}`);
-  const key = (x: Iap) => x.name.toLowerCase();
-  const before = new Map((c.iap0 ?? []).map((x) => [key(x), x]));
-  const after = new Map((c.iap ?? []).map((x) => [key(x), x]));
-  const added = [...after.values()].filter((x) => !before.has(key(x)));
-  const removed = [...before.values()].filter((x) => !after.has(key(x)));
-  const repriced = [...after.values()].filter((x) => before.has(key(x)) && before.get(key(x))!.price !== x.price);
-  if (repriced.length) out.push(`内购改价：${repriced.map((x) => `${x.name} ${before.get(key(x))!.priceText} → ${x.priceText}`).join("、")}`);
-  // 商店页只列前 10 个热门内购，名单进出多半是热门程度变化；只在价格档位真的变了时报
-  const prices = (xs: Iap[]) => new Set(xs.map((x) => x.price));
-  const newTiers = added.filter((x) => !prices(c.iap0 ?? []).has(x.price));
-  const goneTiers = removed.filter((x) => !prices(c.iap ?? []).has(x.price));
-  if (newTiers.length) out.push(`新的内购价位：${newTiers.map((x) => `${x.name} ${x.priceText}`).join("、")}`);
-  if (goneTiers.length) out.push(`去掉的内购价位：${goneTiers.map((x) => `${x.name} ${x.priceText}`).join("、")}`);
+/** 苹果的商店页最多列 10 个内购，按热门程度排。列满了就不知道还有没有别的；没列满才是全部 */
+const IAP_LISTED = 10;
+/** 各国价格按汇率微调的，不算改价 */
+const SAME_PRICE = 0.03;
+/**
+ * 两次商店页之间，钱的部分变了什么。一档价格由名字和价格两样确定：同一个名字常有好几档（实测追踪的竞品里一半以上是这样），
+ * 名单又按热门程度换顺序，所以不能按名字一对一比，也不能只跟上一次比。known 是以前见过的全部内购，见过的价位回来了不算新的。
+ * 只报看得准的：下载价变了；改价（一档没了、同名的来了一档新价）；多了一档。名单列满时来了没见过的，可能早就有、只是没排进前 10：
+ * 盯了 WATCHED 天以上的才说，并写明这一点。只是不见了的不报，多半是名单换了顺序。
+ */
+const WATCHED = 7;
+export function priceMoves(c: { iap: Iap[] | null; iap0: Iap[] | null; known?: Iap[] | null; /** 从第一次记下它的名单到这次，隔了几天 */ watched?: number; price: number | null; price0: number | null; currency: string | null }): string[] {
+  const out: string[] = [], money = (x: number) => (x ? `${x}${c.currency ? ` ${c.currency}` : ""}` : "免费");
+  if (c.price !== null && c.price0 !== null && c.price !== c.price0) out.push(`下载价${money(c.price0)} → ${money(c.price)}`);
+  // 有一次没查到内购，就没有可比的
+  if (!c.iap || !c.iap0) return out;
+  const key = (x: Iap) => x.name.trim().toLowerCase(), near = (a: Iap, b: Iap) => key(a) === key(b) && Math.abs(a.price - b.price) <= SAME_PRICE * Math.max(a.price, b.price);
+  const uniq = (xs: Iap[]) => xs.filter((x, i) => xs.findIndex((y) => near(x, y)) === i);
+  const now = uniq(c.iap), before = uniq(c.iap0), ever = [...before, ...(c.known ?? [])];
+  const fresh = now.filter((x) => !ever.some((y) => near(x, y))), gone = before.filter((x) => !now.some((y) => near(x, y)));
+  for (const same of Map.groupBy(fresh, key).values()) {
+    const x = same[0]!, was = before.filter((y) => key(y) === key(x)), lost = gone.filter((y) => key(y) === key(x)), nows = now.filter((y) => key(y) === key(x));
+    // 前后都只有一档，或者两次都没列满、正好少一档多一档，才说得准是同一档改了价
+    if (same.length === 1 && lost.length === 1 && ((was.length === 1 && nows.length === 1) || c.iap.length < IAP_LISTED)) out.push(`${x.name} ${lost[0]!.priceText} → ${x.priceText}`);
+    else if (c.iap0.length < IAP_LISTED) out.push(`${was.length ? `${x.name}多了一档` : `新内购${x.name} `}${same.map((y) => y.priceText).join("、")}`);
+    else if ((c.watched ?? 0) >= WATCHED) out.push(`内购名单里新露面${x.name} ${same.map((y) => y.priceText).join("、")}（名单只列${IAP_LISTED}个，可能早就有）`);
+  }
   return out;
 }
 

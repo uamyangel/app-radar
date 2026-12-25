@@ -127,6 +127,6 @@ export async function runScenes(ctx: RunCtx) {
   await Promise.all(Array.from({ length: Math.min(ctx.concurrency, genres.length) }, worker));
   const [left] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from (${unlabeledApps}) x`);
   s.left = left?.n ?? 0;
-  await recordStep(ctx, "scenes", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "scenes", started, s);
   return s;
 }

@@ -15,7 +15,7 @@ export function Flow({ days, usd, newUsd, height = 150 }: { days: string[]; usd:
       </figure>
     );
   };
-  // 钱全在新人手里：两张图一模一样，只画一张
-  if (usd.every((v, i) => v === (newUsd[i] ?? 0))) return <div className="max-w-xl">{one("整个赛道，都是新人的", "var(--new)", newUsd)}</div>;
+  // 钱全在新人手里：两张图一模一样（没有新人在榜的那几天断开），只画一张
+  if (newUsd.some((v) => v !== null) && usd.every((v, i) => newUsd[i] === null || v === newUsd[i])) return <div className="max-w-xl">{one("整个赛道，都是新人的", "var(--new)", newUsd)}</div>;
   return <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">{one("整个赛道", "var(--ink-2)", usd)}{one("新人", "var(--new)", newUsd)}</div>;
 }

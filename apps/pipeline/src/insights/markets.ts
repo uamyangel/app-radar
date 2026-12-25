@@ -3,6 +3,7 @@
  */
 import { GENRES, marketStats } from "@app-radar/shared";
 import { baits, CCS, EARN, near, seenDays, shortName, spotOf, steady, THIN_DAYS, whyNot, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Second, type Trying } from "@app-radar/shared/markets";
+import { beforeUsd, evenLine, type Line } from "@app-radar/shared/money";
 import { sql } from "@app-radar/shared/orm";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
@@ -27,7 +28,7 @@ const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.le
 const trim3 = (x: number) => { const m = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 2); return Math.round(x / m) * m; };
 const weekOf = (xs: number[]) => avg(xs.slice(-14, -7).filter((x) => x >= 0));
 
-type SideRow = { id: number; name: string; icon: string | null; cc: Cc; usd: number; prev: number | null; days: number; last: string; paid?: number | null; series: number[]; seen: boolean[]; newcomer: boolean; bait: boolean; floor: number; stars: number | null; ratings: number; /** 哪一家做的 */ maker: string; person?: boolean };
+type SideRow = { id: number; name: string; icon: string | null; cc: Cc; usd: number; prev: number | null; days: number; last: string; paid?: number | null; series: number[]; seen: boolean[]; newcomer: boolean; bait: boolean; floor: number; stars: number | null; ratings: number; /** 哪一家做的 */ maker: string; person?: boolean; released?: string | null };
 const bits = (r: { seen: boolean[]; series: number[] }, from = 0) => seenDays(r.seen, r.series).slice(from).map(Number).join("");
 /** 同一家的几个 App 只留赚得最多的：一家占了前两名，不等于有第二家做成了 */
 const oneEach = <T extends { maker: string }>(xs: T[]) => { const had = new Set<string>(); return xs.filter((x) => !had.has(x.maker) && had.add(x.maker)); };
@@ -39,6 +40,8 @@ function poolOf<T extends Pick<SideRow, "newcomer" | "bait" | "usd" | "days" | "
 }
 /** 开发者的短名字。有人拿邮箱当开发者名，取 @ 后面的那个词 */
 export const makerOf = (s: string) => (s.match(/@([\w-]+)/)?.[1] ?? s.replace(/,?\s*(Inc|LLC|Ltd|Limited|Co|Corp|GmbH)\b\.?/gi, "").replace(/(有限责任公司|有限公司|株式会社)/g, "")).trim();
+/** 比涨跌用的那条线 */
+const lineFor = (r: Pick<SideRow, "series" | "seen" | "floor" | "released">, asOf: string): Line => ({ series: r.series, seen: r.seen, floor: r.floor, from: r.released ? Math.max(0, r.series.length - 1 - Math.round((Date.parse(asOf) - Date.parse(r.released)) / 86_400_000)) : 0 });
 /** 赛道的门槛：成员所在品类的门槛，取中间的那个（成员多在同一个品类） */
 const floorOf = (xs: number[]) => { const s = xs.filter((x) => x > 0).sort((a, b) => a - b); return s[Math.floor((s.length - 1) / 2)] ?? 0; };
 /** 一个国家里：全部、新人、第二名新人各多少 */
@@ -53,9 +56,8 @@ export function sideOf(rows: SideRow[], asOf: string): MarketSide {
   // 刚冒出的第二家：一周前谁是第二名不重要，只看那时第二家赚多少；包括现在已经掉出去的
   const week = oneEach(rows.filter((r) => r.newcomer && !r.bait).map((r) => ({ maker: r.maker, usd: weekOf(r.series) })).sort((a, b) => b.usd - a.usd))[1]?.usd ?? 0;
   const ups = oneEach(fresh.filter((r) => r.last === today)), up = ups[1], isNew = !!up && up.usd >= 5000 && up.days >= 3 && week <= up.usd * 0.45 && Math.max(0, ...up.series.slice(0, -7)) <= up.usd * 0.6;
-  const before = rows.map((r) => r.series.slice(-28, -21).filter((x) => x >= 0));
   return {
-    usd: sum(rows), prev: before.some((xs) => xs.some((x) => x > 0)) ? Math.round(before.reduce((n, xs) => n + avg(xs), 0)) : null,
+    usd: sum(rows), prev: beforeUsd(sum(rows), rows.map((r) => lineFor(r, asOf))),
     newUsd: sum(fresh), baitUsd: sum(rows.filter((r) => r.newcomer && r.bait)), thinUsd: sum(fresh.filter((r) => r.days < THIN_DAYS)),
     apps: s.length, newEarn: fresh.filter((r) => r.usd >= EARN).length, steady: ok.length, held: held.length, solo: ok.filter((r) => r.person).length,
     first: pool[0]?.usd ?? 0, second: second(pool[1], solid, pool), just: isNew ? second(up, steady(up, asOf), ups) : null, floor: floorOf(rows.map((r) => r.floor)), leader: all[0]?.name ?? null,
@@ -97,15 +99,15 @@ export function changesOf(rows: ChangeRow[], days: string[], back = 7): Change[]
   return out.sort((a, b) => b.usd - a.usd);
 }
 
-/** 三国合计：钱相加，App 按人头算一次，第二名取最强的那一国 */
-export function totalOf(by: Partial<Record<Cc, MarketSide>>, apps: Pick<MarketApp, "id" | "developer" | "name" | "usdSum" | "indie" | "reviews" | "by" | "person">[], asOf: string): MarketSide {
+/** 三国合计：钱相加，App 按人头算一次，第二名取最强的那一国。prev 要拿三国的 App 放在一起算，不能把每国的加起来：有的国家看不准、没有 */
+export function totalOf(by: Partial<Record<Cc, MarketSide>>, apps: Pick<MarketApp, "id" | "developer" | "name" | "usdSum" | "indie" | "reviews" | "by" | "person">[], asOf: string, prev: number | null): MarketSide {
   const xs = Object.values(by), sum = (f: (s: MarketSide) => number) => xs.reduce((n, x) => n + f(x), 0), on = apps.filter((a) => a.usdSum > 0).sort((a, b) => b.usdSum - a.usdSum);
   // 站住的第二名优先，再比多少
   const at = (s: { second: Second | null }) => (s.second ? s.second.usd + (s.second.solid ? 1e12 : 0) : 0);
   const best = xs.reduce<{ first: number; second: Second | null; floor: number }>((a, b) => (at(b) > at(a) || (!a.second && !b.second && b.first > a.first) ? b : a), { first: 0, second: null, floor: 0 });
   const just = xs.reduce<Second | null>((a, b) => (b.just && (!a || b.just.usd > a.usd) ? b.just : a), null), earn = on.filter((a) => a.indie && !baits(a.reviews) && a.usdSum >= EARN), held = earn.filter((a) => steady(spotOf(a.by, "all")!, asOf)), ok = oneEach(held.map((a) => ({ person: a.person, maker: a.developer ?? String(a.id) })));
   return {
-    usd: sum((x) => x.usd), prev: xs.some((x) => x.prev !== null) ? sum((x) => x.prev ?? 0) : null,
+    usd: sum((x) => x.usd), prev,
     newUsd: sum((x) => x.newUsd), baitUsd: sum((x) => x.baitUsd), thinUsd: sum((x) => x.thinUsd),
     apps: on.length, newEarn: earn.length, steady: ok.length, held: held.length, solo: ok.filter((a) => a.person).length, leader: on[0]?.name ?? null, first: best.first, second: best.second, just, floor: best.floor,
     top: on[0]?.usdSum ?? 0, p3: on[2]?.usdSum ?? null, p10: on[9]?.usdSum ?? null,
@@ -175,11 +177,13 @@ export async function runMarkets(ctx: RunCtx) {
     const nameOf = new Map(apps.map((a) => [a.id, a.name]));
     const from = Math.max(0, days.findIndex((_, i) => rs.some((r) => r.series[i]! >= 0)));
     const line = (sel: Row[]) => {
-      const f = sel.map((r) => fill(r.series)), n = sel.filter((r) => r.newcomer && !bait(r.id)).map((r) => ({ f: fill(r.series), seen: r.seen }));
+      const n = sel.filter((r) => r.newcomer && !bait(r.id)).map((r) => fill(r.series)), even = sel.map((r) => fill(evenLine(lineFor(r, asOf))));
+      // 整个赛道的线和涨跌的百分比用同一把尺子（evenLine），再按比例放到页面写的那个数上：图和数说的是一回事
+      const all = days.map((_, i) => even.reduce((t, x) => t + x[i]!, 0)), scale = sel.reduce((t, r) => t + r.usd, 0) / Math.max(1, avg(all.slice(-7))), usd = all.map((x) => Math.round(x * scale)), only = sel.every((r) => !r.usd || (r.newcomer && !bait(r.id)));
       return {
-        usd: days.map((_, i) => Math.round(f.reduce((t, x) => t + x[i]!, 0))).slice(from),
-        // 那天一个新人都看不见，就断开，不画成 0
-        newUsd: days.map((_, i) => { const t = n.reduce((k, x) => k + x.f[i]!, 0); return t > 0 ? Math.round(t) : null; }).slice(from),
+        usd: usd.slice(from),
+        // 那天一个新人都看不见，就断开，不画成 0；钱全在新人手里的，两条线是同一条
+        newUsd: days.map((_, i) => { const t = n.reduce((k, x) => k + x[i]!, 0); return t <= 0 ? null : only ? usd[i]! : Math.min(usd[i]!, Math.round(t)); }).slice(from),
       };
     };
     const by: MarketData["by"] = Object.fromEntries(CCS.flatMap((cc) => { const c = rs.filter((r) => r.cc === cc); return c.length ? [[cc, sideOf(c.map((r) => side(r, nameOf.get(r.id)!)), asOf)]] : []; }));
@@ -188,7 +192,7 @@ export async function runMarkets(ctx: RunCtx) {
     const each = <T,>(f: (r: Row) => T) => Object.fromEntries(drawn.map((a) => [a.id, Object.fromEntries(rs.filter((r) => r.id === a.id).map((r) => [r.cc, f(r)]))]));
     const data: MarketData = {
       floors: Object.fromEntries(CCS.flatMap((cc) => { const f = by[cc]?.floor || genreFloor.get(`${cc}:${genre}`); return f ? [[cc, f]] : []; })),
-      total: totalOf(by, apps, asOf), by, doors: Object.fromEntries(CCS.flatMap((cc) => { const d = doorOf(rs.filter((r) => r.cc === cc), by[cc]?.floor ?? 0); return d ? [[cc, d]] : []; })),
+      total: totalOf(by, apps, asOf, beforeUsd(rs.reduce((n, r) => n + r.usd, 0), rs.map((r) => lineFor(r, asOf)))), by, doors: Object.fromEntries(CCS.flatMap((cc) => { const d = doorOf(rs.filter((r) => r.cc === cc), by[cc]?.floor ?? 0); return d ? [[cc, d]] : []; })),
       apps: apps.filter((a, i) => i < KEEP || a.indie).slice(0, KEEP * 2),
       days: days.slice(from), daily: { all: line(rs), us: line(rs.filter((r) => r.cc === "us")), jp: line(rs.filter((r) => r.cc === "jp")), cn: line(rs.filter((r) => r.cc === "cn")) },
       trying: trying.get(market) ?? [],

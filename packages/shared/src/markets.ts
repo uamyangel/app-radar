@@ -158,7 +158,7 @@ export type Change = { on: string; /** 掉榜的：从哪天起不在榜 */ sinc
 
 export type MarketSide = {
   usd: number;
-  /** 三周前；那时没有数据是 null */
+  /** 和 usd 直接相比就是涨跌的三周前（money.ts 的 beforeUsd）；看得见的钱不到八成、说不准的是 null */
   prev: number | null;
   /** 新人（一年内上架的独立 App）每月拿到的，不含扣费投诉集中的；那些单独记在 baitUsd */
   newUsd: number;

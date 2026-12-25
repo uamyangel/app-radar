@@ -1,26 +1,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { coreFeature, coreSnippet, modelSnippet, notesKind, storeDiff, stripBoilerplate } from "./digest.ts";
+import { coreFeature, coreSnippet, modelSnippet, notesKind, priceMoves, stripBoilerplate } from "./digest.ts";
 
 const iap = (name: string, price: number) => ({ name, price, priceText: `$${price}` });
-const base = { sub: "A", sub0: "A", iap: [iap("1 Year", 19.99)], iap0: [iap("1 Year", 19.99)], price: 0, price0: 0, currency: "USD" };
+const base = { iap: [iap("1 Year", 19.99)], iap0: [iap("1 Year", 19.99)], price: 0, price0: 0, currency: "USD" };
 
-test("商店页变化：没变就是空", () => {
-  assert.deepEqual(storeDiff(base), []);
+test("价格变化：没变就是空；只差几分钱的汇率微调不算；有一次没查到就不比", () => {
+  assert.deepEqual(priceMoves(base), []);
+  assert.deepEqual(priceMoves({ ...base, iap: [iap("1 Year", 19.79)] }), []);
+  assert.deepEqual(priceMoves({ ...base, iap0: null }), []);
 });
 
-test("商店页变化：副标题、买断价、内购改价", () => {
-  const d = storeDiff({ ...base, sub: "B", price: 2.99, iap: [iap("1 year", 29.99)] });
-  assert.equal(d.length, 3);
-  assert.match(d[0]!, /副标题「A」→「B」/);
-  assert.match(d[1]!, /买断价 0 → 2.99 USD/);
-  assert.match(d[2]!, /内购改价：1 year \$19.99 → \$29.99/);
+test("价格变化：下载价、改价、多了一档、新内购", () => {
+  assert.deepEqual(priceMoves({ ...base, price: 2.99, iap: [iap("1 year", 29.99)] }), ["下载价免费 → 2.99 USD", "1 year $19.99 → $29.99"]);
+  assert.deepEqual(priceMoves({ ...base, iap: [iap("1 Year", 19.99), iap("1 Year", 39.99)] }), ["1 Year多了一档$39.99"]);
+  assert.deepEqual(priceMoves({ ...base, iap: [iap("1 Year", 19.99), iap("Lifetime", 49.99)] }), ["新内购Lifetime $49.99"]);
 });
 
-test("商店页变化：热门内购名单进出但价位没变不算；新价位才报", () => {
-  assert.deepEqual(storeDiff({ ...base, iap: [iap("Annual", 19.99)] }), []);
-  const d = storeDiff({ ...base, iap: [iap("1 Year", 19.99), iap("Lifetime", 49.99)] });
-  assert.deepEqual(d, ["新的内购价位：Lifetime $49.99"]);
+test("价格变化：同名的好几档换了顺序不是改价（2026-12-25 Onpose 误报）", () => {
+  const pro = (...ps: number[]) => ps.map((p) => iap("Onpose Pro", p));
+  assert.deepEqual(priceMoves({ ...base, iap0: pro(29.99, 39.99, 39.99, 29.99, 19.99), iap: pro(29.99, 39.99, 19.99, 39.99, 29.99) }), []);
+  assert.deepEqual(priceMoves({ ...base, iap0: pro(29.99, 39.99, 39.99, 29.99), iap: pro(29.99, 39.99, 39.99, 29.99, 19.99) }), ["Onpose Pro多了一档$19.99"]);
+  // 三档里换掉一档
+  assert.deepEqual(priceMoves({ ...base, iap0: pro(29.99, 39.99), iap: pro(39.99, 24.99) }), ["Onpose Pro $29.99 → $24.99"]);
+});
+
+test("价格变化：见过的价位消失又回来不报；只是不见了不报；名单列满时新露面的不当成新增", () => {
+  assert.deepEqual(priceMoves({ ...base, iap0: [iap("Monthly", 13)], iap: [iap("Monthly", 13), iap("Monthly", 20)], known: [iap("Monthly", 20)] }), []);
+  assert.deepEqual(priceMoves({ ...base, iap0: [iap("A", 1), iap("B", 2)], iap: [iap("A", 1)] }), []);
+  const ten = Array.from({ length: 10 }, (_, i) => iap(`P${i}`, i + 1));
+  assert.deepEqual(priceMoves({ ...base, iap0: ten, iap: [...ten.slice(1), iap("New", 99)] }), []);
+  assert.deepEqual(priceMoves({ ...base, iap0: ten, iap: [...ten.slice(1), iap("New", 99)], watched: 13 }), ["内购名单里新露面New $99（名单只列10个，可能早就有）"]);
+  // 列满了，但同一个名字前后都只有一档、价格变了，是改价
+  assert.deepEqual(priceMoves({ ...base, iap0: ten, iap: [...ten.slice(1), iap("P0", 9)] }), ["P0 $1 → $9"]);
 });
 
 test("notesKind：只修 bug 的不列，提到收费的标出来", () => {

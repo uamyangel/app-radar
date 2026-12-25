@@ -100,7 +100,7 @@ export async function runLabel(ctx: RunCtx) {
   await assign(ctx, rows, s);
   const [left] = await ctx.db.execute<{ n: number }>(sql`select count(*)::int n from (${unlabeled(ctx.cfg)}) x`);
   s.left = left?.n ?? 0;
-  await recordStep(ctx, "label", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "label", started, s);
 }
 
 /** 复查发现放错赛道的（App → 现在的赛道名）：告诉模型它不属于那里，重新挑一次。返回换了赛道的个数 */

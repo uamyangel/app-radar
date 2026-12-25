@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { changesOf, makerOf, sideOf as side, totalOf as total } from "./markets.ts";
 
 const DAY = "2026-12-23";
-const sideOf = (rows: Parameters<typeof side>[0]) => side(rows, DAY), totalOf = (by: Parameters<typeof total>[0], apps: Parameters<typeof total>[1]) => total(by, apps, DAY);
+const sideOf = (rows: Parameters<typeof side>[0]) => side(rows, DAY), totalOf = (by: Parameters<typeof total>[0], apps: Parameters<typeof total>[1]) => total(by, apps, DAY, null);
 
 const flat = (v: number) => Array(35).fill(v) as number[];
 const row = (id: number, usd: number, o: Partial<Parameters<typeof sideOf>[0][number]> = {}) => ({ id, name: `A${id}`, icon: null, cc: "us" as const, seen: Array(35).fill(true) as boolean[], usd, prev: usd, days: 30, series: flat(usd), newcomer: true, bait: false, floor: 1_000, last: DAY, stars: 4.5, ratings: 100, maker: `M${id}`, ...o });

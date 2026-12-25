@@ -303,3 +303,45 @@ export function nowUsd(live: string[], at: Map<string, number>, usd: number[], a
   if (first < 0 || !idx.some((i) => at.has(live[i]!))) return 0;
   return idx.reduce((n, i) => n + usd[i]!, 0) / idx.length;
 }
+
+/**
+ * 比涨跌用的每天收入。dailyUsd 估的是「现在赚多少」：第一次上榜以前算 0，掉榜以后逐日减到 0。拿它的两头相除，
+ * 刚上榜的 App 会把整个赛道抬成大涨：它三周前多半也在赚，只是看不见。所以比涨跌时，两头看不见的日子用同一张倍数表补。
+ * xs：上架以后每个采到的日子的收入（dailyUsd）；on：那天看不看得见；base：看不见时按它的多少倍补（品类第 100 名的收入）
+ */
+export function evenUsd(xs: number[], on: boolean[], base: number): number[] {
+  const mult = offChart(on);
+  return xs.map((x, i) => (on[i] ? x : base * mult[i]!));
+}
+
+/** 一个 App 最近 35 天的收入：最后一天是今天，没采到的那天是 -1，上架前是 0。from 是上架那天的位置，早就上架的是 0；floor 是品类第 100 名的收入 */
+export type Line = { series: number[]; seen: boolean[]; floor: number; from: number };
+/** 换成比涨跌用的（evenUsd），天数不变 */
+export function evenLine(r: Line): number[] {
+  const live = r.series.flatMap((x, i) => (x >= 0 && (r.seen[i] || i >= r.from) ? [i] : [])), xs = live.map((i) => r.series[i]!), on = live.map((i) => r.seen[i]!);
+  // 只在付费榜上的，看得见时就不到第 100 名那么多，看不见时更不会多
+  const base = Math.min(r.floor > 0 ? r.floor : Infinity, ...xs.filter((_, k) => on[k])), even = evenUsd(xs, on, Number.isFinite(base) ? base : 0), out: number[] = r.series.map((x) => (x < 0 ? -1 : 0));
+  live.forEach((i, k) => { out[i] = even[k]!; });
+  return out;
+}
+
+/** 两头的钱里，当天榜上看得见的要占到这么多，才说涨跌 */
+export const SEEN_SHARE = 0.8;
+/**
+ * 三周前按同一把尺子是多少：现在的数 ÷ 涨跌倍数，和现在的数直接相比就是涨跌。看得见的钱不到八成、或者那时什么都没有，是 null，不说涨跌。
+ * 回测（2026-12-25，把榜单截到前 40 名，拿前 100 名算的涨跌当答案，4 天、1,693 个赛道次）。实际持平却报大涨大跌的，和误差最大的那 5% 至少差多少：
+ *   以前的算法 11%、68%；只比两头都在榜的 7%、52%；两头都补 5%、31%；再要求八成看得见（剩 1,377 个）3%、21%。单个 App 从 1.9% 降到 1.0%。
+ */
+export function beforeUsd(now: number, rows: Line[]): number | null {
+  let a = 0, b = 0, visible = 0;
+  for (const r of rows) {
+    const xs = evenLine(r), n = xs.length;
+    const part = (from: number, to: number) => {
+      const days = xs.flatMap((x, i) => (x >= 0 && i >= n - to && i < n - from ? [i] : [])), per = 1 / Math.max(1, days.length);
+      visible += days.reduce((t, i) => t + (r.seen[i] ? xs[i]! : 0), 0) * per;
+      return days.reduce((t, i) => t + xs[i]!, 0) * per;
+    };
+    a += part(0, 7); b += part(21, 28);
+  }
+  return a > 0 && b > 0 && visible / (a + b) >= SEEN_SHARE ? Math.round((now * b) / a) : null;
+}

@@ -63,7 +63,7 @@ export async function runDevs(ctx: RunCtx) {
     s.classified += rows.length;
     log("devs", `已分类 ${s.classified} 个开发者：${Object.entries(s.by_type).map(([k, v]) => `${k} ${v}`).join("、")}（调用 ${ctx.calls}）`);
   }
-  await recordStep(ctx, "devs", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "devs", started, s);
   return s;
 }
 
@@ -105,6 +105,6 @@ export async function runMakers(ctx: RunCtx): Promise<number> {
       log("makers", `${s.checked}/${rows.length}：个人账号 ${s.person} 个，有大公司或大额融资的 ${s.backed} 个`);
     }
   }));
-  await recordStep(ctx, "makers", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "makers", started, s);
   return s.backed;
 }

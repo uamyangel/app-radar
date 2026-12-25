@@ -2,7 +2,7 @@
  * 本地订阅的 AI 命令行工具：claude（Claude Code）、cursor（cursor-agent）、codex。
  * 统一成「系统提示 + 用户输入 → 文本」。不开任何工具，在一个空目录里运行，避免读到项目文件。
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,12 +25,19 @@ export function checkCursorModel(model: string | undefined): string {
   return m;
 }
 
-/** 撞到订阅额度或频率上限：整个运行应停下，已完成的部分都已写库，换个订阅接着跑即可 */
-export class QuotaExceeded extends Error {}
+/** 命令行没给出回答（报错退出、输出不是 JSON、超时）。和「回答了但格式不对」分开：前者换个输入重试没有用 */
+export class CallFailed extends Error {}
+/** 撞到订阅额度或频率上限：这个订阅这次不再用，已完成的部分都已写库，到点了下次接着跑 */
+export class QuotaExceeded extends CallFailed {}
+/** 登录过期或没登录：要人来处理，重试没有用 */
+export class LoginExpired extends CallFailed {}
 
 export type Completion = { text: string; costUsd: number | null; inputTokens: number | null; outputTokens: number | null };
 
-const QUOTA_RE = /usage limit|rate limit|quota|too many requests|429|limit reached|exceeded your|credits|upgrade your plan|额度|限额/i;
+// 「You've hit your 5-hour limit · resets 2:30am」2026-12-12 出现过，当时没认出来，白白重试了一遍
+const QUOTA_RE = /(usage|rate|hour|weekly|daily|session|opus|sonnet) limit|hit your .{0,30}limit|quota|too many requests|\b429\b|limit reached|exceeded your|credits|upgrade your plan|额度|限额/i;
+// 「Not logged in · Please run /login」2026-12-25 实测；其余是各家命令行登录失效时的常见说法
+const LOGIN_RE = /not logged in|not authenticated|unauthenticated|please (run \/login|log ?in|sign in)|(token|session|login|credentials?) (has |have |is |are )?(expired|invalid|revoked)|invalid (api key|authentication|credentials)|authentication[_ ](error|failed|required)|\b401\b|unauthorized|login required/i;
 const WORKDIR = join(tmpdir(), "app-radar-llm");
 
 /** 正在运行的子进程：本进程不管怎么退出（看门狗、Ctrl-C、launchd 停止），都先把它们结束，避免留下孤儿进程继续占用额度 */
@@ -49,10 +56,13 @@ function run(cmd: string, args: string[], input: string, timeoutMs: number): Pro
     children.add(p);
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => { p.kill("SIGTERM"); reject(new Error(`${cmd} 超时（${timeoutMs / 1000}s）`)); }, timeoutMs);
+    const timer = setTimeout(() => { p.kill("SIGTERM"); reject(new CallFailed(`${cmd} 超时（${timeoutMs / 1000}s）`)); }, timeoutMs);
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
-    p.on("error", (e) => { clearTimeout(timer); reject(e); });
+    // 命令不在 PATH 里也算没调通，不然认不出来，会把每一次调用都试一遍
+    p.on("error", (e) => { children.delete(p); clearTimeout(timer); reject(new CallFailed(`${cmd} 启动不了：${e.message}`)); });
+    // 命令没读完输入就退出，这里会报 EPIPE；不接住整个进程就崩了。退出原因看上面的 close
+    p.stdin.on("error", () => {});
     p.on("close", (code) => { children.delete(p); clearTimeout(timer); resolve({ code: code ?? -1, stdout, stderr }); });
     p.stdin.end(input);
   });
@@ -101,8 +111,20 @@ export async function complete(provider: Provider, model: string | undefined, sy
   }
 }
 
-function classify(msg: string): Error {
-  return QUOTA_RE.test(msg) ? new QuotaExceeded(msg) : new Error(msg);
+export function classify(msg: string): CallFailed {
+  return QUOTA_RE.test(msg) ? new QuotaExceeded(msg) : LOGIN_RE.test(msg) ? new LoginExpired(msg) : new CallFailed(msg);
+}
+
+/** Claude Code 的登录状态，本机查，不发请求。查不出来是 null，照常跑；expires 是登录到期的时间，用长期 token 时没有 */
+export function claudeLogin(read = () => execFileSync("claude", ["auth", "status"], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"] })): { ok: boolean; expires: Date | null } | null {
+  let out: string;
+  // 没登录时命令以非零退出，状态仍然写在标准输出里
+  try { out = read(); } catch (e) { out = String((e as { stdout?: unknown }).stdout ?? ""); }
+  try {
+    const d = JSON.parse(out) as { loggedIn?: boolean; loginExpiresAt?: string | null };
+    if (typeof d.loggedIn !== "boolean") return null;
+    return { ok: d.loggedIn, expires: d.loginExpiresAt ? new Date(d.loginExpiresAt) : null };
+  } catch { return null; }
 }
 
 /** 模型偶尔会在 JSON 外面包 ```json 代码块或解释文字，取最外层的 {...} */

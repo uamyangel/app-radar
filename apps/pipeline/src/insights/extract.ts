@@ -103,7 +103,7 @@ export async function runExtract(ctx: RunCtx, opts: { redoSince: string | null }
     if (results.every((ok) => !ok)) break; // 这一轮全部失败：停下，未处理的下次再来
   }
 
-  await recordStep(ctx, "extract", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "extract", started, s);
   return s;
 }
 

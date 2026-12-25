@@ -60,6 +60,6 @@ export async function runRefile(ctx: RunCtx): Promise<number> {
     }
   }));
   log("refile", `对着搜索结果复查了 ${s.asked} 个 App，${s.moved} 个换了赛道`);
-  await recordStep(ctx, "refile", started, s, ctx.stopped ? "partial" : "ok");
+  await recordStep(ctx, "refile", started, s);
   return s.moved;
 }
