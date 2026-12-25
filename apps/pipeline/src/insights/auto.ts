@@ -95,8 +95,10 @@ export async function pendingWork(db: Db, cfg: Config) {
   const [x] = await db.execute<{ stale: boolean; unlabeled: number; undescribed: number; supply: number; briefs: number; checks: number }>(sql`
     with last as (select max(finished_at) filter (where stage = 'insights:money' and status = 'ok') money_at,
                          max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
+                         max(finished_at) filter (where stage = 'insights:checks' and status = 'ok') checks_at,
+                         max(finished_at) filter (where stage = 'insights:trends' and status = 'ok') trends_at,
                          max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
-    select coalesce(least(last.money_at, last.events_at) < last.apps_at, true) stale,
+    select coalesce(least(last.money_at, last.events_at, last.checks_at, last.trends_at) < last.apps_at, true) stale, -- 断在哪一步都要补上
            (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
            (select count(*) from (${undescribed}) u)::int undescribed,
            (select count(*) from (${supplyTargets(SUPPLY_TOP)}) t where exists (select 1 from unnest(${countries}::text[]) cc(cc)
