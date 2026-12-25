@@ -40,7 +40,7 @@ const SYSTEM = `你是老板的幕僚。老板连续做过几家公司，现在�
 
 只输出 JSON（简体中文）：
 {
-  "headline": "一句话，40 字以内。老板读完要知道：新人凭什么让人付钱。写一件具体的事：排在前面的那几个新人共同做对了什么，或者他们都卡在哪；一个排在后面的 App 的轶事、一句用户的牢骚，都答不了这个问题。说的是一两个 App 就点它们的名，说的是好几个就写「几个新人」，说「都」的必须每一个都成立。新人靠作者自带的粉丝、名气、公司背景或者老用户的，写明这一点：没有这个底子的人照做不了。例：「老相机卖滤镜数量，新人每个只卖一种胶片味道，照样有人买断」「搜家人定位的人都很急，新App靠这份急收周费」「几个新人做的是同一件事：把菜谱视频变成购物清单」「Brickify由YouTuber做、宝可雷达靠宝可梦，借的都是现成人气」。几十个赛道的这句话会排成一列，不要写成谁都能套的句式。说用户怎么想、从哪来，必须有评论这么说过",
+  "headline": "一句话，40 字以内。老板读完要知道：新人凭什么让人付钱。写一件具体的事：排在前面的那几个新人共同做对了什么，或者他们都卡在哪；一个排在后面的 App 的轶事、一句用户的牢骚，都答不了这个问题。说的是一两个 App 就点它们的名；说的是好几个的共同点，直接从那件事写起，不用交代主语，读者知道说的是新人；说「都」的必须每一个都成立。新人靠作者自带的粉丝、名气、公司背景或者老用户的，写明这一点：没有这个底子的人照做不了。例：「老相机卖滤镜数量，新人每个只卖一种胶片味道，照样有人买断」「搜家人定位的人都很急，新App靠这份急收周费」「把菜谱视频变成购物清单，省掉抄食材那一步」「Brickify由YouTuber做、宝可雷达靠宝可梦，借的都是现成人气」。几十个赛道的这句话会排成一列，开头几个字最值钱：不以「几个新人」「新人」「都」开头，也不要写成谁都能套的句式。说用户怎么想、从哪来，必须有评论这么说过",
   "by": {"us": "只看美国时的那一句，30 字以内，只说 countries 里有美国的 App；new 里一个都没有就给 null", "jp": "同上，日本", "cn": "同上，中国"},
   "caution": 排在最前面的一两个新人，钱靠的是很可能被苹果下架、或者不能当成正常需求的东西（做假凭证、违规内容、仿冒或蹭大牌名字、名不副实骗下载）时才写：{"cc": ["cn"], "text": "30 字以内，点名写出是谁、怎么回事、会有什么后果，一句通顺的话，例：某某的副标题写着微信零钱生成器，可能被下架"}。cc 只写既在那里有收入、依据也成立的国家。拿不准会不会被下架的写进 risks，这里给 null。会放在首页，只写最要紧的一件；骂扣费的、成本高、竞争多都写在 risks 里，这里给 null,
   "payer": "谁在付钱、在什么时刻付、付了换来什么。1–2 句，写具体的人和场景，不写「有需求的用户」。写几国共通的，不用「在中国，……」开头",
@@ -205,16 +205,18 @@ export async function runBriefs(ctx: RunCtx, opts: { markets: number; only?: num
 
 type Draft = z.infer<typeof Out>;
 /** 一处不合格：在哪个字段、为什么。改了两遍还不合格的，选填的字段去掉，必填的整篇不要 */
-type Flaw = { at: string; why: string };
+type Flaw = { at: string; why: string; /** 只是文风：退回去改，改不好也照样用 */ soft?: boolean };
 /** 一篇简报里每句给人看的话和它所在的字段 */
 const parts = (o: Draft): [string, string][] => ([
   ["headline", o.headline], ...Object.entries(o.by).map(([cc, x]) => [`by.${cc}`, x]), ["payer", o.payer], ...Object.entries(o.payer_by ?? {}).map(([cc, x]) => [`payer_by.${cc}`, x]),
   ["caution", o.caution?.text], ["outside", o.outside?.text], ["source", o.source?.text], ["pricing", o.pricing], ["check", o.check],
   ...o.risks.map((x, i) => [`risks.${i}`, x]), ...o.gap.map((g, i) => [`gap.${i}`, g.text]), ...o.newcomers.map((n) => [`newcomers.${n.id}`, n.angle]),
 ] as [string, string | null | undefined][]).filter((x): x is [string, string] => !!x[1]);
+/** 结论不能这样开头：170 篇里有 57 篇这样写过，首页一列看下去全是同一句 */
+export const SAME_START = /^都|^(中国|日本|美国|[国日美]区|中文|中日)?的?(有?[几两三]个|不少|多个|这几个)?(中国|日本|美国|中文|中日)?的?新人/;
 /** 去掉不合格的选填字段；必填的有一处不合格就是 null */
 export function trim(o: Draft, flaws: Flaw[]): Draft | null {
-  const bad = new Set(flaws.map((f) => f.at)), ok = (at: string) => !bad.has(at);
+  const bad = new Set(flaws.filter((f) => !f.soft).map((f) => f.at)), ok = (at: string) => !bad.has(at);
   if (["headline", "payer", "pricing", "check"].some((k) => bad.has(k))) return null;
   const keep = <T,>(x: Record<string, T> | null | undefined, k: string) => Object.fromEntries(Object.entries(x ?? {}).filter(([cc]) => ok(`${k}.${cc}`)));
   return {
@@ -272,6 +274,7 @@ async function write(ctx: RunCtx, t: Target): Promise<{ brief: Brief; cut: strin
       if (!background && !reviews.some((r) => r.found) && /投放|买量|靠广告|打广告/.test(x)) say("没有评论提到广告，不能说是投放、买量来的");
       if (!background && !bait.length && x.includes("诱导")) say("没有扣费投诉集中的App，不能说诱导");
       if (["headline", "by", "newcomers"].includes(top) && LAX.test(x)) say("「没限制、不拒绝」说的如果是内容管控，不能写成卖点，移到 risks 里写清");
+      if (at === "headline" && SAME_START.test(x)) out.push({ at, soft: true, why: `几十个赛道的结论排成一列，都这样开头就看不出差别；去掉主语，直接从他们卖什么、怎么收钱写起：「${x}」` });
       if (risk ? x.indexOf("背景：") > 0 : x.includes("背景：")) say("「背景：」只能在 risks 里，而且单独成一条");
       if (at === "check" && /^(先|最该|最先|首先)/.test(x)) say("不要以「先弄清」「最该先」开头，直接写那件事");
       if (at === "caution" && [...x].length > 45) say("太长，30 字以内，只写一件事");
@@ -324,5 +327,5 @@ async function write(ctx: RunCtx, t: Target): Promise<{ brief: Brief; cut: strin
   const basis: Basis = { covered: fresh.map((a) => a.id), named: t.data.apps.filter((a) => a.usdSum > 0 && a.name.length >= 2 && brief.headline.includes(a.name)).map((a) => a.id) };
   const v = { version: BRIEF_VERSION, brief, basis, provider: ctx.provider, model: ctx.model ?? "默认", createdAt: new Date() };
   await ctx.db.insert(marketBriefs).values({ marketId: t.id, ...v }).onConflictDoUpdate({ target: marketBriefs.marketId, set: v });
-  return { brief, cut: flaws.map((f) => f.at) };
+  return { brief, cut: flaws.filter((f) => !f.soft).map((f) => f.at) };
 }

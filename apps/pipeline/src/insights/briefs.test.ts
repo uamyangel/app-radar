@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MarketApp, MarketData } from "@app-radar/shared/markets";
-import { BRIEF_VERSION, dated, foreign, gaps, needsBrief, textsOf, trim } from "./briefs.ts";
+import { BRIEF_VERSION, dated, foreign, gaps, needsBrief, SAME_START, textsOf, trim } from "./briefs.ts";
 
 const app = (id: number, usdSum = 5000) => ({ id, indie: true, usdSum } as MarketApp);
 const data = (ids: number[]) => ({ apps: ids.map((i) => app(i)), total: { usd: 1000, newUsd: 40 } } as unknown as MarketData);
@@ -40,6 +40,7 @@ test("改了两遍还不合格：选填的那一处去掉，必填的整篇不�
   const cut = trim(draft, ["by.jp", "caution", "source", "gap.0", "risks.1", "newcomers.2"].map((at) => ({ at, why: "" })))!;
   assert.deepEqual([cut.by, cut.caution, cut.source, cut.gap.map((g) => g.text), cut.risks, cut.newcomers.map((n) => n.id)], [{ us: "甲" }, null, null, ["闪退"], ["甲"], [1]]);
   for (const at of ["headline", "payer", "pricing", "check"]) assert.equal(trim(draft, [{ at, why: "" }]), null, at);
+  assert.deepEqual(trim(draft, [{ at: "headline", why: "", soft: true }]), trim(draft, []), "只是文风的毛病，不丢");
   assert.equal(textsOf({ ...draft, payerBy: {} } as never).length, 14);
 });
 
@@ -54,4 +55,9 @@ test("抱怨的证据：同一条评论只用一次，没有证据的去掉，�
     { text: "没有证据", quotes: [{ id: "a" }] },
   ], (q) => q);
   assert.deepEqual(xs.map((g) => [g.text, g.quotes.map((q) => q.id)]), [["扫不出旧卡", ["b", "c"]], ["认不准", ["a"]]]);
+});
+
+test("结论不以「几个新人」开头：首页排成一列会看不出差别", () => {
+  for (const x of ["几个新人卖的还是查重删照片那一套", "几个中国新人让卖货的人传一张商品图", "新人多靠拍照估转卖价收钱", "中国几个新人让装修业主付费", "国区几个新人靠连外网收钱", "都把几样安全小工具打包按周收费"]) assert.ok(SAME_START.test(x), x);
+  for (const x of ["椰子相机卖打开就拍的实时全妆", "Msats让手表自动记组", "把菜谱视频变成购物清单", "搜家人定位的人都很急，新App靠这份急收周费", "新手学吉他先买谱"]) assert.ok(!SAME_START.test(x), x);
 });
