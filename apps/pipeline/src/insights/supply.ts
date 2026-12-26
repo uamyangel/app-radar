@@ -61,7 +61,7 @@ export async function runSupply(ctx: RunCtx, opts: { maxSearches: number; market
   const known = new Map(have.map((h) => [key(h.id, h.cc), h]));
 
   // 1. 搜索词：任何一国还没有词的赛道
-  const need = targets.filter((t) => ctx.countries.some((cc) => !known.has(key(t.id, cc))));
+  const need = targets.filter((t) => ctx.cfg.countries.some((cc) => !known.has(key(t.id, cc))));
   const terms = new Map<number, Record<string, string[]>>();
   const batches: T[][] = [];
   for (let i = 0; i < need.length; i += TERMS_BATCH) batches.push(need.slice(i, i + TERMS_BATCH));
@@ -83,7 +83,7 @@ export async function runSupply(ctx: RunCtx, opts: { maxSearches: number; market
   const waiters: (() => void)[] = [];
   const slot = async () => { if (active >= Math.max(2, ctx.concurrency)) await new Promise<void>((r) => waiters.push(r)); active++; };
   const release = () => { active--; waiters.shift()?.(); };
-  const todo = targets.flatMap((t) => ctx.countries.map((cc) => ({ t, cc }))).filter(({ t, cc }) => !known.get(key(t.id, cc))?.fresh);
+  const todo = targets.flatMap((t) => ctx.cfg.countries.map((cc) => ({ t, cc }))).filter(({ t, cc }) => !known.get(key(t.id, cc))?.fresh);
   for (const [i, { t, cc }] of todo.entries()) {
     if (ctx.stopped) break;
     const ts = terms.get(t.id)?.[cc] ?? known.get(key(t.id, cc))?.terms ?? [];

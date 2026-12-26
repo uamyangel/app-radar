@@ -1,0 +1,29 @@
+name: setup
+description: 装好 pnpm、Node 和依赖；给了数据库连接串就先打码。用之前要先 checkout
+inputs:
+  database-url:
+    description: 要在日志里打码的数据库连接串
+    default: ""
+runs:
+  using: composite
+  steps:
+    # GitHub 只遮完整的 secret；连接报错时会打印 host:port 等片段，这里逐个打码
+    - name: mask db connection parts
+      if: inputs.database-url != ''
+      shell: bash
+      env:
+        DATABASE_URL: ${{ inputs.database-url }}
+      run: |
+        node -e '
+          const p = new URL(process.env.DATABASE_URL);
+          for (const v of [p.hostname, p.port, p.username, decodeURIComponent(p.password), p.host])
+            if (v) console.log("::add-mask::" + v);
+        '
+    # 第三方 action 锁定到 commit SHA（注释里是对应的版本）
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: 22
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash

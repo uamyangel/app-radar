@@ -6,19 +6,15 @@ charts: [free, paid, grossing]
 chart_limit: 100
 lookup_batch_size: 100
 reviews:
-  # 2026-12-11 起各榜都只取前 20（原来核心 50、次要 20）：机会卡片只用事件 App 和同场景 App 的评论，
-  # 网页接口能翻到全部历史、需要时随时能补；省下的限流额度给 store 阶段。机会相关的 App 和追踪名单不受名次限制，每天都抓
-  top_n_core: 20          # 总榜 + 核心 12 品类
-  top_n_secondary: 20     # 次要 8 品类
-  # 主来源是 apps.apple.com 网页接口（每页 20 条），RSS 大面积返回空数据，只作兜底（见 docs/m0-report.md）
-  max_pages_per_day: 20   # 每个 App 每天最多翻 20 页（400 条），遇到已入库的评论就停；头部 App 每天超过 100 条
-  backfill_pages: 8       # 首次进入范围时最多翻几页；比 max_pages_per_day 小时按后者算，所以现在是 20 页（400 条）
-  backfill_daily_cap: 200 # 每个国家每天最多回填 200 个 App（首日单国约 3 小时）
+  top_n: 20               # 每个榜前几名每天都抓；追踪名单不受名次限制
+  max_pages: 20           # 每页 20 条，遇到已入库的评论就停；第一次进入范围时翻满（400 条）
+  backfill_daily_cap: 200 # 每个国家每天最多回填 200 个 App
+  # 第一次进入范围时回填的品类，不含社交 6005、购物 6024、新闻 6009、娱乐 6016；平台、品牌、内容方的不回填。追踪名单和在赚钱的新人不受此限
+  backfill_genres: [6007, 6000, 6017, 6013, 6020, 6015, 6002, 6027, 6008, 6012, 6026, 6006, 6023, 6003, 6011, 6018]
+  long_tail_days: 7       # 其余在榜的 App 每 7 天抓一次
   web_min_interval_ms: 3000
-  rss_fallback: true
 # 追踪名单（2026-12-01，x-camera 竞品）：不管在不在榜、排第几，每天更新详情和评分、采集评论；
-# 首次进入时回填（和其他 App 一样翻 backfill_pages、max_pages_per_day 中较大的页数）。
-# 只写 lookup 实测上架的国家。进不进 AI 分析仍按 insights 的品类白名单和开发者名单判断
+# 首次进入时回填。只写 lookup 实测上架的国家
 # full_history: true 时首次回填不设页数上限，翻完全部历史评论（只在首次回填时生效；已回填过的要清掉 review_crawl_state.backfilled_at）
 watch:
   - { id: 6759357866, countries: [us] }          # Superpose
@@ -38,92 +34,28 @@ watch:
   - { id: 6828195283, countries: [cn, jp, us] }  # CueCam
   - { id: 6799760170, countries: [cn, jp, us] }  # Pralo
   - { id: 6763737180, countries: [cn, jp, us] }  # YoungPhoto
-  - { id: 6479338276, countries: [cn] }          # 可颂（社交 6005，开发者在 platform 名单：只采集，不进 AI 分析）
+  - { id: 6479338276, countries: [cn] }          # 可颂
   # 2026-12-08：照片清理。全部历史评论 us 约 1890、cn 约 3632、jp 约 34 条（最早到 2015-06 首发）
   - { id: 984305203, countries: [cn, jp, us], full_history: true, rival: false }  # Slidebox：只跟踪，不是 x-camera 的竞品
 http:
   requests_per_second: 1
   max_retries: 4
   timeout_ms: 30000
-llm:
-  provider: deepseek
-  model: "deepseek-flash"     # 2026-11-21 按官方文档核对：DeepSeek-V4.1-Flash；调用时关闭思考模式
-  daily_budget_cny: 10
-  usd_cny: 7.2
-  concurrency: 6
-  pricing:                    # 美元/百万 token，高峰价；高峰：周一至五 UTC 01–04、06–10 点
-    input_cache_hit: 0.006
-    input_cache_miss: 0.3
-    output: 1.2
-    offpeak_factor: 0.5
-  classify_batch_size: 40     # 每次调用归类多少条评论
-  summary_min_reviews: 10
+# 手工定的开发者类型，优先于 AI 判断的：platform、brand、content、major 都不算新人
+developers_file: config/developers.yaml
 insights:
-  # 第一层：品类白名单（按 App 自己的主品类判断）。排除：游戏(不采集)、社交 6005、购物 6024、新闻 6009、娱乐 6016
-  include_genres: [6007, 6000, 6017, 6013, 6020, 6015, 6002, 6027, 6008, 6012, 6026, 6006, 6023, 6003, 6011, 6018]
-  # 第二层：开发者名单（platform 只抽样找周边工具；brand、content 排除；major、normal 正常分析）
-  developers_file: config/developers.yaml
-  # 各订阅每一步的默认模型（写卡片除外，见 card_writer）。cursor 只用自家模型（Composer、Grok，额度充足；其他模型超额按量计费）。
-  # 2026-11-23 实测（6 个模型 × 两遍）：
-  #   提取 grok-4.7-low-fast：类型判断和 Sonnet 参照一致 80%（Composer 66%），70 秒/60 条
-  #   标场景、归并机会沿用当时归并需求的结果 cursor-grok-4.6-low-fast：两遍一致 89%（Composer 78%）；grok-4.7 质量相同但慢一倍
+  # cursor 只用自家模型（Composer、Grok，额度充足；其他模型超额按量计费）。2026-11-23 实测（6 个模型 × 两遍）：
+  #   判断开发者 grok-4.7-low-fast：和 Sonnet 参照一致 80%（Composer 66%）
+  #   归赛道、写名字说明 cursor-grok-4.6-low-fast：两遍一致 89%（Composer 78%）；grok-4.7 质量相同但慢一倍
   default_models:
-    cursor: { extract: grok-4.7-low-fast, scenes: cursor-grok-4.6-low-fast }
-  # 写机会卡片固定用的订阅和模型，不跟 --provider / auto.provider 走。2026-12-06 同一份输入对比：
-  #   grok-4.7-high-fast 每张 7–10 分钟，4 张里 2 张超过 10 分钟没写出来，写法压缩、有读错的数字
-  #   Claude Sonnet 每张约 30 秒，接近手写样卡；按 API 价折算每张约 0.06 美元，从 Claude 订阅额度里出
-  card_writer: { provider: claude, model: sonnet }
-  # 你自己：不做的领域在赛道页灰显、不进通知（赛道的 kind = developer、religion）；这两行给旧机会卡片的写作步骤用
-  owner:
-    no_go: ["面向开发者的工具（赛道卷、变化快、用户动手能力强）", "宗教（不懂）"]
-    project: "x-camera：帮普通人拍好照片的相机，实时构图和姿势指导，还没上线（竞品见 watch）"
+    cursor: { devs: grok-4.7-low-fast, label: cursor-grok-4.6-low-fast }
+  # 写简报、核对开发者、复查归类固定用的，不跟 auto.provider 走。2026-12-06 同一份输入对比：
+  #   grok-4.7-high-fast 每篇 7–10 分钟，常常写不完，有读错的数字；Claude Sonnet 约 30 秒，从 Claude 订阅额度里出
+  writer: { provider: claude, model: sonnet }
   # 每周摘要（周一榜单采完后生成，不调 AI）：本机通知；设了环境变量 DIGEST_EMAIL 时再用本机 Claude Code 的 Gmail 连接器发给这个地址
   digest: { site_url: "https://app-radar-ers.pages.dev" }
   # 定时自动运行（scripts/insights-agent.sh install 安装；开机、醒来、每 30 分钟检查一次，有待办才跑）
   auto: { provider: cursor, max_calls: 800, concurrency: 4, min_battery: 40 }
-  long_tail_rotation_days: 7   # 榜单靠后的 App 每 7 天采一次评论
-  signals:
-    stale_days: 365            # 一年没更新算陈旧
-    stale_max_rank: 50
-    paid_niche_max_ratings: 10000  # 付费利基：畅销榜前 50 且评分数 < 1 万（用户少但在赚钱）
-    paid_niche_max_rank: 50
-    rising_max_ratings: 20000
-    rising_rank_delta: 20
-    rising_max_rank: 50
-    new_release_days: 90       # 首发 90 天内
-    new_release_max_rank: 50
-    weak_min_reviews: 15
-    weak_below_median: 1.0     # 文字评论均分比同品类中位数低 1 分以上
-    decline_min_reviews: 8
-    decline_drop: 0.7          # 近 30 天均分比 31–90 天前低 0.7 以上
-    keep_days: 120
-  pipeline:
-    window_days: 90
-    extract_batch: 60
-    # 4–5 星评论里提了需求的也分析（英、中、日常见说法）
-    request_pattern: "wish|please add|would (be|love)|hope (you|they)|need(s)? (a|an|to)|missing|if only|feature request|希望|建议|能不能|能否|要是|就好了|期待|ほしい|欲しい|してほしい|追加して|できたら|いいのに|要望"
-  # 机会事件（docs/opportunity-method.md）。两类事件各自独立筛选，同一个 App 可以同时触发两类
-  events:
-    check_days: [30, 90]
-    # 起量：现在在涨，而且在赚钱。按近 7 天日均评分增速排，不按上架以来的平均（平均会漏掉正在加速的 App，如 Doka 相机）
-    rising:
-      min_age_days: 14          # 上架太短的不看（继承旧版评分的重新上架、首发冲量）
-      max_age_days: 730
-      min_ratings: 300          # 评分太少时增速是噪声
-      min_grossing_days: 5      # 近 7 天至少几天在本品类畅销榜前 100：先看钱在哪里
-      top_per_country: 30
-      held_ratio: 0.5           # 复核：触发以来日均增速 ≥ 触发时近 7 天日均增速 × 0.5，算还在涨
-    # 付费新品：刚上架、评分还很少，但已经稳定占住品类付费榜或畅销榜前列的小产品（多为个人开发者）
-    paid_new:
-      min_age_days: 7
-      max_age_days: 120
-      max_ratings: 300          # 评分多的归「起量」
-      paid_top: 10              # 本品类付费榜前几
-      grossing_top: 50          # 或本品类畅销榜前几
-      min_days: 5               # 近 7 天至少几天在上面任一位置
-      top_per_country: 25
-      held_paid_top: 25         # 复核：还在本品类付费榜前 25 或畅销榜前 100，算站住了
-      held_grossing_top: 100
 flags:
   low_rating_threshold: 4.0
   low_rating_max_rank: 30

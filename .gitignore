@@ -5,7 +5,5 @@ dist/
 !.env.example
 .wrangler/
 .dev.vars
-scripts/m0-output/
 *.log
 .DS_Store
-probe-out/

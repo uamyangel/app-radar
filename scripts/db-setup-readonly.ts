@@ -1,5 +1,5 @@
 /**
- * 创建前端 API 用的只读账号（SPEC 第 10 节：前端账号只授予只读权限，和采集账号分开）。
+ * 创建网站用的只读账号，和采集用的分开。
  *
  * 用法：DATABASE_URL=<管理员连接串> pnpm tsx scripts/db-setup-readonly.ts
  * 效果：创建或重置角色 app_radar_ro（随机密码），授予 public 下所有表的 SELECT，

@@ -63,7 +63,7 @@ export const onRequestGet = api(Q, async (q, db): Promise<WatchResp> => {
       from app_versions v
       where v.country = ${q.country} and v.app_id = any(${ids}) and v.version_date > now() - make_interval(days => ${FEED_DAYS})
       union all
-      select 'review', r.app_id::float8, ${iso(sql`r.reviewed_at`)}, r.app_version, r.content, r.rating::int, r.title, r.lang
+      select 'review', r.app_id::float8, ${iso(sql`r.reviewed_at`)}, null, r.content, r.rating::int, r.title, r.lang
       from reviews r
       where r.country = ${q.country} and r.app_id = any(${ids}) and r.reviewed_at > now() - make_interval(days => ${FEED_DAYS})
     ) x order by at desc limit 300`);

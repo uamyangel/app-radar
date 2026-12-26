@@ -2,12 +2,12 @@
  * 竞品提醒（不调 AI）：追踪名单里的 App 出现下面几件事，发一条本机通知，同一件事只发一次（alerts_sent）
  *   冲进品类付费榜或畅销榜前 10（昨天还不在前 10）
  *   新版本的更新说明提到收费方式或付费页，或者涉及实时构图、取景、姿势指导（你的产品的核心功能）
- *   下载价或内购价变了（怎样才算变，见 digest.ts 的 priceMoves）；同一天几国一起改的合成一条
+ *   下载价或内购价变了（怎样才算变，见 changes.ts 的 priceMoves）；同一天几国一起改的合成一条
  *   关注的赛道、竞品最集中的赛道里，有新人第一次冲进畅销榜，每月约 2000 美元以上
  * 每周摘要之外，只有这些会打扰你。
  */
 import { COUNTRIES, type Country } from "@app-radar/shared";
-import { coreFeature, coreSnippet, modelSnippet, notesKind, priceMoves } from "@app-radar/shared/digest";
+import { coreFeature, coreSnippet, modelSnippet, notesKind, priceMoves } from "@app-radar/shared/changes";
 import { EARN, shortName, usdText } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { notify } from "./auto.ts";

@@ -32,10 +32,15 @@ export const onRequestGet = api(Q, async (q, db): Promise<ChartsResp> => {
            h.worst "worst7d",
            k.id::float8 "marketId", k.name market, nullif(mo.usd, 0) usd,
            coalesce(x.about, a.subtitle, nullif(left(regexp_replace(split_part(btrim(a.description), chr(10), 1), '[[:space:]]+', ' ', 'g'), 90), '')) snippet,
-           (select sig.tags from app_signals sig where sig.app_id = r.app_id and sig.country = ${q.country} and sig.snapshot_date = ${date} and sig.in_scope) "signalTags"
+           -- 名次没动只对还有上升空间的才说明问题：已经在前 10 的，涨评分名次也动不了
+           (r.rank > 10 and coalesce(rt.rating_count - ry.rating_count > greatest(500, ry.rating_count * 0.05), false) and coalesce((select array_position(app_ids, r.app_id) from prev) - r.rank, 0) < 10)
+             or exists (select 1 from reviews v where v.app_id = r.app_id and v.country = ${q.country} and v.rating = 5 and v.reviewed_at > ${date}::date - 7 and v.reviewed_at < ${date}::date + 1 and char_length(btrim(v.content)) >= 20
+                        group by lower(btrim(v.content)) having count(*) >= 3) fishy
     from ranked r
     left join apps a on a.app_id = r.app_id and a.country = ${q.country}
     left join hist h on h.app_id = r.app_id
+    left join app_rating_daily rt on rt.app_id = r.app_id and rt.country = ${q.country} and rt.snapshot_date = ${date}
+    left join app_rating_daily ry on ry.app_id = r.app_id and ry.country = ${q.country} and ry.snapshot_date = ${date}::date - 1
     left join app_money mo on mo.app_id = r.app_id and mo.country = ${q.country}
     left join app_markets x on x.app_id = r.app_id left join markets k on k.id = x.market_id and k.kind not in ('company', 'other')
     order by r.rank`);

@@ -13,10 +13,12 @@ export type Ctx = {
   genres: number[];
   charts: ChartType[];
   dryRun: boolean;
+  resume: boolean; // 只补今天还没采完的
   deadline: number; // 时间戳，超过后各阶段尽快收尾
-  allowPeak: boolean; // 允许在 DeepSeek 高峰时段调用（价格翻倍），默认不允许
   ids: number[] | null; // 只处理这几个 App（store 和 reviews 阶段），补抓用
-  limit: number | null; // 调试用：每个阶段最多处理 N 个单位（评论阶段=App，归类=批，摘要=App，简报=品类）
+  limit: number | null; // 调试用：store 和 reviews 阶段最多处理几个 App
+  /** 这次跑的是全部品类、全部榜单，没有限制个数：只有这样的才算把今天的采完了 */
+  full: boolean;
   current?: Job; // 正在运行的阶段，异常退出时由 CLI 标记为 failed
   /** dry-run 下前一阶段的结果放在内存里传给下一阶段 */
   mem: {
@@ -53,12 +55,6 @@ export class Job {
     return this;
   }
 
-  /** 运行中途把当前统计写进 job_runs（LLM 预算要读到并行任务已花的钱） */
-  async flush() {
-    if (!this.ctx.db || this.id === null) return;
-    await this.ctx.db.update(jobRuns).set({ stats: this.stats }).where(eq(jobRuns.id, this.id));
-  }
-
   error(msg: string) {
     this.errorCount++;
     if (this.errors.length < 200) this.errors.push({ at: new Date().toISOString(), msg });
@@ -75,6 +71,7 @@ export class Job {
     }
     const seconds = Math.round((Date.now() - this.started.getTime()) / 1000);
     this.stats = {
+      date: this.ctx.date, countries: this.ctx.countries, full: this.ctx.full,
       ...this.stats,
       seconds,
       http: { requests: h.requests - b.requests, ok: h.ok - b.ok, failed: h.failed - b.failed, retries: h.retries - b.retries, byStatus },

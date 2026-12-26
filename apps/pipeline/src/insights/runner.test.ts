@@ -9,7 +9,7 @@ import { ask, makeCtx, recordStep, stepStatus, tryAsk } from "./runner.ts";
 
 // 格式不对的原文会存下来：测试的别混进真的日志目录
 process.env.INSIGHTS_BAD_DIR = mkdtempSync(join(tmpdir(), "bad-"));
-const ctx = () => makeCtx({ cfg: {} as never, db: {} as never, provider: "claude", model: undefined, countries: [], genres: null, maxCalls: 100, concurrency: 1 });
+const ctx = () => makeCtx({ cfg: {} as never, db: {} as never, provider: "claude", model: undefined, maxCalls: 100, concurrency: 1 });
 const Out = z.object({ ok: z.boolean() });
 const says = (f: () => string) => (async () => ({ text: f(), costUsd: 0 })) as unknown as typeof complete;
 const fails = (msg: string) => says(() => { throw classify(msg); });
@@ -92,7 +92,7 @@ test("订阅停用了，不调 AI 的步骤照样记 ok：不然一直算有待�
   const rows: { stage: string; status: string }[] = [], c = ctx();
   c.db = { insert: () => ({ values: async (x: never) => { rows.push(x); } }) } as never;
   await ask(c, Out, "", "", 1, fails("usage limit reached"));
-  await recordStep(c, "events", new Date(), {}, "ok");
+  await recordStep(c, "money", new Date(), {}, "ok");
   await recordStep(c, "label", new Date(), {});
-  assert.deepEqual(rows.map((r) => [r.stage, r.status]), [["insights:events", "ok"], ["insights:label", "partial"]]);
+  assert.deepEqual(rows.map((r) => [r.stage, r.status]), [["insights:money", "ok"], ["insights:label", "partial"]]);
 });

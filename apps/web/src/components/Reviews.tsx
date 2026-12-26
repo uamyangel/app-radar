@@ -68,7 +68,6 @@ export function Reviews({ appId, country, counts }: Props) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-3">
               <span className="text-ink">{starText(r.rating)}</span>
               <span className="tabular">{r.reviewedAt.slice(0, 10)}</span>
-              {r.appVersion && <span className="tabular">{r.appVersion}版</span>}
               <span className="ml-auto"><ReviewStar reviewId={r.reviewId} /></span>
             </div>
             <div lang={langOf(r.lang)} className="mt-1 max-w-3xl">

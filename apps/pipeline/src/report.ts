@@ -1,7 +1,7 @@
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
 
-/** 各表行数和体积、最近 job_runs、当天评论来源分布 */
+/** 各表行数和体积、最近的 job_runs、各国评论数 */
 export async function report(db: Db) {
   const tables = await db.execute<{ table: string; rows: string; size: string; bytes: string }>(sql`
     select c.relname as table, c.reltuples::bigint::text as rows,
@@ -32,12 +32,10 @@ export async function report(db: Db) {
   console.log("\n最近任务：");
   for (const j of [...jobs].reverse()) console.log(`#${j.id} ${j.stage} ${j.status} ${j.seconds ?? "-"}s ${JSON.stringify(j.stats)}`);
 
-  const src = await db.execute<{ country: string; source: string; n: string; apps: string; lang: string }>(sql`
-    select country, source, count(*)::text n, count(distinct app_id)::text apps,
-           string_agg(distinct lang, ',') lang
-    from reviews group by 1, 2 order by 1, 2`);
+  const src = await db.execute<{ country: string; n: string; apps: string }>(sql`
+    select country, count(*)::text n, count(distinct app_id)::text apps from reviews group by 1 order by 1`);
   if (src.length) {
     console.log("\n评论分布：");
-    for (const r of src) console.log(`${r.country} ${r.source}: ${r.n} 条，${r.apps} 个 App，语言 ${r.lang}`);
+    for (const r of src) console.log(`${r.country}：${r.n} 条，${r.apps} 个 App`);
   }
 }

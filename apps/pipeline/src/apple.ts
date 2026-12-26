@@ -9,7 +9,6 @@ import type { ChartType, Country } from "@app-radar/shared";
 const parseJson = (text: string): unknown =>
   JSON.parse(text, (_k, v) => (typeof v === "string" && v.includes("\u0000") ? v.replaceAll("\u0000", "") : v));
 
-const label = z.object({ label: z.string() });
 /** RSS 的 entry 在只有一条时是对象，多条时是数组 */
 const oneOrMany = <T extends z.ZodTypeAny>(s: T) =>
   z.union([z.array(s), s]).optional().transform((x) => (x === undefined ? [] : Array.isArray(x) ? x : [x]));
@@ -119,46 +118,13 @@ export function parseLookup(text: string): { apps: AppInfo[]; invalid: number } 
   return { apps, invalid };
 }
 
-// ---------- 评论 ----------
+// ---------- 评论和商店页 ----------
 export type ReviewItem = {
   reviewId: string; rating: number; title: string | null; content: string; author: string | null;
-  appVersion: string | null; voteSum: number | null; voteCount: number | null; reviewedAt: Date;
+  reviewedAt: Date;
 };
 
-export const rssReviewsUrl = (cc: Country, appId: number, page: number) =>
-  `https://itunes.apple.com/${cc}/rss/customerreviews/page=${page}/id=${appId}/sortby=mostrecent/json`;
-
-const RssReview = z.object({
-  id: label,
-  "im:rating": label,
-  title: label.optional(),
-  content: label,
-  author: z.object({ name: label }).optional(),
-  "im:version": label.optional(),
-  "im:voteSum": label.optional(),
-  "im:voteCount": label.optional(),
-  updated: label,
-});
-const RssReviewFeed = z.object({ feed: z.object({ entry: oneOrMany(z.unknown()) }) });
-const int = (s?: { label: string }) => (s && /^-?\d+$/.test(s.label) ? Number(s.label) : null);
-
-/** 没有 im:rating 的条目（可能是 App 自身信息）直接跳过 */
-export function parseRssReviews(text: string): ReviewItem[] {
-  const out: ReviewItem[] = [];
-  for (const raw of RssReviewFeed.parse(parseJson(text)).feed.entry) {
-    const r = RssReview.safeParse(raw);
-    if (!r.success) continue;
-    const e = r.data;
-    out.push({
-      reviewId: e.id.label, rating: Number(e["im:rating"].label), title: e.title?.label || null,
-      content: e.content.label, author: e.author?.name.label || null, appVersion: e["im:version"]?.label || null,
-      voteSum: int(e["im:voteSum"]), voteCount: int(e["im:voteCount"]), reviewedAt: new Date(e.updated.label),
-    });
-  }
-  return out;
-}
-
-/** apps.apple.com 网页版走的代理接口：无需 token，每页最多 20 条，限流严格 */
+/** apps.apple.com 网页版走的代理接口：无需 token，每页最多 20 条，限流严格。旧的评论 RSS 大面积返回空数据，不用（docs/apple-endpoints.md） */
 export const WEB_LANG: Record<Country, string> = { us: "en-US", cn: "zh-Hans-CN", jp: "ja-JP" };
 export const webReviewsUrl = (cc: Country, appId: number, offset: number) =>
   `https://apps.apple.com/api/apps/v1/catalog/${cc}/apps/${appId}/reviews?l=${WEB_LANG[cc]}&sort=recent&limit=20&offset=${offset}&platform=web&additionalPlatforms=appletv,ipad,iphone,mac`;
@@ -184,8 +150,7 @@ export function parseWebReviews(text: string): { items: ReviewItem[]; hasNext: b
     hasNext: Boolean(d.next),
     items: d.data.map((x) => ({
       reviewId: x.id, rating: x.attributes.rating, title: x.attributes.title || null, content: x.attributes.review,
-      author: x.attributes.userName || null, appVersion: null, voteSum: null, voteCount: null,
-      reviewedAt: new Date(x.attributes.date),
+      author: x.attributes.userName || null, reviewedAt: new Date(x.attributes.date),
     })),
   };
 }

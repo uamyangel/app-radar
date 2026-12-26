@@ -85,46 +85,40 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
 /** 查供给、写简报各管前多少个赛道 */
 export const SUPPLY_TOP = 150, BRIEFS_TOP = 100;
 
+/** 采到了新的一天（App 详情、评论各算一次），收入或赛道还停在旧的 */
+export async function newData(db: Db): Promise<boolean> {
+  const [x] = await db.execute<{ stale: boolean }>(sql`
+    select coalesce(least(max(finished_at) filter (where stage = 'insights:money' and status = 'ok'), max(finished_at) filter (where stage = 'insights:markets' and status = 'ok')) < max(finished_at) filter (where stage in ('apps', 'reviews') and status in ('ok', 'partial')), true) stale from job_runs`);
+  return x?.stale ?? true;
+}
+
 /**
  * 有没有待办。每一项都数真正没做的事，不拿「上次什么时候跑过」猜：
  * 2026-12-24 的教训是云端每次重算赛道，本机都以为简报要改，整套步骤白跑一遍。
- * stale 是采到了新的一天，收入、事件还停在旧的；briefs 是重算赛道时按最新数字算出来要写的（noteBriefsDue）。
+ * briefs 是重算赛道时按最新数字算出来要写的（noteBriefsDue）。
  */
 export async function pendingWork(db: Db, cfg: Config) {
   const countries = `{${(cfg.countries as string[]).join(",")}}`;
-  const [x] = await db.execute<{ stale: boolean; unlabeled: number; undescribed: number; supply: number; briefs: number; checks: number }>(sql`
-    with last as (select max(finished_at) filter (where stage = 'insights:money' and status = 'ok') money_at,
-                         max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
-                         max(finished_at) filter (where stage = 'insights:checks' and status = 'ok') checks_at,
-                         max(finished_at) filter (where stage = 'insights:trends' and status = 'ok') trends_at,
-                         max(finished_at) filter (where stage = 'apps' and status in ('ok', 'partial')) apps_at from job_runs)
-    select coalesce(least(last.money_at, last.events_at, last.checks_at, last.trends_at) < last.apps_at, true) stale, -- 断在哪一步都要补上
-           (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
+  const [x] = await db.execute<{ unlabeled: number; undescribed: number; supply: number; briefs: number }>(sql`
+    select (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
            (select count(*) from (${undescribed}) u)::int undescribed,
            (select count(*) from (${supplyTargets(SUPPLY_TOP)}) t where exists (select 1 from unnest(${countries}::text[]) cc(cc)
               where not exists (select 1 from market_supply p where p.market_id = t.id and p.country = cc.cc and p.checked_on > current_date - ${REFRESH_DAYS}::int)))::int supply,
-           coalesce((select case when value->>'version' = ${BRIEF_VERSION} then jsonb_array_length(value->'ids') end from insight_cache where key = ${BRIEFS_DUE}), 1)::int briefs,
-           (select count(*) from opportunity_events ev, unnest(${`{${cfg.insights.events.check_days.join(",")}}`}::int[]) n
-             where ev.detected_on <= (select max(snapshot_date) from app_rating_daily) - n and not ev.checks ? n::text)::int checks
-    from last`);
-  const w = x ?? { stale: true, unlabeled: 0, undescribed: 0, supply: 0, briefs: 0, checks: 0 };
-  const weekly = (await weeklyDue(db)) !== null;
-  return { ...w, weekly };
+           coalesce((select case when value->>'version' = ${BRIEF_VERSION} then jsonb_array_length(value->'ids') end from insight_cache where key = ${BRIEFS_DUE}), 1)::int briefs`);
+  return { stale: await newData(db), ...(x ?? { unlabeled: 0, undescribed: 0, supply: 0, briefs: 0 }), weekly: (await weeklyDue(db)) !== null };
 }
 export type Pending = Awaited<ReturnType<typeof pendingWork>>;
 
 /** 这次跑哪些步骤；没有要做的是空。claude 用不了时，只剩它才能做的活不算待办，免得每 30 分钟白跑一遍 */
 export function stepsFor(w: Pending, claude: boolean): string[] {
   const briefs = claude && w.briefs > 0;
-  if (!w.stale && !w.unlabeled && !w.undescribed && !w.supply && !briefs && !w.checks && !w.weekly) return [];
+  if (!w.stale && !w.unlabeled && !w.undescribed && !w.supply && !briefs && !w.weekly) return [];
   const data = w.stale || w.unlabeled > 0 || w.undescribed > 0;
   return [
     // 归类或数据变了，收入和赛道才要重算
     ...(data ? ["devs", "label", "money", "makers", "presence", "describe", "markets"] : []),
     ...(data || w.supply ? ["supply", "refile"] : []),
     ...(data || briefs ? ["briefs"] : []),
-    // 事件和复核只看榜单和评分，没有新的一天就不会变；三步合计 10 分钟
-    ...(w.stale || w.checks ? ["events", "checks", "trends"] : []),
     "weekly", "health",
   ];
 }

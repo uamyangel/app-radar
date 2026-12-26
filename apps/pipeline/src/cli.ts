@@ -1,34 +1,24 @@
 /**
- * 用法：
- *   pnpm pipeline run [--stage charts|apps|store|reviews|signals|classify|summaries|briefs|collect|ai|daily] [--country us,jp] [--genre 0,6007]
- *                     [--chart free] [--dry-run] [--max-minutes 330] [--limit N] [--ids 1,2] [--allow-peak] [--skip-if-done]
- *   --skip-if-done：这些国家今天（北京时间）已经采完（signals 已写入）就直接退出。给一天触发多次的定时任务用
+ * 采集（不调 AI）。用法：
+ *   pnpm pipeline run [--stage charts|apps|store|reviews，逗号分隔，默认全部] [--country us,jp] [--genre 0,6007] [--chart free]
+ *                     [--dry-run] [--max-minutes 330] [--limit N] [--ids 1,2] [--resume]
+ *   --resume：只补今天（北京时间）还没采完的，都采完了就直接退出。给一天触发多次的定时任务用
  *   pnpm pipeline report      打印各表行数、体积和最近的 job_runs
  */
 import { parseArgs } from "node:util";
-import { and, eq, inArray, sql } from "@app-radar/shared/orm";
-import { appSignals, CHART_TYPES, COUNTRY_CODES, todayInTz, type ChartType, type Country } from "@app-radar/shared";
+import { CHART_TYPES, todayInTz, type ChartType, type Country } from "@app-radar/shared";
 import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";
 import type { Ctx } from "./context.ts";
 import { HttpClient } from "./http.ts";
+import { STAGES, unfinished, type Stage } from "./plan.ts";
 import { runApps } from "./stages/apps.ts";
 import { runCharts } from "./stages/charts.ts";
 import { runReviews } from "./stages/reviews.ts";
-import { runClassify } from "./stages/classify.ts";
-import { runSummaries } from "./stages/summaries.ts";
-import { runBriefs } from "./stages/briefs.ts";
-import { runSignals } from "./stages/signals.ts";
 import { runStore } from "./stages/store.ts";
 import { report } from "./report.ts";
 
-const STAGES = { charts: runCharts, apps: runApps, store: runStore, reviews: runReviews, classify: runClassify, summaries: runSummaries, briefs: runBriefs, signals: runSignals } as const;
-type Stage = keyof typeof STAGES;
-// 采集（不花钱，凌晨跑）和 AI 处理（花钱，放在 DeepSeek 非高峰时段跑）分成两组
-// store 在 reviews 之前：它只有一两百个请求，评论阶段超时也不会挤掉它
-const COLLECT: Stage[] = ["charts", "apps", "store", "reviews", "signals"];
-// 摘要和简报每天都跑：本周已生成的会跳过，所以实际是周一生成，预算不够时后面几天补完
-const AI: Stage[] = ["classify", "summaries", "briefs"];
+const RUN = { charts: runCharts, apps: runApps, store: runStore, reviews: runReviews };
 
 function list<T extends string | number>(raw: string | undefined, all: readonly T[], parse: (s: string) => T, name: string): T[] {
   if (!raw) return [...all];
@@ -42,7 +32,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      stage: { type: "string", default: "daily" },
+      stage: { type: "string" },
       country: { type: "string" },
       genre: { type: "string" },
       chart: { type: "string" },
@@ -50,8 +40,7 @@ async function main() {
       "max-minutes": { type: "string", default: "330" },
       limit: { type: "string" },
       ids: { type: "string" },
-      "allow-peak": { type: "boolean", default: false },
-      "skip-if-done": { type: "boolean", default: false },
+      resume: { type: "boolean", default: false },
       config: { type: "string", default: "config.yaml" },
     },
   });
@@ -67,12 +56,9 @@ async function main() {
     return;
   }
   if (cmd !== "run") throw new Error(`未知命令 ${cmd}`);
-
-  const stages: Stage[] =
-    values.stage === "daily" ? [...COLLECT, ...AI] : values.stage === "collect" ? COLLECT : values.stage === "ai" ? AI : [values.stage as Stage];
-  for (const st of stages) if (!(st in STAGES)) throw new Error(`未知阶段 ${st}（可选：${Object.keys(STAGES).join(",")},collect,ai,daily）`);
   if (!dryRun && !url) throw new Error("缺少环境变量 DATABASE_URL（或使用 --dry-run）");
 
+  let stages = list(values.stage, STAGES, (s) => s as Stage, "stage");
   const conn = !dryRun && url ? createDb(url) : null;
   const ctx: Ctx = {
     cfg,
@@ -83,33 +69,28 @@ async function main() {
       timeoutMs: cfg.http.timeout_ms,
     }),
     date: todayInTz(),
-    countries: list(values.country, cfg.countries as Country[], (s) => s as Country, "country").filter((c) => COUNTRY_CODES.includes(c)),
+    countries: list(values.country, cfg.countries as Country[], (s) => s as Country, "country"),
     genres: list(values.genre, cfg.genres, Number, "genre"),
     charts: list(values.chart, cfg.charts as ChartType[], (s) => s as ChartType, "chart").filter((c) => CHART_TYPES.includes(c)),
     dryRun,
+    resume: values.resume,
     deadline: Date.now() + Number(values["max-minutes"]) * 60_000,
     limit: values.limit ? Number(values.limit) : null,
     ids: values.ids ? values.ids.split(",").map(Number) : null,
-    allowPeak: values["allow-peak"],
+    full: !values.genre && !values.chart && !values.limit && !values.ids,
     mem: {},
   };
 
-  // signals 是采集的最后一步，前面阶段失败也会跑，有它就说明今天这一轮跑完了
-  if (values["skip-if-done"] && ctx.db) {
-    const [r] = await ctx.db.select({ n: sql<number>`count(distinct ${appSignals.country})::int` }).from(appSignals)
-      .where(and(eq(appSignals.snapshotDate, ctx.date), inArray(appSignals.country, ctx.countries)));
-    if ((r?.n ?? 0) >= ctx.countries.length) {
-      console.log(`${ctx.date} ${ctx.countries.join(",")} 已经采完，这次跳过`);
-      await conn?.client.end();
-      return;
-    }
-  }
-
   let failed = false;
   try {
+    if (ctx.resume && ctx.db) {
+      const left = await unfinished(ctx);
+      stages = stages.filter((s) => left.includes(s));
+      console.log(`${ctx.date} ${ctx.countries.join(",")} ${stages.length ? `还差 ${stages.join("、")}` : "已经采完，这次跳过"}`);
+    }
     for (const st of stages) {
       try {
-        const status = await STAGES[st](ctx);
+        const status = await RUN[st](ctx);
         if (status === "failed") failed = true;
       } catch (e) {
         // 阶段内部没兜住的异常：记进 job_runs 并标记失败，继续跑后面的阶段（各阶段相互独立、幂等）

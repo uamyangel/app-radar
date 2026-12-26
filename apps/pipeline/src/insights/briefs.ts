@@ -13,7 +13,7 @@ import { baits, EARN, type Brief, type Cc, type MarketApp, type MarketData } fro
 import { priceLine, type IapItem } from "@app-radar/shared/price";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
-import { unknownNumbers } from "./opps.ts";
+import { unknownNumbers } from "./numbers.ts";
 import { log, recordStep, tryAsk, type RunCtx } from "./runner.ts";
 
 export const BRIEF_VERSION = "market-brief-v8";

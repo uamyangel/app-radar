@@ -23,7 +23,8 @@ export type ChartRow = {
   snippet: string | null; // 副标题，没有就用描述的第一句
   /** 所属赛道和这个国家估算的月收入 */
   marketId: number | null; market: string | null; usd: number | null;
-  signalTags: string[] | null; // 市场信号标签（陈旧在榜、付费利基…），只对白名单内的 App
+  /** 疑似刷分：评分数单日暴涨但名次没动，或 7 天内有好几条一模一样的五星长评 */
+  fishy: boolean;
 };
 export type ChartsResp = { date: string | null; historyDays: number; rows: ChartRow[] };
 
@@ -40,7 +41,7 @@ export type AppResp = {
     ratingAvg: number | null; ratingCount: number | null; version: string | null;
     releaseDate: string | null; versionDate: string | null; releaseNotes: string | null; description: string | null;
     iconUrl: string | null; storeUrl: string | null; firstSeen: string; screenshotUrls: string[] | null;
-    /** 商店页才有：副标题、App 内购买项目（只抓机会相关的 App 和追踪名单） */
+    /** 商店页才有：副标题、App 内购买项目 */
     subtitle: string | null; iap: Iap[] | null; storeCheckedOn: string | null;
   };
   /** 每个国家估算的月收入；series 是最近 35 天，每天一个数，-1 是那天没采到；seen 是那天在不在榜 */
@@ -61,33 +62,14 @@ export type RanksResp = {
 
 export type Review = {
   reviewId: string; rating: number; title: string | null; content: string; author: string | null;
-  appVersion: string | null; reviewedAt: string; lang: string | null;
+  reviewedAt: string; lang: string | null;
 };
 export type ReviewsResp = { reviews: Review[]; hasMore: boolean };
 
 export type SearchResp = { markets: { id: number; name: string; usd: number }[]; apps: { id: number; cc: string; name: string; developer: string | null; about: string | null; icon: string | null; usd: number | null }[] };
 
-/** 你对一张卡片的标注 */
-export type Feedback = { verdict: "up" | "down"; note: string | null; updatedAt: string };
-
-// ───────── 机会（docs/opportunity-method.md）─────────
-/** follow 值得看 / watch 观察 / skip 噪声 */
-export type OppCard = {
-  verdict: "follow" | "watch" | "skip"; title: string; verdict_reason: string;
-  showcase: number[]; incumbent: number | null;
-  money: string; why_now: string[]; complaints: string; incumbent_note: string; risks: string; next: string;
-  quote_ids: string[];
-};
 /** 商店页的内购项目 */
 export type Iap = { name: string; price: number; priceText: string };
-export type OppQuote = { id: string; appId: number; app: string | null; stars: number; date: string; text: string; textZh: string | null };
-export type OppRow = {
-  id: number; name: string; day: string; card: OppCard; feedback: Feedback | null;
-  apps: { id: number; country: string; name: string; icon: string | null; shots: string[] }[];
-  quotes: OppQuote[]; market: { id: number; name: string } | null;
-};
-export type OppsResp = { rows: OppRow[] };
-
 // ───────── 收藏的 App ─────────
 export type Favorite = { country: string; note: string | null; createdAt: string };
 export type FavoriteResp = { favorite: Favorite | null };
@@ -165,7 +147,7 @@ export type MarketResp = {
   data: MarketData; tried: Tried; supply: Partial<Record<Cc, Supply & { checkedOn: string }>>;
   players: MarketPlayer[];
   brief: Brief | null; briefAt: string | null; quotes: MarketQuote[];
-  mark: MarketMark; rival: boolean; opps: { id: number; title: string; /** 写卡片那天 */ date: string }[];
+  mark: MarketMark; rival: boolean;
   next: { id: number; name: string } | null;
   /** 你跟踪的竞品里，在这个赛道、但畅销榜和下载榜上都没见过的 */
   unseen: { id: number; cc: Cc; name: string; icon: string | null; about: string | null; released: string | null; ratings: number }[];

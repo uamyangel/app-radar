@@ -3,7 +3,6 @@
  * 商店里的全名堆满关键词，各国副标题又是各国语言，列表里既认不出是谁、也看不出做什么。这里统一成一个品牌名加一句中文。
  * 复查：归类时看的是几百个赛道的目录，这里只看一个赛道的界定，问它是不是真的属于；不属于的带着这个结论重归一次（只重归一次）。
  */
-import { appMarkets } from "@app-radar/shared";
 import { shortName } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";

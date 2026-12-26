@@ -63,7 +63,7 @@ export async function runWeekly(ctx: RunCtx, opts: { force?: boolean; siteUrl: s
   if (!week) return null;
   const w = await buildWeekly(ctx);
   if (!w) return null;
-  const lead = leadOf(w), v = { lead, stats: w, provider: "none", model: "none", createdAt: started, rivals: null, topNotes: null };
+  const lead = leadOf(w), v = { lead, stats: w, provider: "none", model: "none", createdAt: started };
   await ctx.db.insert(digests).values({ weekStart: week, ...v }).onConflictDoUpdate({ target: digests.weekStart, set: v });
   notify(`本周：${lead}`.slice(0, 180));
   await ctx.db.execute(sql`update digests set notified_at = now() where week_start = ${week}::date`);

@@ -1,4 +1,4 @@
-import type { MarketRow, MarketsResp, MetaResp, Newcomer, NewcomersResp, OppsResp } from "../../functions/_lib/types.ts";
+import type { MarketRow, MarketsResp, MetaResp, Newcomer, NewcomersResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { Seg } from "../components/FilterBar.tsx";
 import type { Filters } from "../lib/filters.ts";
@@ -10,19 +10,17 @@ import { Trend } from "../market/bits.tsx";
 import { Flow } from "../market/Flow.tsx";
 import { FavoritesPage } from "./FavoritesPage.tsx";
 import { rivalsQs } from "./MarketsPage.tsx";
-import { OppCardView } from "./OpportunitiesPage.tsx";
 import { WatchPage } from "./WatchPage.tsx";
 
-export type TrackTab = "markets" | "watch" | "apps" | "reviews" | "opps";
+export type TrackTab = "markets" | "watch" | "apps" | "reviews";
 const TABS: { key: TrackTab; text: string }[] = [
   { key: "markets", text: "赛道" },
   { key: "watch", text: "竞品" },
   { key: "apps", text: "收藏的App" },
   { key: "reviews", text: "收藏的评论" },
-  { key: "opps", text: "以前的机会卡片" },
 ];
 
-/** 跟踪：你在盯的东西。关注的赛道、竞品名单（config.yaml）、收藏的 App 和评论、以前标了有用的机会卡片 */
+/** 跟踪：你在盯的东西。关注的赛道、竞品名单（config.yaml）、收藏的 App 和评论 */
 export function TrackPage({ meta, filters, setFilters, search }: { meta: MetaResp; filters: Filters; setFilters: (p: Partial<Filters>) => void; search: string }) {
   const { country } = filters;
   useTitle("跟踪");
@@ -42,7 +40,6 @@ export function TrackPage({ meta, filters, setFilters, search }: { meta: MetaRes
       {tab === "markets" && <Followed />}
       {tab === "watch" && <WatchPage meta={meta} country={country} />}
       {(tab === "apps" || tab === "reviews") && <FavoritesPage tab={tab} />}
-      {tab === "opps" && <LikedOpps />}
     </>
   );
 }
@@ -99,18 +96,5 @@ function FollowedMarket({ r, apps, from, asOf }: { r: MarketRow; apps: Newcomer[
         {!shown.length && !r.gone.length && <li className="text-ink-3">还没有新人上过榜。</li>}
       </ul>
     </li>
-  );
-}
-
-function LikedOpps() {
-  const res = useApi<OppsResp>("/api/opportunities");
-  useScrollRestore(!!res.data);
-  return (
-    <main className="mx-auto max-w-6xl px-4 pb-20 [&>article]:max-w-3xl">
-      {res.error && <div className="mt-6"><ErrorBox msg={res.error} /></div>}
-      {!res.data && !res.error && <div className="mt-6 h-64 animate-pulse rounded-xl bg-surface-2" />}
-      {res.data && res.data.rows.length === 0 && <p className="mt-8 text-ink-3">没有标为有用的卡片。</p>}
-      {res.data?.rows.map((r) => <OppCardView key={r.id} r={r} />)}
-    </main>
   );
 }

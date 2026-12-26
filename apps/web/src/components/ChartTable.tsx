@@ -27,7 +27,7 @@ export function ChartTable({ rows, country, historyDays }: { rows: Row[]; countr
               <span className="min-w-0">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{r.name ?? `#${r.appId}`}</span>
-                  {r.signalTags?.includes("疑似刷分") && <span title="评分数单日暴涨但名次没动，或短时间内出现多条完全相同的五星长评；它的名次和评分不可全信" className="shrink-0 text-xs text-down">疑似刷分</span>}
+                  {r.fishy && <span title="评分数单日暴涨但名次没动，或短时间内出现多条完全相同的五星长评；它的名次和评分不可全信" className="shrink-0 text-xs text-down">疑似刷分</span>}
                 </span>
                 <span className="block truncate text-sm text-ink-3">{r.snippet ?? r.developer}</span>
               </span>

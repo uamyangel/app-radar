@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { detectLang } from "@app-radar/shared";
-import { parseLegacyChart, parseLookup, parseRssReviews, parseWebApp, parseWebReviews } from "./apple.ts";
+import { parseLegacyChart, parseLookup, parseWebApp, parseWebReviews } from "./apple.ts";
 
 test("旧版榜单：entry 只有一条时是对象而不是数组", () => {
   const one = { feed: { entry: { id: { attributes: { "im:id": "123" } }, category: { attributes: { "im:id": "6007" } } } } };
@@ -9,32 +9,11 @@ test("旧版榜单：entry 只有一条时是对象而不是数组", () => {
   assert.deepEqual(parseLegacyChart(JSON.stringify({ feed: {} })), []); // cn 新闻榜：没有 entry
 });
 
-test("RSS 评论：跳过没有评分的条目（App 自身信息）", () => {
-  const feed = {
-    feed: {
-      entry: [
-        { "im:name": { label: "Some App" }, id: { label: "999" } },
-        {
-          id: { label: "r1" }, "im:rating": { label: "2" }, title: { label: "t" }, content: { label: "c", attributes: { type: "text" } },
-          author: { name: { label: "a" } }, "im:version": { label: "1.0" }, "im:voteSum": { label: "3" }, updated: { label: "2026-11-18T16:18:04-07:00" },
-        },
-      ],
-    },
-  };
-  const r = parseRssReviews(JSON.stringify(feed));
-  assert.equal(r.length, 1);
-  assert.equal(r[0]!.reviewId, "r1");
-  assert.equal(r[0]!.voteSum, 3);
-  assert.equal(r[0]!.voteCount, null);
-  assert.equal(r[0]!.reviewedAt.toISOString(), "2026-11-18T23:18:04.000Z");
-});
-
 test("网页评论：解析字段和是否有下一页", () => {
   const d = { next: "/v1/x?offset=20", data: [{ id: "5", type: "user-reviews", attributes: { date: "2026-11-19T10:00:00Z", rating: 1, title: "", review: "bad", userName: "u", isEdited: false } }] };
   const r = parseWebReviews(JSON.stringify(d));
   assert.equal(r.hasNext, true);
   assert.equal(r.items[0]!.title, null);
-  assert.equal(r.items[0]!.appVersion, null);
   assert.equal(parseWebReviews(JSON.stringify({ data: [] })).hasNext, false);
 });
 

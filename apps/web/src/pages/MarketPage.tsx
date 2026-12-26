@@ -53,6 +53,7 @@ const SEC = "mt-14 scroll-mt-28";
 
 /** 页面长：滚过图以后，几节的名字留在导航下面，点了直接过去 */
 function Jump({ xs }: { xs: [string, string][] }) {
+  if (xs.length < 2) return null;
   return (
     <nav aria-label="这一页的几节" className="strip sticky top-[52px] z-10 -mx-4 mt-10 flex gap-6 border-b border-line bg-surface px-4 text-sm whitespace-nowrap sm:mx-0 sm:px-0">
       {xs.map(([id, text]) => <a key={id} href={`#${id}`} onClick={(e) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="py-2.5 text-ink-2 hover:text-ink">{text}</a>)}
@@ -197,12 +198,6 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
         </section>
       )}
 
-      {d.opps.length > 0 && (
-        <section className="mt-14">
-          <h2 className="text-xl font-semibold">以前写过的机会卡片</h2>
-          <ul className="mt-3 space-y-2">{d.opps.map((o) => <li key={o.id}><a href={`/opps?ids=${o.id}`} onClick={onLinkClick} className="underline decoration-line underline-offset-4 hover:decoration-ink">{o.title}</a><span className="ml-2 text-sm text-ink-3">{o.date}</span></li>)}</ul>
-        </section>
-      )}
       {d.next && <a href={`/m/${d.next.id}`} onClick={onLinkClick} className="mt-14 block rounded-xl bg-surface-2 p-4 hover:bg-line/70"><span className="text-sm text-ink-3">下一个赛道</span><span className="block text-lg font-semibold">{d.next.name}</span></a>}
     </main>
   );

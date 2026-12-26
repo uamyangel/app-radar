@@ -38,10 +38,6 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
   const quotes = qids.length ? await db.execute<MarketQuote>(sql`
     select r.review_id id, r.app_id::float8 "appId", coalesce(x.brand, a.name) app, r.rating::int stars, r.reviewed_at::date::text date, trim(concat_ws(' ', r.title, r.content)) "text", r.country
     from reviews r left join apps a on a.app_id = r.app_id and a.country = r.country left join app_markets x on x.app_id = r.app_id where r.review_id in (${sql.join(qids.map((x) => sql`${x}`), sql`, `)})`) : [];
-  // 成员 App 至少一半在这个赛道的旧卡片，只沾到一两个 App 的不算
-  const opps = await db.execute<{ id: number; title: string; date: string }>(sql`
-    select o.id::float8 id, max(o.card->>'title') title, max(o.created_at)::date::text date from opportunities o join (select distinct opportunity_id, app_id from opportunity_events) e on e.opportunity_id = o.id join app_markets x on x.app_id = e.app_id
-    where o.card->>'verdict' in ('follow', 'watch') and o.card->>'title' is not null group by o.id having count(*) filter (where x.market_id = ${m.id}) * 2 >= count(*) order by 1 desc limit 6`);
   const [next] = await db.execute<{ id: number; name: string }>(sql`
     select k.id::float8 id, k.name from market_stats s join markets k on k.id = s.market_id
     where k.kind = 'consumer' and k.merged_into is null and ((s.data->'total'->>'steady')::int, coalesce((s.data->'total'->'second'->>'usd')::float8, 0)) < (${m.data.total.steady}::int, ${m.data.total.second?.usd ?? 0}::float8)
@@ -55,6 +51,6 @@ export const onRequestGet = api(Q, async (q, db): Promise<MarketResp> => {
     unseen, id: m.id, name: m.name, kind: m.kind, desc: m.desc, asOf: m.as_of, data: m.data, players,
     tried: triedOf(supply.map((s) => ({ cc: s.cc, ids: s.data.newIds, capped: s.data.capped }))),
     supply: Object.fromEntries(supply.map((s) => [s.cc, { ...s.data, newIds: [], checkedOn: s.on }])),
-    brief: m.brief, briefAt: m.brief_at, quotes: [...quotes], mark: m.mark ? { mark: m.mark, note: m.note } : null, rival: m.rival, opps: [...opps], next: next ?? null,
+    brief: m.brief, briefAt: m.brief_at, quotes: [...quotes], mark: m.mark ? { mark: m.mark, note: m.note } : null, rival: m.rival, next: next ?? null,
   };
 }, { cache: false });

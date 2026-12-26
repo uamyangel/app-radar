@@ -18,17 +18,16 @@ test("恢复通知：通知过失败后第一次成功才发", () => {
   assert.deepEqual(nextFailures(5, true, ""), { n: 0, notice: "自动分析恢复正常（之前连续失败 5 次）" });
 });
 
-const idle: Pending = { stale: false, unlabeled: 0, undescribed: 0, supply: 0, briefs: 0, checks: 0, weekly: false };
+const idle: Pending = { stale: false, unlabeled: 0, undescribed: 0, supply: 0, briefs: 0, weekly: false };
 test("没有要做的就不跑；只剩 Claude 才能做的活、又没登录，也不跑", () => {
   assert.deepEqual(stepsFor(idle, true), []);
   assert.deepEqual(stepsFor({ ...idle, briefs: 3 }, false), []);
   assert.deepEqual(stepsFor({ ...idle, briefs: 3 }, true), ["briefs", "weekly", "health"]);
 });
-test("只跑用得上的步骤：没有新数据就不重跑事件和复核", () => {
-  assert.equal(stepsFor({ ...idle, unlabeled: 2 }, true).includes("events"), false);
+test("只跑用得上的步骤：只是要查供给，不重算收入", () => {
   assert.equal(stepsFor({ ...idle, supply: 1 }, true).includes("money"), false);
   const full = stepsFor({ ...idle, stale: true }, true);
-  for (const x of ["money", "markets", "briefs", "events", "checks", "trends", "health"]) assert.ok(full.includes(x), x);
+  for (const x of ["money", "markets", "briefs", "health"]) assert.ok(full.includes(x), x);
   // 新数据来了、Claude 没登录：别的照跑，简报那步自己会跳过
   assert.ok(stepsFor({ ...idle, stale: true }, false).includes("markets"));
 });

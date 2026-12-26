@@ -1,6 +1,6 @@
 /**
- * 开发者类型的 AI 补充判断（docs/insights-design.md 第 4.1 节）：
- * 前 300 名由 config/developers.yaml 手工定（source=manual，始终优先）；其余在 AI 分析范围内、还没分类的开发者，
+ * 开发者类型的 AI 补充判断：
+ * 前 300 名由 config/developers.yaml 手工定（source=manual，始终优先）；其余有近期评论或者在赚钱、还没分类的开发者，
  * 由 AI 批量判断（source=ai），只处理一次，之后只处理新出现的。
  */
 import { developers } from "@app-radar/shared";
@@ -31,7 +31,7 @@ const SYSTEM = `你在给 App Store 的开发者分类，用来判断他们的 A
 export async function runDevs(ctx: RunCtx) {
   const started = new Date();
   const s = { classified: 0, batches: 0, by_type: {} as Record<string, number> };
-  const include = pgIntArray(ctx.genres ?? ctx.cfg.genres.filter((g) => g > 0));
+  const include = pgIntArray(ctx.cfg.genres.filter((g) => g > 0));
   for (;;) {
     if (ctx.stopped) break;
     // 有近期评论或者能赚到钱的新 App（算不算新人要看开发者类型）、还没分类的开发者；评分多的先做（更可能是品牌）

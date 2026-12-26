@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fullHistoryIds, watchIds } from "./apps.ts";
-import { reviewLists } from "./scope.ts";
+import { rankedScope, reviewLists } from "./scope.ts";
 
 test("watchIds：只取在这个国家上架的；fullHistoryIds 再只取标了 full_history 的", () => {
   const cfg = { watch: [
@@ -31,4 +31,10 @@ test("reviewLists：追踪名单在榜单靠后（长尾）时也每天抓", () 
   const { daily, tail } = reviewLists([7], [1], [1, 7], () => false);
   assert.deepEqual(daily, [7, 1]);
   assert.deepEqual(tail, []);
+});
+
+test("rankedScope：各榜前 N 名合在一起去重，按最好名次排", () => {
+  const snaps = [{ country: "us" as const, appIds: [1, 2, 3] }, { country: "us" as const, appIds: [4, 3, 9] }, { country: "jp" as const, appIds: [5] }];
+  const scope = rankedScope(snaps, 2);
+  assert.deepEqual([scope.get("us"), scope.get("jp"), scope.get("cn")], [[1, 4, 2, 3], [5], undefined]);
 });

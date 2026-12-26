@@ -18,7 +18,7 @@ const Q = z.object({
 export const onRequestGet = api(Q, async (q, db): Promise<ReviewsResp> => {
   const order = q.sort === "low" ? sql`rating asc, reviewed_at desc, review_id` : sql`reviewed_at desc, review_id`; // 时间相同的靠编号定先后，翻页才不重不漏
   const rows = await db.execute<Review>(sql`
-    select review_id "reviewId", rating::int, title, content, author, app_version "appVersion", to_json(reviewed_at)#>>'{}' "reviewedAt", lang
+    select review_id "reviewId", rating::int, title, content, author, to_json(reviewed_at)#>>'{}' "reviewedAt", lang
     from reviews
     where app_id = ${q.id} and country = ${q.country} ${q.rating ? sql`and rating = ${q.rating}` : sql``}
       ${q.text ? sql`and strpos(lower(coalesce(title, '') || ' ' || content), ${q.text.toLowerCase()}) > 0` : sql``}

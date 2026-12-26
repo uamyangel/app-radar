@@ -1,4 +1,4 @@
-/** 本地 AI 运行的公共部分：调用计数、JSON 校验重试、job_runs 记录、并发锁 */
+/** 赛道流水线各步骤的公共部分：调用计数、JSON 校验重试、job_runs 记录、并发锁 */
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,10 +14,8 @@ export type RunCtx = {
   db: Db;
   provider: Provider;
   model: string | undefined; // 当前步骤用的模型（由 CLI 按 --model-<步骤> 切换）
-  countries: string[];
-  genres: number[] | null; // null = 白名单全部
   maxCalls: number; // 本次运行所有 AI 步骤合计最多调用多少次
-  concurrency: number; // 提取时同时发出几个调用（太大容易撞订阅的频率上限）
+  concurrency: number; // 同时发出几个调用（太大容易撞订阅的频率上限）
   calls: number;
   costUsd: number; // claude 会报告按 API 价格折算的费用（订阅内不实际扣费，仅供参考用量）
   /** 停下的原因，按订阅分开：Claude 用不了，Cursor 的步骤照跑。all 是达到调用上限，都停 */

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { ChartsResp, MetaResp } from "../../functions/_lib/types.ts";
+import type { ChartsResp } from "../../functions/_lib/types.ts";
 import { ChartTable } from "../components/ChartTable.tsx";
 import { Empty, ErrorBox } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
@@ -7,9 +7,9 @@ import type { Filters } from "../lib/filters.ts";
 import { tagsOf, TAG_INFO } from "../lib/format.ts";
 import { useScrollRestore, useTitle } from "../lib/router.ts";
 
-type Props = { meta: MetaResp; filters: Filters; setFilters: (p: Partial<Filters>) => void };
+type Props = { filters: Filters; setFilters: (p: Partial<Filters>) => void };
 
-export function CategoryPage({ meta, filters, setFilters }: Props) {
+export function CategoryPage({ filters, setFilters }: Props) {
   const { country, genre, chart, date, quick } = filters;
   const charts = useApi<ChartsResp>(`/api/charts?${qs({ country, genre, chart, date })}`);
   // 从详情页后退时，等榜单渲染出来再滚回原来的位置

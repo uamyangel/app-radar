@@ -1,17 +1,17 @@
 name: daily
-# 采集 charts → apps → store → reviews → signals，不花钱。AI 处理在本机跑（2026-11-23 起不再用 DeepSeek API）。
+# 采集榜单、App 详情、商店页、评论，再折算收入、汇总赛道、自检。都不调 AI；要 AI 的步骤在本机跑（scripts/insights-agent.sh）。
 # GitHub 定时任务不保证准时：实测晚 1–25 小时，2026-12-03（北京时间）整天没有一次启动，当天的榜单再也补不回来。
-# 所以每 6 小时触发一次（北京 00:17、06:17、12:17、18:17），程序先看今天（北京时间）这个国家采完没有，采完就退出。
+# 所以每 6 小时触发一次（北京 00:17、06:17、12:17、18:17），程序只补今天（北京时间）还没采完的，都采完了就退出。
 # 手动触发只有有写权限的人能用。
-# 公开仓库注意：运行日志所有人可见，数据库连接信息必须先打码再使用。
+# 公开仓库注意：运行日志所有人可见，数据库连接信息由 .github/actions/setup 先打码。
 on:
   schedule:
     - cron: "17 16,22,4,10 * * *"
   workflow_dispatch:
     inputs:
       stage:
-        description: 阶段（collect / ai=DeepSeek，花钱 / daily=两者 / charts / apps / store / reviews / signals / classify / summaries / briefs）
-        default: collect
+        description: 阶段，逗号分隔（charts、apps、store、reviews），留空 = 全部
+        default: ""
       dry_run:
         description: 不写库，只打印
         type: boolean
@@ -23,7 +23,7 @@ on:
         description: 国家（JSON 数组）
         default: '["us","cn","jp"]'
       limit:
-        description: 调试用：每个阶段最多处理多少个单位（留空 = 不限）
+        description: 调试用：store、reviews 最多处理几个 App（留空 = 不限）
         default: ""
 permissions:
   contents: read
@@ -40,40 +40,25 @@ jobs:
         # 每个国家一台机器：各自的出口 IP 分别计算网页评论接口的限流
         country: ${{ fromJSON(inputs.countries || '["us","cn","jp"]') }}
     steps:
-      # 第三方 action 锁定到 commit SHA（注释里是对应的版本）
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: mask db connection parts
-        # GitHub 只遮完整的 secret；连接报错时会打印 host:port 等片段，这里逐个打码
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: |
-          node -e '
-            const u = process.env.DATABASE_URL; if (!u) process.exit(0);
-            const p = new URL(u);
-            for (const v of [p.hostname, p.port, p.username, decodeURIComponent(p.password), p.host])
-              if (v) console.log("::add-mask::" + v);
-          '
+          database-url: ${{ secrets.DATABASE_URL }}
       - name: collect
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          STAGE: ${{ inputs.stage || 'collect' }}
+          COUNTRY: ${{ matrix.country }}
+          STAGE: ${{ inputs.stage }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           DRY_RUN: ${{ (inputs.dry_run == true || inputs.dry_run == 'true') && '--dry-run' || '' }}
           LIMIT: ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
-          # 只有定时触发才跳过已采完的日子；手动触发照跑
-          SKIP: ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
+          # 定时触发只补没采完的；手动触发照跑
+          RESUME: ${{ github.event_name == 'schedule' && '--resume' || '' }}
         # 输入通过环境变量传入，不直接拼进脚本，避免注入
-        run: pnpm pipeline run --stage "$STAGE" --country "${{ matrix.country }}" --max-minutes "$MAX_MINUTES" $DRY_RUN $LIMIT $SKIP
-  # 折算收入和汇总赛道只做算术，不调 AI：放在云上跑，本机关着时网站的数字也是当天的
+        run: pnpm pipeline run --stage "$STAGE" --country "$COUNTRY" --max-minutes "$MAX_MINUTES" $DRY_RUN $LIMIT $RESUME
+  # 折算收入和汇总赛道只做算术：放在云上跑，本机关着时网站的数字也是当天的
   markets:
     needs: collect
     if: ${{ always() && (github.event_name == 'schedule' || !(inputs.dry_run == true || inputs.dry_run == 'true')) }}
@@ -83,23 +68,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: mask db connection parts
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: |
-          node -e '
-            const u = process.env.DATABASE_URL; if (!u) process.exit(0);
-            const p = new URL(u);
-            for (const v of [p.hostname, p.port, p.username, decodeURIComponent(p.password), p.host])
-              if (v) console.log("::add-mask::" + v);
-          '
+          database-url: ${{ secrets.DATABASE_URL }}
       - name: money and markets
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: pnpm insights run --steps money,presence,markets,health --provider cursor
+        run: pnpm insights run --steps money,presence,markets,health --if-new-data
