@@ -49,7 +49,8 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           COUNTRY: ${{ matrix.country }}
-          STAGE: ${{ github.job == 'charts' && 'charts,apps' || 'store,reviews' }}
+          # 试跑不写库，后面的阶段读不到前一个任务抓的榜单，自己再抓一遍
+          STAGE: ${{ github.job == 'charts' && 'charts,apps' || (inputs.dry_run == true || inputs.dry_run == 'true') && 'charts,store,reviews' || 'store,reviews' }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           DRY_RUN: ${{ (inputs.dry_run == true || inputs.dry_run == 'true') && '--dry-run' || '' }}
           LIMIT: ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
