@@ -3,14 +3,13 @@
  * 设了环境变量 DIGEST_EMAIL 时发一封邮件给自己。全部是查库和拼句子，不调 AI。
  *   新人：这周第一次冲进畅销榜的  赛道：这周刚冒出第二家的  关注：关注的赛道和竞品所在的赛道
  */
-import { digests } from "@app-radar/shared";
+import { COUNTRIES, digests, type Country } from "@app-radar/shared";
 import { baits, usdText, type MarketData } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { notify } from "./auto.ts";
 import { sendMailViaClaude } from "./providers.ts";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
-const CC: Record<string, string> = { us: "美国", jp: "日本", cn: "中国" };
 type M = { id: number; name: string; headline: string | null; by: Partial<Record<string, string>> | null; followed: boolean; rival: boolean; asOf: string; data: MarketData };
 type Line = { text: string; url?: string };
 export type Weekly = { from: string; to: string; fresh: Line[]; two: Line[]; /** 刚冒出第二家的一共几个，two 只列前几个 */ twoN: number; mine: Line[] };
@@ -36,9 +35,9 @@ export async function buildWeekly(ctx: RunCtx): Promise<Weekly | null> {
   const to = ms[0]!.asOf, from = new Date(Date.parse(to) - 6 * 86_400_000).toISOString().slice(0, 10);
   const first = new Map((await ctx.db.execute<{ id: number; f: string }>(sql`select app_id::float8 id, min(first_on)::text f from app_money where newcomer group by 1 having min(first_on) >= ${from}::date`)).map((r) => [r.id, r.f]));
   const fresh = ms.flatMap((m) => m.data.apps.filter((a) => first.has(a.id) && !baits(a.reviews)).map((a) => ({ a, m }))).filter(({ a }) => a.usdSum > 0).sort((x, y) => y.a.usdSum - x.a.usdSum).slice(0, 8)
-    .map(({ a, m }) => ({ text: `${a.name}（${m.name}）：${Object.keys(a.usd).map((c) => CC[c]).join("、")}，每月约${usdText(a.usdSum)}${a.about ? `。${a.about}` : ""}`, url: `/app/${a.id}?country=${Object.entries(a.usd).sort((x, y) => y[1] - x[1])[0]![0]}` }));
+    .map(({ a, m }) => ({ text: `${a.name}（${m.name}）：${Object.keys(a.usd).map((c) => COUNTRIES[c as Country].name).join("、")}，每月约${usdText(a.usdSum)}${a.about ? `。${a.about}` : ""}`, url: `/app/${a.id}?country=${Object.entries(a.usd).sort((x, y) => y[1] - x[1])[0]![0]}` }));
   const risen = ms.flatMap((m) => (m.data.total.just ? [{ ...m, two: m.data.total.just }] : [])).sort((a, b) => b.two.usd - a.two.usd);
-  const two = risen.slice(0, 6).map((m) => ({ text: `${m.name}（${CC[m.two.cc]}）：${m.two.week >= 500 ? `第二家是${m.two.name}，月收入一周里从${usdText(m.two.week)}涨到${usdText(m.two.usd)}` : `第二家是${m.two.name}，每月${usdText(m.two.usd)}`}${(m.by?.[m.two.cc] ?? m.headline) ? `。${m.by?.[m.two.cc] ?? m.headline}` : ""}`, url: `/m/${m.id}?cc=${m.two.cc}` }));
+  const two = risen.slice(0, 6).map((m) => ({ text: `${m.name}（${COUNTRIES[m.two.cc].name}）：${m.two.week >= 500 ? `第二家是${m.two.name}，月收入一周里从${usdText(m.two.week)}涨到${usdText(m.two.usd)}` : `第二家是${m.two.name}，每月${usdText(m.two.usd)}`}${(m.by?.[m.two.cc] ?? m.headline) ? `。${m.by?.[m.two.cc] ?? m.headline}` : ""}`, url: `/m/${m.id}?cc=${m.two.cc}` }));
   const mine = ms.filter((m) => m.followed || m.rival).map((m) => {
     const t = m.data.total, news = m.data.apps.filter((a) => first.has(a.id) && a.usdSum > 0).map((a) => a.name);
     // 这周算没了收入的新人：最后一次在榜在 7 到 13 天前

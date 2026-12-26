@@ -8,7 +8,7 @@
  *                     [--max-calls 50] [--concurrency 3]
  *
  * 默认步骤（docs/market-method.md）：
- *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → makers 新人的开发者是个人还是有大公司、大额融资撑着 → presence 掉榜的还在不在商店 → describe 品牌名和一句话说明 → markets 赛道汇总 → supply 近一年上架多少同类 → briefs 赛道简报
+ *   devs 标开发者类型 → label 给 App 归赛道 → money 名次折算收入 → makers 新人的开发者是个人还是有大公司、大额融资撑着 → presence 掉榜的还在不在商店 → describe 品牌名和一句话说明 → markets 赛道汇总 → supply 近一年上架多少同类 → refile 对着搜索结果复查归类 → briefs 赛道简报
  *   → events、checks、trends 机会事件的发现和复核（docs/opportunity-method.md，不调 AI，2026-12-28 第一次正式复核后决定去留）→ weekly 每周摘要
  *   → health 自检：数据齐不齐、页面上的话和数字对不对得上、有没有步骤一直失败（health.ts）
  *     [--max-searches 120 商店搜索最多几次] [--markets-top 150 查前几个赛道的供给] [--briefs-top 100 写前几个赛道的简报] [--markets 12,15 只写这几个赛道的简报] [--force-weekly 重新生成本周摘要并发送]
@@ -84,7 +84,7 @@ async function main() {
     values["max-calls"] = String(cfg.insights.auto.max_calls);
     values.concurrency = String(cfg.insights.auto.concurrency);
   }
-  const { db, client } = createDb(url, { max: 2 });
+  const { db, client } = createDb(url, { max: 2, keepAlive: true });
   let claudeOut: string | null = null;
 
   try {

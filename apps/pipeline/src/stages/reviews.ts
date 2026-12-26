@@ -1,5 +1,6 @@
 import { detectLang, reviewCrawlState, reviews, type Country } from "@app-radar/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { EARN } from "@app-radar/shared/markets";
+import { and, eq, inArray, sql } from "@app-radar/shared/orm";
 import {
   parseRssReviews, parseWebReviews, rssReviewsUrl, WEB_HEADERS, webReviewsUrl, type ReviewItem,
 } from "../apple.ts";
@@ -78,7 +79,7 @@ export async function runReviews(ctx: Ctx) {
 }
 
 /** 网页接口：翻页直到遇到已入库的评论、没有下一页或达到页数上限。请求失败返回 null */
-async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewItem[] | null> {
+export async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewItem[] | null> {
   const rc = ctx.cfg.reviews;
   // dry-run 没有库可查已有评论，按稳态（每天 1 页）估算
   // 从没抓过、又没轮到回填的 App 只抓 1 页：库里没有它的评论，增量翻页停不下来，会一直翻到上限
@@ -89,9 +90,9 @@ async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewIt
     : t.seenBefore ? rc.max_pages_per_day : 1;
   const out: ReviewItem[] = [];
   const seen = new Set<string>();
-  // 全部历史没翻完（超时、中途失败）：已拿到的照常入库，但不记回填完成，下次从头再翻（入库按 ID 去重）
+  // 回填没翻完（超时、第一页或中途失败）：已拿到的照常入库，但不记回填完成，下次从头再翻（入库按 ID 去重）
   const unfinished = (p: number) => {
-    job.error(`${t.cc}/${t.appId} 全部历史评论停在第 ${p} 页，没翻完，下次重来`);
+    if (full) job.error(`${t.cc}/${t.appId} 全部历史评论停在第 ${p} 页，没翻完，下次重来`);
     t.backfill = false; // markCrawled 不写 backfilled_at
     return out;
   };
@@ -104,13 +105,13 @@ async function fetchWeb(ctx: Ctx, t: Task, s: Stats, job: Job): Promise<ReviewIt
     if (r.status === 404 && p === 0) { s.web_404++; return null; }
     if (!r.ok) {
       job.error(`${t.cc}/${t.appId} 网页评论 p${p} HTTP ${r.status}`);
-      if (full) unfinished(p);
+      unfinished(p);
       return p === 0 ? null : out; // 第一页就失败才算失败；后面的页失败保留已拿到的
     }
     let page: { items: ReviewItem[]; hasNext: boolean };
     try { page = parseWebReviews(r.text); } catch (e) {
       job.error(`${t.cc}/${t.appId} 网页评论解析失败：${String(e).slice(0, 200)}`);
-      if (full) unfinished(p);
+      unfinished(p);
       return p === 0 ? null : out;
     }
     // 本地测试见过翻页返回重复条目，统计出来观察；入库时会按 ID 去重
@@ -158,6 +159,20 @@ async function anyKnown(ctx: Ctx, ids: string[]): Promise<boolean> {
 }
 
 /**
+ * 在赚钱、还没回填过评论的新人。名次和品类圈出来的范围会漏掉它们：社交、购物、娱乐类不回填，名次靠后的要等长尾轮到；
+ * 而「差评集中骂扣费」和简报都要看它们的评论。回填一次就从这里出去，之后照长尾的节奏抓
+ */
+async function earningIds(ctx: Ctx, cc: Country): Promise<number[]> {
+  if (!ctx.db) return [];
+  const rows = await ctx.db.execute<{ id: number }>(sql`
+    select m.app_id::float8 id from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id
+    where m.country = ${cc} and m.newcomer and m.usd >= ${EARN} and k.kind = 'consumer'
+      and not exists (select 1 from review_crawl_state s where s.app_id = m.app_id and s.country = ${cc} and s.backfilled_at is not null)
+    order by m.usd desc`);
+  return rows.map((r) => r.id);
+}
+
+/**
  * 评论采集范围（抓取和 AI 处理分开：除游戏外都抓，AI 只处理白名单内的）：
  *   每日：各榜前 top_n_core / top_n_secondary（按最好名次排序）
  *   长尾：当天在榜的其他 App，按 ID 轮转，每 long_tail_rotation_days 天轮到一次
@@ -166,20 +181,6 @@ async function anyKnown(ctx: Ctx, ids: string[]): Promise<boolean> {
  * 2026-12-11 起每日范围从前 50 缩到前 20：机会卡片只用事件 App 和同场景 App 的评论，网页接口能翻到全部历史，
  * 需要时随时能补；省下的 apps.apple.com 限流额度给 store 阶段。
  */
-/**
- * 在赚钱、还没回填过评论的新人。名次和品类圈出来的范围会漏掉它们：社交、购物、娱乐类不回填，名次靠后的要等长尾轮到；
- * 而「差评集中骂扣费」和简报都要看它们的评论。回填一次就从这里出去，之后照长尾的节奏抓
- */
-async function earningIds(ctx: Ctx, cc: Country): Promise<number[]> {
-  if (!ctx.db) return [];
-  const rows = await ctx.db.execute<{ id: number }>(sql`
-    select m.app_id::float8 id from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id
-    where m.country = ${cc} and m.newcomer and m.usd >= 2000 and k.kind = 'consumer'
-      and not exists (select 1 from review_crawl_state s where s.app_id = m.app_id and s.country = ${cc} and s.backfilled_at is not null)
-    order by m.usd desc`);
-  return rows.map((r) => r.id);
-}
-
 async function buildTasks(ctx: Ctx, s: Stats, job: Job): Promise<Task[]> {
   const rc = ctx.cfg.reviews;
   const include = new Set(ctx.cfg.insights.include_genres);
@@ -241,21 +242,25 @@ async function saveReviews(ctx: Ctx, t: Task, items: ReviewItem[], source: "rss"
   const rows = items
     .filter((x) => (seen.has(x.reviewId) ? false : (seen.add(x.reviewId), true)))
     .map((x) => ({ ...x, appId: t.appId, country: t.cc, source, fetchedAt: now, lang: detectLang(`${x.title ?? ""} ${x.content}`) }));
-  const res = await ctx.db
-    .insert(reviews)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: reviews.reviewId,
-      set: {
-        rating: sql`excluded.rating`, title: sql`excluded.title`, content: sql`excluded.content`,
-        lang: sql`excluded.lang`, reviewedAt: sql`excluded.reviewed_at`,
-        // 网页来源没有版本号和有用数，不要用空值覆盖 RSS 拿到的
-        appVersion: sql`coalesce(excluded.app_version, ${reviews.appVersion})`,
-        titleZh: sql`null`, contentZh: sql`null`, translatedAt: sql`null`,
-      },
-      setWhere: sql`${reviews.content} is distinct from excluded.content or ${reviews.title} is distinct from excluded.title or ${reviews.rating} <> excluded.rating`,
-    })
-    .returning({ inserted: sql<boolean>`xmax = 0` });
+  // 一条语句最多 65,535 个参数，全部历史一次能有几千条，分批写
+  const res: { inserted: boolean }[] = [];
+  for (let i = 0; i < rows.length; i += 1000) {
+    res.push(...await ctx.db
+      .insert(reviews)
+      .values(rows.slice(i, i + 1000))
+      .onConflictDoUpdate({
+        target: reviews.reviewId,
+        set: {
+          rating: sql`excluded.rating`, title: sql`excluded.title`, content: sql`excluded.content`,
+          lang: sql`excluded.lang`, reviewedAt: sql`excluded.reviewed_at`,
+          // 网页来源没有版本号和有用数，不要用空值覆盖 RSS 拿到的
+          appVersion: sql`coalesce(excluded.app_version, ${reviews.appVersion})`,
+          titleZh: sql`null`, contentZh: sql`null`, translatedAt: sql`null`,
+        },
+        setWhere: sql`${reviews.content} is distinct from excluded.content or ${reviews.title} is distinct from excluded.title or ${reviews.rating} <> excluded.rating`,
+      })
+      .returning({ inserted: sql<boolean>`xmax = 0` }));
+  }
   const inserted = res.filter((r) => r.inserted).length;
   return { inserted, updated: res.length - inserted };
 }

@@ -1,12 +1,13 @@
 /**
  * 赛道汇总（docs/market-method.md 第 5 节）：把成员的月收入按赛道加起来，一个赛道一行写进 market_stats。不调 AI，每次整表重算。
  */
-import { GENRES, marketStats } from "@app-radar/shared";
-import { baits, CCS, EARN, near, seenDays, shortName, spotOf, steady, THIN_DAYS, whyNot, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Second, type Trying } from "@app-radar/shared/markets";
+import { GAMES_GENRE_ID, GENRES, marketStats } from "@app-radar/shared";
+import { baits, CCS, EARN, fillGaps, near, seenDays, shortName, spotOf, steady, THIN_DAYS, weekOf, whyNot, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Second, type Trying } from "@app-radar/shared/markets";
 import { beforeUsd, evenLine, type Line } from "@app-radar/shared/money";
 import { sql } from "@app-radar/shared/orm";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
+const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const KEEP = 80;
 const DAYS = 35;
 /** 每个赛道带几个新人的走势 */
@@ -20,13 +21,8 @@ type Row = {
   name: string; icon: string | null; developer: string | null; dev: number | null; person: boolean | null; alive: boolean | null; first: string; ratings: number; stars: number | null; price: number | null; currency: string | null;
 };
 
-/** 那天没采到（-1）用前一天的 */
-const fill = (xs: number[]) => { let last = xs.find((x) => x >= 0) ?? 0; return xs.map((x) => (x < 0 ? last : (last = x))); };
-const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-
 /** 只留三位有效数字：走势只用来画 */
 const trim3 = (x: number) => { const m = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 2); return Math.round(x / m) * m; };
-const weekOf = (xs: number[]) => avg(xs.slice(-14, -7).filter((x) => x >= 0));
 
 type SideRow = { id: number; name: string; icon: string | null; cc: Cc; usd: number; prev: number | null; days: number; last: string; paid?: number | null; series: number[]; seen: boolean[]; newcomer: boolean; bait: boolean; floor: number; stars: number | null; ratings: number; /** 哪一家做的 */ maker: string; person?: boolean; released?: string | null };
 const bits = (r: { seen: boolean[]; series: number[] }, from = 0) => seenDays(r.seen, r.series).slice(from).map(Number).join("");
@@ -49,7 +45,7 @@ export function sideOf(rows: SideRow[], asOf: string): MarketSide {
   const all = rows.filter((r) => r.usd > 0).sort((a, b) => b.usd - a.usd), s = all.map((r) => r.usd), sum = (xs: { usd: number }[]) => xs.reduce((n, r) => n + r.usd, 0);
   const { fresh, solid, pool } = poolOf(rows, asOf), today = rows.map((r) => r.last).sort().at(-1), held = fresh.filter((r) => steady(r, asOf)), ok = oneEach(held);
   const second = (r: SideRow | undefined, isSolid: boolean, from: SideRow[]): Second | null => (r ? {
-    cc: r.cc, id: r.id, name: r.name, icon: r.icon, usd: r.usd, prev: r.prev, days: r.days, week: Math.round(weekOf(r.series)), solid: isSolid, stars: r.stars, ratings: r.ratings, paid: !!r.paid, floor: r.floor, line: fill(r.series).map(trim3), on: bits(r),
+    cc: r.cc, id: r.id, name: r.name, icon: r.icon, usd: r.usd, prev: r.prev, days: r.days, week: Math.round(weekOf(r.series)), solid: isSolid, stars: r.stars, ratings: r.ratings, paid: !!r.paid, floor: r.floor, line: fillGaps(r.series).map(trim3), on: bits(r),
     ...(isSolid ? {} : { why: whyNot(r, asOf) }),
     skipped: fresh.filter((x) => x.usd > r.usd && !from.includes(x)).map((x) => ({ id: x.id, name: x.name, days: x.days, stars: x.stars, usd: x.usd, ratings: x.ratings, why: whyNot(x, asOf) ?? "same" })),
   } : null);
@@ -140,7 +136,7 @@ export async function runMarkets(ctx: RunCtx) {
     with d as (
       select c.country cc, c.chart_type chart, u.id, min(u.rk)::int best, max(c.snapshot_date) last, (array_agg(u.rk order by c.snapshot_date desc))[1]::int rank
       from chart_snapshots c cross join lateral unnest(c.app_ids) with ordinality u(id, rk)
-      where c.chart_type in ('free', 'paid') and c.genre_id not in (0, 6014) and c.snapshot_date > ${asOf}::date - 14 group by 1, 2, 3),
+      where c.chart_type in ('free', 'paid') and c.genre_id not in (0, ${GAMES_GENRE_ID}) and c.snapshot_date > ${asOf}::date - 14 group by 1, 2, 3),
     one as (select distinct on (id, cc) * from d order by id, cc, best)
     select coalesce(k.merged_into, k.id)::float8 market, o.id::float8 id, o.cc, o.chart, o.best, o.rank, o.last::text last, x.brand, x.about,
            coalesce(x.brand, a.name) name, a.icon_url icon, a.developer, coalesce(a.rating_count, 0)::int ratings, r.released::text released
@@ -177,7 +173,7 @@ export async function runMarkets(ctx: RunCtx) {
     const nameOf = new Map(apps.map((a) => [a.id, a.name]));
     const from = Math.max(0, days.findIndex((_, i) => rs.some((r) => r.series[i]! >= 0)));
     const line = (sel: Row[]) => {
-      const n = sel.filter((r) => r.newcomer && !bait(r.id)).map((r) => fill(r.series)), even = sel.map((r) => fill(evenLine(lineFor(r, asOf))));
+      const n = sel.filter((r) => r.newcomer && !bait(r.id)).map((r) => fillGaps(r.series)), even = sel.map((r) => fillGaps(evenLine(lineFor(r, asOf))));
       // 整个赛道的线和涨跌的百分比用同一把尺子（evenLine），再按比例放到页面写的那个数上：图和数说的是一回事
       const all = days.map((_, i) => even.reduce((t, x) => t + x[i]!, 0)), scale = sel.reduce((t, r) => t + r.usd, 0) / Math.max(1, avg(all.slice(-7))), usd = all.map((x) => Math.round(x * scale)), only = sel.every((r) => !r.usd || (r.newcomer && !bait(r.id)));
       return {
@@ -196,7 +192,7 @@ export async function runMarkets(ctx: RunCtx) {
       apps: apps.filter((a, i) => i < KEEP || a.indie).slice(0, KEEP * 2),
       days: days.slice(from), daily: { all: line(rs), us: line(rs.filter((r) => r.cc === "us")), jp: line(rs.filter((r) => r.cc === "jp")), cn: line(rs.filter((r) => r.cc === "cn")) },
       trying: trying.get(market) ?? [],
-      lines: each((r) => fill(r.series).slice(from).map(trim3)), on: each((r) => bits(r, from)),
+      lines: each((r) => fillGaps(r.series).slice(from).map(trim3)), on: each((r) => bits(r, from)),
     };
     return { marketId: market, asOf, data, computedAt: started };
   });

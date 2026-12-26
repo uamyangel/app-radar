@@ -6,7 +6,7 @@
  *   pnpm pipeline report      打印各表行数、体积和最近的 job_runs
  */
 import { parseArgs } from "node:util";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "@app-radar/shared/orm";
 import { appSignals, CHART_TYPES, COUNTRY_CODES, todayInTz, type ChartType, type Country } from "@app-radar/shared";
 import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";

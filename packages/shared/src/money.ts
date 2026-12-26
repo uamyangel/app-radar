@@ -40,8 +40,6 @@ export const OVERALL: Record<Cc, { usd100: number; alpha: number }> = {
  * 健康和教育的公开数字多在年底旺季，只按一半的幅度修。日区、中区没有足够的公开数字，不修
  */
 const US_GENRE: Record<number, number> = { 6013: 2, 6017: 1.8, 6002: 1.5, 6012: 1.2, 6000: 1.4, 6018: 0.95, 6015: 0.85, 6024: 0.8, 6023: 0.7, 6009: 0.6 };
-/** 和公开数字核对的结果（2026-12-23）：留一验证的典型误差倍数和点数。页面上照实写 */
-export const MONEY_ERROR = { us: { x: 1.6, n: 49 }, jp: { x: 3, n: 3 }, cn: { x: 3, n: 1 } } as const;
 /** 品类内幂指数的先验。美国收得紧，用公开收入核对过；日区、中区没核对过，让观测多说了算 */
 const BETA = { mean: 1.15, sd: { us: 0.15, jp: 0.25, cn: 0.25 } as Record<Cc, number> };
 
@@ -238,7 +236,6 @@ export function fitMoney(snaps: Snapshot[], paid?: { snaps: Snapshot[]; pure: Ma
   for (let i = 0; i < 3; i++) { curves = fit(p.anchors); p = fitPaid(paid.snaps, snaps, { curves }, paid.pure); }
   return { curves, paid: p.paid, jitter: jit };
 }
-export { CCS };
 
 /**
  * 不在畅销榜前 100 的日子，收入按第 100 名的多少倍估。榜单只给前 100，所以把榜人为截到前 40 来量：

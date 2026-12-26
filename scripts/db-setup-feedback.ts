@@ -1,5 +1,5 @@
 /**
- * 创建网站的写入账号：只能读写 feedback（需求反馈）、favorites（收藏的 App）、favorite_reviews（收藏的评论）、seen（看过的卡片）、event_feedback（旧的事件卡片反馈）、opportunity_feedback（机会卡片反馈），其他表一概没有权限。
+ * 创建网站的写入账号：只能读写 feedback（需求反馈）、favorites（收藏的 App）、favorite_reviews（收藏的评论）、seen（看过的卡片，2026-12-25 起不再写）、event_feedback（旧的事件卡片反馈）、opportunity_feedback（机会卡片反馈）、market_marks（赛道的关注、不做），其他表一概没有权限。
  * 只读账号 app_radar_ro 保持只读，不受影响。
  *
  * 用法：DATABASE_URL=<管理员连接串> [OUT=apps/web/.dev.vars] pnpm db:setup-feedback

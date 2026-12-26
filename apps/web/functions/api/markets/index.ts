@@ -1,4 +1,4 @@
-import { baits, EARN, type Brief, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Trying } from "@app-radar/shared/markets";
+import { baits, CCS, EARN, type Brief, type Cc, type Change, type MarketApp, type MarketData, type MarketSide, type Trying } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { api } from "../../_lib/api.ts";
@@ -9,7 +9,6 @@ const Q = z.object({ rivals: z.string().regex(/^[\d,]*$/).default("") });
 type Fresh = Pick<MarketApp, "id" | "name" | "icon" | "usd" | "usdSum" | "reviews">;
 type Quiet = Pick<MarketApp, "id" | "name" | "icon" | "about" | "by" | "reviews">;
 const mini = (a: Fresh): MiniApp => ({ id: a.id, name: a.name, icon: a.icon, usd: a.usd, usdSum: a.usdSum });
-const CCS: Cc[] = ["us", "jp", "cn"];
 
 /** 全部赛道的数：流水线算好的一行一个，这里只从里面挑列表和图要用的字段（在数据库里就挑好，不把整份明细搬过来）。带你的标注，所以不缓存 */
 export const onRequestGet = api(Q, async (q, db): Promise<MarketsResp> => {

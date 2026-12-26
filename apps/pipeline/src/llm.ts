@@ -117,6 +117,7 @@ export class Llm {
         if (d.usage) this.account(d.usage);
         return d.choices?.[0]?.message?.content ?? null;
       } catch (e) {
+        if (e instanceof BudgetExceeded) throw e; // 余额不足不是网络错误，不重试，整个阶段停下
         if (attempt === 4) this.job.error(`DeepSeek 请求失败：${String(e).slice(0, 200)}`);
       }
     }

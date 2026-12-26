@@ -9,6 +9,8 @@ on:
       - "packages/shared/**"
       - "config.yaml"
       - "pnpm-lock.yaml"
+      - "package.json"
+      - "tsconfig.base.json"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 permissions:
@@ -31,7 +33,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: typecheck
-        run: pnpm typecheck && (cd apps/web && npx tsc -p .)
+        run: pnpm typecheck
       - run: pnpm test
       - name: build
         run: cd apps/web && npx vite build

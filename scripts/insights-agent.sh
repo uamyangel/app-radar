@@ -42,7 +42,7 @@ case "${1:-}" in
   <dict>
     <key>PATH</key><string>$PATH_VALUE</string>
     <key>HOME</key><string>$HOME</string>
-    <!-- claude 命令按 USER 从钥匙串取登录信息，缺了会报「Not logged in」（写机会卡片用 Claude） -->
+    <!-- claude 命令按 USER 从钥匙串取登录信息，缺了会报「Not logged in」（写赛道简报用 Claude） -->
     <key>USER</key><string>$USER</string>
     <key>LOGNAME</key><string>$USER</string>
   </dict>

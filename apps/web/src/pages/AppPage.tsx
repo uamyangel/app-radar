@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { includeGenres } from "virtual:app-config";
+import { useState } from "react";
 import type { AppResp, MetaResp, RanksResp } from "../../functions/_lib/types.ts";
 import { FavoriteButton } from "../components/FavoriteButton.tsx";
 import { LineChart, type Series } from "../components/LineChart.tsx";
@@ -8,12 +7,12 @@ import { AppIcon, DetailTop, ErrorBox, Section } from "../components/bits.tsx";
 import { qs, useApi } from "../lib/api.ts";
 import { fmtCount, fmtDate, fmtPrice } from "../lib/format.ts";
 import { filtersToSearch } from "../lib/filters.ts";
+import { weekOf } from "@app-radar/shared/markets";
 import { priceLine } from "@app-radar/shared/price";
 import { CC_ZH, chartNote, fmtUsd, thin } from "../lib/money.ts";
 import { baitText } from "../market/AgeChart.tsx";
 import { Shots, Trend } from "../market/bits.tsx";
 import { goBack, navigate, onLinkClick, useScrollRestore, useTitle } from "../lib/router.ts";
-import { markSeen } from "../lib/seen.ts";
 
 const SERIES_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"].map((v) => `var(${v})`);
 
@@ -25,9 +24,6 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   useScrollRestore(!!app.data);
   const title = app.data?.brand ?? app.data?.app?.name ?? app.data?.other?.name;
   useTitle(title);
-  // 点开详情就算看过（线索列表里的这个 App）
-  const hasApp = !!app.data?.app;
-  useEffect(() => { if (hasApp) markSeen("lead", `${appId}:${country}`, null); }, [hasApp, appId, country]);
   const countryName = (cc: string) => meta.countries.find((c) => c.code === cc)?.name ?? cc;
   const genreName = (id: number | null) => meta.genres.find((g) => g.id === id)?.zh ?? (id === 6014 ? "游戏" : String(id ?? ""));
   const chartName = (c: string) => meta.charts.find((x) => x.code === c)?.name ?? c;
@@ -115,7 +111,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
         {mine && (
           <div className="tabular sm:text-right">
             {mine.usd > 0 && <div className={`text-[26px] leading-tight font-semibold tracking-tight ${thin(mine.days) ? "text-ink-3" : ""}`}>{fmtUsd(mine.usd)}<span className="text-sm font-normal text-ink-3">/月</span></div>}
-            <div className="text-sm"><Trend days={mine.days} now={mine.usd} prev={mine.prev} week={mine.series.slice(-14, -7).reduce((n, x) => n + Math.max(0, x), 0) / 7} /></div>
+            <div className="text-sm"><Trend days={mine.days} now={mine.usd} prev={mine.prev} week={weekOf(mine.series)} /></div>
             {note && <div className="text-sm text-ink-3">{note}{!mine.usd && !!mine.prev && `，三周前${fmtUsd(mine.prev)}`}</div>}
             {rest.length > 0 && <div className="text-sm text-ink-3">{rest.map((m) => `${CC_ZH[m.cc]}${fmtUsd(m.usd)}`).join("，")}</div>}
           </div>
@@ -130,7 +126,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
         {a.storeUrl && <a className="text-accent hover:underline" href={a.storeUrl} target="_blank" rel="noreferrer">App Store</a>}
       </div>
 
-      {!market && a.primaryGenreId !== null && !includeGenres.includes(a.primaryGenreId) && <p className="mt-4 text-sm text-ink-3">{genreName(a.primaryGenreId)}不在跟踪的品类里，这类App没有归赛道，说明是商店原文。</p>}
+      {!market && a.primaryGenreId !== null && !meta.genres.some((g) => g.id === a.primaryGenreId) && <p className="mt-4 text-sm text-ink-3">{genreName(a.primaryGenreId)}不在跟踪的品类里，这类App没有归赛道，说明是商店原文。</p>}
       {(market || angle || bait) && (
         <div className="mt-4 rounded-xl bg-surface-2 p-4">
           {market && <a href={`/m/${market.id}`} onClick={onLinkClick} className="font-semibold underline decoration-ink-3/50 underline-offset-4 hover:decoration-ink">{market.name}</a>}

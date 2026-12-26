@@ -188,7 +188,7 @@ export const appVersions = pgTable(
   (t) => [primaryKey({ columns: [t.appId, t.country, t.version] })],
 );
 
-/** 每天每个在榜 App 的市场信号（不需要 AI），用于「线索」页和榜单标签 */
+/** 每天每个在榜 App 的市场信号（不需要 AI），用于榜单标签和机会事件 */
 export const appSignals = pgTable(
   "app_signals",
   {
@@ -310,7 +310,7 @@ export const needs = pgTable(
     // 通用抱怨：任何 App 都可能被这样抱怨（太贵、广告、扣费不透明、崩溃、客服差、泛泛的功能少）。
     // 不出机会卡片，作为品类的「共性痛点」背景展示
     generic: boolean("generic").notNull().default(false),
-    // 新设备 / 新系统适配：由现有 App 自己补上的事，降权、不进主列表（规则见 insights/generic.ts isAdaptation）
+    // 新设备 / 新系统适配：由现有 App 自己补上的事，降权、不进主列表
     adaptation: boolean("adaptation").notNull().default(false),
     object: text("object"), // 需求针对的具体对象（模型给出）；为空或是泛词则判为通用抱怨
     retired: boolean("retired").notNull().default(false), // 大杂烩需求撤销后为 true，提法重新归并
@@ -354,7 +354,6 @@ export const needMetrics = pgTable(
   (t) => [primaryKey({ columns: [t.needId, t.country] }), index("need_metrics_rank_idx").on(t.country, t.tier, t.score)],
 );
 
-/** 机会卡片（AI 撰写）：证据变化明显时才重写 */
 /**
  * 机会事件（docs/opportunity-method.md）：数据先找出「在哪里」，再由模型拆解成卡片。
  * kind = rising（起量且赚钱）或 paid_new（付费新品）。first_metrics 是触发时的数据，之后不改，复核时拿来对比；latest_metrics 每次找事件时更新。
@@ -414,8 +413,8 @@ export const opportunities = pgTable("opportunities", {
   searchTerms: jsonb("search_terms").$type<Record<string, string[]>>(),
   /** regroup 步骤把它并进了哪个机会（成员已经挪过去；留着这一行方便追查和撤回） */
   mergedInto: id64("merged_into"),
-  // 和你的关系（fit 步骤，模型判断）：noGo 落在哪个不做的领域（没有为 null），near 是否和你正在做的项目（竞品名单）同一群用户
-  fit: jsonb("fit").$type<{ noGo: string | null; near: boolean; at: string }>(),
+  // 和你的关系（fit 步骤，模型判断）：noGo 落在哪个不做的领域（没有为 null），near 是否和你正在做的项目（竞品名单）同一群用户，team 小团队难做的原因
+  fit: jsonb("fit").$type<{ noGo: string | null; near: boolean; team?: string | null; at: string }>(),
 });
 
 /**
@@ -628,7 +627,7 @@ export const favorites = pgTable("favorites", {
   updatedAt: ts("updated_at").notNull(),
 });
 
-/** 你收藏的评论（App 详情页的评论、需求页的原话），作为证据留着回看 */
+/** 你收藏的评论（App 详情页的评论），作为证据留着回看 */
 export const favoriteReviews = pgTable("favorite_reviews", {
   reviewId: text("review_id").primaryKey(),
   note: text("note"),
@@ -638,9 +637,8 @@ export const favoriteReviews = pgTable("favorite_reviews", {
 });
 
 /**
- * 看过的卡片：在屏幕上停留 5 秒以上，或点开了详情。手机和电脑共用。
- * kind：need（机会，key = 需求id:国家）、lead（线索，key = AppID:国家）、quote（需求页原话，key = 评论 id）。
- * ver：看的时候的版本（机会卡片的生成时间），卡片重写后版本不同，显示为「有更新」。
+ * 看过的卡片（2026-11-25 到 12-25）。显示它的机会、线索、需求页都删了，不再读写，数据留着。
+ * kind：need（机会，key = 需求id:国家）、lead（线索，key = AppID:国家）、quote（需求页原话，key = 评论 id）。ver：看的时候的版本
  */
 export const seen = pgTable(
   "seen",

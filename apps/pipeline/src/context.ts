@@ -1,7 +1,7 @@
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { jobRuns, type ChartType, type Country } from "@app-radar/shared";
-import { eq } from "drizzle-orm";
+import { eq } from "@app-radar/shared/orm";
 import { HttpClient } from "./http.ts";
 
 export type Ctx = {

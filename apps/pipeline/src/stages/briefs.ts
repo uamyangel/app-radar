@@ -1,4 +1,4 @@
-import { categoryBriefs, CHART_TYPES, GENRES, TOPICS, type ChartType, type Country, type Topic } from "@app-radar/shared";
+import { categoryBriefs, CHART_TYPES, GAMES_GENRE_ID, GENRES, TOPICS, type ChartType, type Country, type Topic } from "@app-radar/shared";
 import { and, eq, sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { Job, log, type Ctx } from "../context.ts";
@@ -143,7 +143,6 @@ async function buildInput(ctx: Ctx, cc: Country, genre: number) {
     where a.country = ${cc} and a.app_id = any(${pgIntArray(allIds)}::bigint[])`);
   const info = new Map(dir.map((d) => [d.app_id, d]));
 
-
   // 品类前 50 的 App 近 30 天评论标签统计，以及按 App 均衡抽样的低分评论
   const ids50 = [...top50];
   const topicRows = await db.execute<{ topic: string; n: number; apps: number }>(sql`
@@ -162,7 +161,7 @@ async function buildInput(ctx: Ctx, cc: Country, genre: number) {
   const appIds = new Set([...mentioned, ...samples.map((x) => x.app_id)]);
   const appDir = [...appIds].map((id) => {
     const a = info.get(id);
-    return a ? { app_id: id, name: a.name, developer: a.developer, rating: a.rating, rating_count: a.rating_count, version: a.version, version_date: a.version_date, is_game: a.genre_id === 6014, about: a.one_liner ?? a.about } : { app_id: id };
+    return a ? { app_id: id, name: a.name, developer: a.developer, rating: a.rating, rating_count: a.rating_count, version: a.version, version_date: a.version_date, is_game: a.genre_id === GAMES_GENRE_ID, about: a.one_liner ?? a.about } : { app_id: id };
   });
 
   const payload = {

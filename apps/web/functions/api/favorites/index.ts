@@ -18,7 +18,7 @@ export const onRequestGet = api(z.object({}), async (_q, db): Promise<FavoritesR
     from favorites f
     left join lateral (select * from apps where app_id = f.app_id order by (country = f.country) desc limit 1) a on true
     left join app_markets am on am.app_id = f.app_id
-    left join lateral (select sum(usd)::float8 usd, sum(usd_prev)::float8 prev, sum((select avg(greatest(x, 0)) from unnest(series[22:28]) x))::float8 week, max(last_on)::text last from app_money where app_id = f.app_id) m on true
+    left join lateral (select sum(usd)::float8 usd, sum(usd_prev)::float8 prev, sum((select avg(x) filter (where x >= 0) from unnest(series[22:28]) x))::float8 week, max(last_on)::text last from app_money where app_id = f.app_id) m on true
     order by f.created_at desc`);
   const reviews = await db.execute<FavoriteReviewRow>(sql`
     select f.review_id "reviewId", f.note, ${iso(sql`f.created_at`)} "createdAt",

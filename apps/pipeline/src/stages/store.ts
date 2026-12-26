@@ -1,11 +1,12 @@
-import { appStoreChanges, apps, type Country } from "@app-radar/shared";
-import { and, eq, sql } from "drizzle-orm";
+import { appStoreChanges, apps, GAMES_GENRE_ID, type Country } from "@app-radar/shared";
+import { EARN } from "@app-radar/shared/markets";
+import { and, eq, sql } from "@app-radar/shared/orm";
 import { parseWebApp, WEB_HEADERS, webAppUrl, type StorePage } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
 import { trackedIds, watchIds } from "./apps.ts";
 
 /** 赛道页要比价格的 App：在赚钱的新人，加上新人赚得最多的 120 个赛道里每个赛道的前 5 名。价格不常变，每个 App 一周抓一次 */
-const MARKETS = 120, PER_MARKET = 5, NEWCOMER_USD = 2000, MARKET_EVERY_DAYS = 7, MARKET_PER_DAY = 250;
+const MARKETS = 120, PER_MARKET = 5, MARKET_EVERY_DAYS = 7, MARKET_PER_DAY = 250;
 async function marketIds(ctx: Ctx, cc: Country): Promise<number[]> {
   if (!ctx.db) return [];
   const rows = await ctx.db.execute<{ id: number }>(sql`
@@ -17,7 +18,7 @@ async function marketIds(ctx: Ctx, cc: Country): Promise<number[]> {
              row_number() over (partition by coalesce(k.merged_into, k.id) order by m.usd desc) rn
       from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id where m.country = ${cc})
     select r.app_id::float8 id from ranked r join apps a on a.app_id = r.app_id and a.country = ${cc}
-    where ((r.newcomer and r.usd >= ${NEWCOMER_USD}) or (r.hot and r.rn <= ${PER_MARKET}))
+    where ((r.newcomer and r.usd >= ${EARN}) or (r.hot and r.rn <= ${PER_MARKET}))
       and (a.store_checked_on is null or a.store_checked_on <= ${ctx.date}::date - ${MARKET_EVERY_DAYS}::int)
     order by a.store_checked_on nulls first, r.usd desc limit ${ctx.limit ?? MARKET_PER_DAY}`);
   return rows.map((r) => r.id);
@@ -30,7 +31,7 @@ async function pairIds(ctx: Ctx, cc: Country): Promise<number[]> {
   const rows = await ctx.db.execute<{ id: number }>(sql`
     with on_chart as (
       select c.chart_type t, u.id from chart_snapshots c, unnest(c.app_ids) u(id)
-      where c.country = ${cc} and c.chart_type in ('paid', 'grossing') and c.genre_id > 0 and c.genre_id <> 6014 and c.snapshot_date > ${ctx.date}::date - 35)
+      where c.country = ${cc} and c.chart_type in ('paid', 'grossing') and c.genre_id > 0 and c.genre_id <> ${GAMES_GENRE_ID} and c.snapshot_date > ${ctx.date}::date - 35)
     select a.app_id::float8 id from (select id from on_chart group by id having count(distinct t) = 2) p join apps a on a.app_id = p.id and a.country = ${cc}
     where a.price > 0 and a.store_checked_on is null order by a.rating_count desc nulls last limit ${ctx.limit ?? PAIRS_PER_DAY}`);
   return rows.map((r) => r.id);

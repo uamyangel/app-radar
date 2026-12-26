@@ -2,6 +2,7 @@
  * 自检：每次算完赛道就查一遍，不调 AI。查的是「程序照常跑完、页面却是错的」这一类，步骤自己报错的不归这里管。
  * 云端查出问题让任务失败，GitHub 会发邮件；本机查出问题发通知，一天一次（cli.ts）。
  */
+import { COUNTRIES, type Country } from "@app-radar/shared";
 import { spotOf, whyNot, EARN, baits, type Brief, type MarketData } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { BRIEF_VERSION, BRIEFS_DUE, dated, textsOf } from "./briefs.ts";
@@ -23,7 +24,6 @@ const STUCK_H = 6;
 const DUE_DAYS = 4;
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] ?? 0; };
-const CC: Record<string, string> = { us: "美国", jp: "日本", cn: "中国" };
 const some = (xs: string[]) => `${xs.slice(0, 3).join("、")}${xs.length > 3 ? `等${xs.length}个` : ""}`;
 
 /** 数据齐不齐 */
@@ -33,8 +33,8 @@ function data(f: Facts, day: string): Problem[] {
   const short = (at: number | undefined, before: number[]) => before.length >= 3 && (at ?? 0) < median(before) * 0.9;
   for (const [cc, xs] of Map.groupBy(f.charts, (x) => x.cc)) {
     const last = xs.map((x) => x.day).sort().at(-1)!, at = xs.find((x) => x.day === day), before = xs.filter((x) => x.day < day);
-    if (lag(last) > 1) out.push({ key: `charts:${cc}`, text: `${CC[cc]}的榜单停在${last}` });
-    else if (short(at?.lists, before.map((x) => x.lists)) || short(at?.apps, before.map((x) => x.apps))) out.push({ key: `charts:${cc}`, text: `${CC[cc]}${day}的榜单不全：${at?.lists ?? 0}张、${at?.apps ?? 0}个App` });
+    if (lag(last) > 1) out.push({ key: `charts:${cc}`, text: `${COUNTRIES[cc as Country].name}的榜单停在${last}` });
+    else if (short(at?.lists, before.map((x) => x.lists)) || short(at?.apps, before.map((x) => x.apps))) out.push({ key: `charts:${cc}`, text: `${COUNTRIES[cc as Country].name}${day}的榜单不全：${at?.lists ?? 0}张、${at?.apps ?? 0}个App` });
   }
   const last = f.ratings.map((x) => x.day).sort().at(-1) ?? null, at = f.ratings.find((x) => x.day === day);
   if (lag(last) > 1) out.push({ key: "ratings", text: `评分停在${last ?? "没有数据"}` });

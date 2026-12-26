@@ -3,6 +3,7 @@
  * 统一成「系统提示 + 用户输入 → 文本」。不开任何工具，在一个空目录里运行，避免读到项目文件。
  */
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,9 @@ function run(cmd: string, args: string[], input: string, timeoutMs: number): Pro
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => { p.kill("SIGTERM"); reject(new CallFailed(`${cmd} 超时（${timeoutMs / 1000}s）`)); }, timeoutMs);
+    // 先设编码再拼：一个汉字可能被切在两块数据之间，逐块转字符串会变成乱码
+    p.stdout.setEncoding("utf8");
+    p.stderr.setEncoding("utf8");
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
     // 命令不在 PATH 里也算没调通，不然认不出来，会把每一次调用都试一遍
@@ -98,7 +102,7 @@ export async function complete(provider: Provider, model: string | undefined, sy
   }
 
   // codex exec：最终回复写到文件里
-  const out = join(WORKDIR, `codex-${process.pid}-${Date.now()}.txt`);
+  const out = join(WORKDIR, `codex-${randomUUID()}.txt`);
   const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-o", out];
   if (model) args.push("--model", model);
   args.push("-");

@@ -1,5 +1,5 @@
 import { appRatingDaily, apps, appVersions, chartSnapshots, type Country } from "@app-radar/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "@app-radar/shared/orm";
 import { lookupUrl, parseLookup, type AppInfo } from "../apple.ts";
 import { Job, log, type Ctx } from "../context.ts";
 
@@ -53,7 +53,7 @@ export async function runApps(ctx: Ctx) {
   ctx.mem.appGenres = new Map();
   if (snaps.length === 0) job.error("当天没有榜单快照，先跑 charts 阶段");
 
-  for (const cc of ctx.countries) {
+  countries: for (const cc of ctx.countries) {
     const charted = new Set(snaps.filter((x) => x.country === cc).flatMap((x) => x.appIds));
     const tracked = await trackedIds(ctx, cc);
     s.tracked_off_chart += tracked.filter((id) => !charted.has(id)).length;
@@ -61,7 +61,7 @@ export async function runApps(ctx: Ctx) {
     s.apps_requested += ids.length;
     const size = ctx.cfg.lookup_batch_size;
     for (let i = 0; i < ids.length; i += size) {
-      if (Date.now() > ctx.deadline) { job.error("超过时间上限，提前结束"); break; }
+      if (Date.now() > ctx.deadline) { job.error("超过时间上限，提前结束"); break countries; }
       const batch = ids.slice(i, i + size);
       const r = await ctx.http.get(lookupUrl(cc, batch));
       if (!r.ok) { s.batches_failed++; job.error(`${cc} lookup 批次 ${i / size} HTTP ${r.status}`); continue; }

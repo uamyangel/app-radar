@@ -6,13 +6,13 @@
  *   关注的赛道、竞品最集中的赛道里，有新人第一次冲进畅销榜，每月约 2000 美元以上
  * 每周摘要之外，只有这些会打扰你。
  */
+import { COUNTRIES, type Country } from "@app-radar/shared";
 import { coreFeature, coreSnippet, modelSnippet, notesKind, priceMoves } from "@app-radar/shared/digest";
-import { shortName, usdText } from "@app-radar/shared/markets";
+import { EARN, shortName, usdText } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { notify } from "./auto.ts";
 import { log, type RunCtx } from "./runner.ts";
 
-const CC: Record<string, string> = { us: "美国", jp: "日本", cn: "中国" };
 const CHART: Record<string, string> = { paid: "付费榜", grossing: "畅销榜" };
 type Iap = { name: string; price: number; priceText: string };
 
@@ -36,7 +36,7 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
       -- 评分不到 50 的竞品冲榜可能只是几十单，只进周报
       and a.rating_count >= 50
       and not exists (select 1 from pos q where q.app_id = p.app_id and q.country = p.country and q.chart_type = p.chart_type and q.genre_id = p.genre_id and q.d = days.y and q.rk <= 10)`);
-  for (const r of ranks) found.push({ key: `rank:${r.appId}:${r.country}:${r.chart}:${r.d}`, text: `竞品 ${r.name} 进了${CC[r.country]}${CHART[r.chart]}第 ${r.rk}` });
+  for (const r of ranks) found.push({ key: `rank:${r.appId}:${r.country}:${r.chart}:${r.d}`, text: `竞品 ${r.name} 进了${COUNTRIES[r.country as Country].name}${CHART[r.chart]}第 ${r.rk}` });
 
   const vers = await ctx.db.execute<{ appId: number; name: string; version: string; notes: string | null }>(sql`
     with w(app_id, country) as (values ${sql.raw(pairs.join(","))})
@@ -68,7 +68,7 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     order by c.app_id, array_position(array['us', 'jp', 'cn'], c.country)`);
   for (const same of Map.groupBy(changes.map((c) => ({ ...c, moves: priceMoves(c) })).filter((c) => c.moves.length), (c) => `${c.appId}:${c.seenOn}`).values()) {
     const c = same[0]!;
-    found.push({ key: `store:${c.appId}:${same.map((x) => x.country).join("+")}:${c.seenOn}`, text: `竞品 ${shortName(c.name)} 改价：${same.map((x) => `${CC[x.country]}${x.moves.join("、")}`).join("；")}`.slice(0, 200) });
+    found.push({ key: `store:${c.appId}:${same.map((x) => x.country).join("+")}:${c.seenOn}`, text: `竞品 ${shortName(c.name)} 改价：${same.map((x) => `${COUNTRIES[x.country as Country].name}${x.moves.join("、")}`).join("；")}`.slice(0, 200) });
   }
 
   const rivals = ctx.cfg.watch.filter((w) => w.rival).map((w) => w.id);
@@ -77,7 +77,7 @@ export async function runAlerts(ctx: RunCtx): Promise<string[]> {
     from app_money m join app_markets x on x.app_id = m.app_id join markets k on k.id = x.market_id join apps a on a.app_id = m.app_id and a.country = m.country
     where m.newcomer and (exists (select 1 from market_marks mk where mk.market_id = k.id and mk.mark = 'follow')
        or (select count(*) from app_markets y where y.market_id = k.id and y.app_id = any(${`{${rivals.join(",")}}`}::bigint[])) >= 3)
-    group by m.app_id, k.name having min(m.first_on) >= current_date - 3 and sum(m.usd) >= 2000`);
+    group by m.app_id, k.name having min(m.first_on) >= current_date - 3 and sum(m.usd) >= ${EARN}`);
   for (const j of joined) found.push({ key: `new:${j.id}`, text: `${j.market}来了新人 ${j.name}，上榜 ${j.days} 天，按现在的名次折每月约${usdText(j.usd)}` });
 
   const sent: string[] = [];

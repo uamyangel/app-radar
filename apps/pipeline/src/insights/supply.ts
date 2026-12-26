@@ -6,7 +6,7 @@
  * 每个赛道每国 28 天刷新一次；搜索接口限流约每分钟 20 次，按 3 秒一次排队。
  * 局限：每词最多 200 个结果，搜满时实际上架的只会更多，所以页面写「至少」。
  */
-import { marketSupply } from "@app-radar/shared";
+import { GAMES_GENRE_ID, marketSupply } from "@app-radar/shared";
 import type { Supply } from "@app-radar/shared/markets";
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
@@ -14,7 +14,6 @@ import { HttpClient } from "../http.ts";
 import { parseSearch, searchUrl } from "./search.ts";
 import { ask, log, recordStep, type RunCtx } from "./runner.ts";
 
-const GAMES = 6014;
 /** 搜满了接口也常常不给足 200 个：1100 次搜索里，结果要么几十个，要么挤在 150–200。到 150 就当作后面还有 */
 const FULL = 150;
 export const REFRESH_DAYS = 28;
@@ -100,7 +99,7 @@ export async function runSupply(ctx: RunCtx, opts: { maxSearches: number; market
       try { if (!r.ok) throw new Error(`HTTP ${r.status}`); hits = parseSearch(r.text); } catch (e) { ok = false; s.failed++; log("supply", `${t.name} ${cc}「${term}」失败：${String(e).slice(0, 100)}`); break; }
       capped ||= hits.length >= FULL;
       pages.push({ term, n: hits.length, top: hits.slice(0, 10).map((h) => ({ id: h.appId, name: h.name, ratings: h.ratings, released: h.released })) });
-      for (const h of hits) if (h.genre !== GAMES && h.released && h.released >= cutoff && (!t.genres.length || t.genres.includes(h.genre ?? 0))) fresh.set(h.appId, h);
+      for (const h of hits) if (h.genre !== GAMES_GENRE_ID && h.released && h.released >= cutoff && (!t.genres.length || t.genres.includes(h.genre ?? 0))) fresh.set(h.appId, h);
     }
     if (!ok) continue;
     const cands = [...fresh.values()].slice(0, 120);

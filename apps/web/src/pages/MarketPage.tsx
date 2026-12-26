@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { CURRENCY, ladder, PERIOD_ZH, periodText, priceIn, type Period, type StorePrice } from "@app-radar/shared/price";
-import { baits, EARN, spotOf, steady, whyNot, type MarketSide, type Spot } from "@app-radar/shared/markets";
+import { baits, CCS, EARN, spotOf, steady, whyNot, type MarketSide, type Spot } from "@app-radar/shared/markets";
 import type { Cc, MarketPlayer, MarketQuote, MarketResp } from "../../functions/_lib/types.ts";
 import { AppIcon, ErrorBox } from "../components/bits.tsx";
 import { useApi } from "../lib/api.ts";
@@ -13,7 +13,6 @@ import { Flow } from "../market/Flow.tsx";
 import { PriceStrip } from "../market/PriceStrip.tsx";
 import { rivalsQs } from "./MarketsPage.tsx";
 
-const CCS: Cc[] = ["us", "jp", "cn"];
 /** 前几个新人摊开看截图，其余一行一个 */
 const BIG = 6;
 /** 低于这个数的不摊开讲：付费榜尾巴上偶尔露一下 */
@@ -83,7 +82,6 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
   const risks = d.brief?.risks.filter((x) => !BG.test(x)) ?? [], known = d.brief?.risks.filter((x) => BG.test(x)).map((x) => x.replace(BG, "")) ?? [];
   // 路现在还通不通：站稳的新人里最晚上架的那个
   const young = has.filter((a) => a.indie && !baits(a.reviews) && a.released && a.spot.last === d.asOf && steady(a.spot, d.asOf)).sort((a, b) => b.released!.localeCompare(a.released!))[0];
-  const row = { asOf: d.asOf };
   const outside = d.brief?.outside && (scope === "all" || d.brief.outside.cc.includes(scope)) ? d.brief.outside.text : null;
   const share = shareTitle(s, freshN, gone.length, scope === "all" ? "" : CC_ZH[scope], scope === "all" ? d.data.by : undefined);
   const partial = !!outside && !!d.brief?.outside?.most, title = oddsTitle(tried, s, share, partial), removed = gone.filter((g) => g.spot.gone).length;
@@ -130,7 +128,7 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
           <ul className="mt-5 grid gap-x-8 gap-y-10 md:grid-cols-2">
             {fresh.slice(0, BIG).map((a) => <Fresh key={a.id} a={a} angle={angle.get(a.id)} asOf={d.asOf} line={lineOf(d, a.id, scope)} />)}
           </ul>
-          {fresh.length > BIG && <PlayerRows {...row} apps={fresh.slice(BIG)} sub={(a) => angle.get(a.id) ?? a.about ?? a.subtitle ?? ""} />}
+          {fresh.length > BIG && <PlayerRows asOf={d.asOf} apps={fresh.slice(BIG)} sub={(a) => angle.get(a.id) ?? a.about ?? a.subtitle ?? ""} />}
         </section>
       )}
       {abroad.length > 0 && (
@@ -170,8 +168,8 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
 
       {old.length > 0 && (
         <section id="old" className={SEC}>
-          <h2 className="text-xl font-semibold">{old.some((a) => a.released && a.released >= new Date(Date.parse(d.asOf) - 365 * 86_400_000).toISOString()) ? "老产品和大团队的新品" : "老产品"}</h2>
-          <PlayerRows {...row} apps={old} sub={(a) => `${baits(a.reviews) ? `${baitText(a.reviews!)}。` : ""}${a.about ?? a.subtitle ?? ""}`} />
+          <h2 className="text-xl font-semibold">{old.some((a) => a.released && a.released >= new Date(Date.parse(d.asOf) - 365 * 86_400_000).toISOString().slice(0, 10)) ? "老产品和大团队的新品" : "老产品"}</h2>
+          <PlayerRows asOf={d.asOf} apps={old} sub={(a) => `${baits(a.reviews) ? `${baitText(a.reviews!)}。` : ""}${a.about ?? a.subtitle ?? ""}`} />
         </section>
       )}
 
@@ -179,14 +177,14 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
         <section className="mt-14">
           <h2 className="text-xl font-semibold">差评集中骂扣费的新App</h2>
           <p className="mt-1 text-ink-2">一共每月{fmtUsd(bait.reduce((n, a) => n + a.spot.usd, 0))}，没算进新人的钱。</p>
-          <PlayerRows {...row} apps={bait} sub={(a) => baitText(a.reviews!)} />
+          <PlayerRows asOf={d.asOf} apps={bait} sub={(a) => baitText(a.reviews!)} />
         </section>
       )}
 
       {gone.length > 0 && (
         <section id="gone" className={SEC}>
           <h2 className="text-xl font-semibold">最近掉出榜单的新人</h2>
-          <PlayerRows {...row} max={5} apps={gone} sub={(a) => a.about ?? a.subtitle ?? ""} was />
+          <PlayerRows asOf={d.asOf} max={5} apps={gone} sub={(a) => a.about ?? a.subtitle ?? ""} was />
         </section>
       )}
       {trying.length > 0 && <Down key={scope} xs={trying} paid={paid} asOf={d.asOf} />}
@@ -198,7 +196,6 @@ export function MarketPage({ id, search }: { id: number; search: string }) {
           </ul>
         </section>
       )}
-
 
       {d.opps.length > 0 && (
         <section className="mt-14">

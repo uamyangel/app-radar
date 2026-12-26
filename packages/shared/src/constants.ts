@@ -1,7 +1,7 @@
 export const COUNTRIES = {
-  us: { name: "美国", needsTranslation: true },
-  cn: { name: "中国", needsTranslation: false },
-  jp: { name: "日本", needsTranslation: true },
+  us: { name: "美国" },
+  cn: { name: "中国" },
+  jp: { name: "日本" },
 } as const;
 export type Country = keyof typeof COUNTRIES;
 export const COUNTRY_CODES = Object.keys(COUNTRIES) as Country[];

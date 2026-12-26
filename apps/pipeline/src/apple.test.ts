@@ -63,6 +63,8 @@ test("语言检测", () => {
   assert.equal(detectLang("kyc 别搞啊"), "zh");
   assert.equal(detectLang("❤️❤️❤️ 67"), "unknown");
   assert.equal(detectLang("ok"), "unknown");
+  assert.equal(detectLang("・没有标签页组 ・搜索也不好用"), "zh"); // 中间的点、长音符不是假名
+  assert.equal(detectLang("I used this app so much ヾ(˶ᵔ ᗜ ᵔ˶)"), "other");
 });
 
 test("商店页：副标题取 iPhone 的，内购带价格，没有内购时为空", () => {

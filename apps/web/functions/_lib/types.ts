@@ -5,7 +5,6 @@ export type MetaResp = {
   genres: { id: number; zh: string; en: string; tier: "all" | "core" | "secondary" }[];
   charts: { code: "free" | "paid" | "grossing"; name: string }[];
   dates: string[]; // 倒序
-  lastRuns: { stage: string; status: string; finishedAt: string | null }[];
 };
 
 export type ChartRow = {
@@ -27,7 +26,6 @@ export type ChartRow = {
   signalTags: string[] | null; // 市场信号标签（陈旧在榜、付费利基…），只对白名单内的 App
 };
 export type ChartsResp = { date: string | null; historyDays: number; rows: ChartRow[] };
-
 
 export type AppBasic = { appId: number; country: string; name: string; developer: string | null; iconUrl: string | null };
 export type AppResp = {
@@ -69,7 +67,6 @@ export type ReviewsResp = { reviews: Review[]; hasMore: boolean };
 
 export type SearchResp = { markets: { id: number; name: string; usd: number }[]; apps: { id: number; cc: string; name: string; developer: string | null; about: string | null; icon: string | null; usd: number | null }[] };
 
-
 /** 你对一张卡片的标注 */
 export type Feedback = { verdict: "up" | "down"; note: string | null; updatedAt: string };
 
@@ -80,14 +77,6 @@ export type OppCard = {
   showcase: number[]; incumbent: number | null;
   money: string; why_now: string[]; complaints: string; incumbent_note: string; risks: string; next: string;
   quote_ids: string[];
-};
-/** rising 起量且赚钱 / paid_new 付费新品 */
-export type EventKind = "rising" | "paid_new";
-export type EventMetrics = {
-  age: number; ratings: number; per_day: number; per_day_7d: number | null; rank: number;
-  rating_avg: number | null; best_rank: number | null; best_chart: string | null; suspicious: boolean | null; older_apps: string[];
-  /** 近 7 天本品类付费榜、畅销榜的最好名次和在榜天数；2026-11-30 之前触发的事件没有 */
-  paid_best?: number | null; paid_days?: number; grossing_best?: number | null; grossing_days?: number;
 };
 /** 商店页的内购项目 */
 export type Iap = { name: string; price: number; priceText: string };
@@ -115,12 +104,6 @@ export type FavoriteReviewRow = {
 export type FavoritesResp = { rows: FavoriteRow[]; reviews: FavoriteReviewRow[] };
 export type ReviewFavorite = { note: string | null };
 export type ReviewFavoritesResp = { items: Record<string, ReviewFavorite> };
-
-// ───────── 看过的卡片 ─────────
-export const SEEN_KINDS = ["lead", "quote"] as const;
-export type SeenKind = (typeof SEEN_KINDS)[number];
-/** key -> 看的时候的版本（没有版本为 null）；不在里面的就是没看过 */
-export type SeenResp = { seen: Record<string, string | null> };
 
 // ───────── 追踪名单 ─────────
 export type WatchApp = {

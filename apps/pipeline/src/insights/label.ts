@@ -40,13 +40,13 @@ const SYSTEM = `你在给 App Store 的 App 归「赛道」。赛道 = 用户会
 每个 App 都要出现，id 原样返回。只输出 JSON：
 {"apps":[{"id":123,"m":5,"m2":null},{"id":456,"m":-1,"m2":12}],"new":[{"key":-1,"name":"蜂箱管理","description":"养蜂人记录蜂箱检查和产蜜"}]}`;
 
+/** 20 个品类都归。insights.include_genres 排除的四类（社交、购物、新闻、娱乐）只是不从里面挖需求，不归类的话赛道的总收入和占比就是错的：Life360 在社交里，AI 角色聊天大半在娱乐里 */
+const genres = (cfg: RunCtx["cfg"]) => `{${cfg.genres.filter((g) => g > 0).join(",")}}`;
 /**
  * 要归类的 App：不是品牌方的，满足任一条（平台和内容方只看第一条：它们不算新人，但赛道的钱里少了 ChatGPT、Spotify 就不成立）：
  *   近 35 天在品类畅销榜前 100 至少 3 天；付费榜前 10 至少 3 天；上架一年内、付费榜或免费榜前 30 至少 3 天；
  *   在追踪名单、收藏或机会事件里
  */
-/** 20 个品类都归。insights.include_genres 排除的四类（社交、购物、新闻、娱乐）只是不从里面挖需求，不归类的话赛道的总收入和占比就是错的：Life360 在社交里，AI 角色聊天大半在娱乐里 */
-const genres = (cfg: RunCtx["cfg"]) => `{${cfg.genres.filter((g) => g > 0).join(",")}}`;
 export const marketUniverse = (cfg: RunCtx["cfg"]) => sql`
   select t.app_id from (
     select u.app_id, c.country,

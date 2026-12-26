@@ -1,5 +1,5 @@
 import { chartSnapshots } from "@app-radar/shared";
-import { sql } from "drizzle-orm";
+import { sql } from "@app-radar/shared/orm";
 import {
   legacyChartUrl, marketingChartUrl, MARKETING_CHARTS, parseLegacyChart, parseMarketingChart, type ChartEntry,
 } from "../apple.ts";
@@ -14,10 +14,10 @@ export async function runCharts(ctx: Ctx) {
   const s = { attempted: 0, saved: 0, legacy_failed: 0, fallback_marketing: 0, empty: 0, unavailable: 0 };
   ctx.mem.snapshots = [];
 
-  for (const cc of ctx.countries) {
+  countries: for (const cc of ctx.countries) {
     for (const genre of ctx.genres) {
       for (const chart of ctx.charts) {
-        if (Date.now() > ctx.deadline) { job.error("超过时间上限，提前结束"); break; }
+        if (Date.now() > ctx.deadline) { job.error("超过时间上限，提前结束"); break countries; }
         s.attempted++;
         const key = `${cc}/${genre}/${chart}`;
         let entries: ChartEntry[] | null = null;

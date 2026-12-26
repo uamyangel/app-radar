@@ -97,7 +97,7 @@ export async function pendingWork(db: Db, cfg: Config) {
                          max(finished_at) filter (where stage = 'insights:events' and status = 'ok') events_at,
                          max(finished_at) filter (where stage = 'insights:checks' and status = 'ok') checks_at,
                          max(finished_at) filter (where stage = 'insights:trends' and status = 'ok') trends_at,
-                         max(finished_at) filter (where stage = 'apps' and status = 'ok') apps_at from job_runs)
+                         max(finished_at) filter (where stage = 'apps' and status in ('ok', 'partial')) apps_at from job_runs)
     select coalesce(least(last.money_at, last.events_at, last.checks_at, last.trends_at) < last.apps_at, true) stale, -- 断在哪一步都要补上
            (select count(*) from (${unlabeled(cfg)}) u)::int unlabeled,
            (select count(*) from (${undescribed}) u)::int undescribed,

@@ -128,10 +128,10 @@ https://itunes.apple.com/{cc}/rss/customerreviews/page={1..10}/id={appId}/sortby
 ## 4. 架构
 
 ```
-GitHub Actions（私有仓库，每天定时）
+GitHub Actions（公开仓库，每 6 小时触发，每天采一次）
   └─ TypeScript 采集管道（Node 22）
        ├─ 抓榜单 → 抓详情 → 抓评论
-       ├─ DeepSeek：翻译（每天）+ 摘要/简报（每周）
+       ├─ DeepSeek：摘要/简报（每周；评论不翻译，见 7.1）
        └─ 写入 Railway Postgres
                      ↑
 Cloudflare Pages（前端） + Pages Functions（只读 API）
@@ -257,10 +257,10 @@ job_runs (
 1. **榜单**：3 个国家/地区 × 21（20 个品类 + 总榜）× 3 个榜单，写入 `chart_snapshots`。
 2. **App 详情**：对当天所有出现在榜单里的 App、追踪名单里的 App 和机会事件里的 App（2026-12-11）批量调用 lookup，更新 `apps`，并写入 `app_rating_daily`。
 2a. **商店页**（2026-12-11）：对追踪名单和机会 App 每天读一次 App Store 网页的 catalog 接口，更新 `apps` 的副标题和热门内购项目，有变化时写 `app_store_changes`。
-3. **评论**：只抓每个榜单**前 20 名**的 App（去重后，2026-12-11 由前 50 改为前 20），每个 App 每天抓第 1 页，按 `review_id` 去重入库。机会事件里的 App 同追踪名单一样，不受名次限制、每天都抓。
-   - App 第一次进入评论采集范围时，回填最多 N 页（可配置，默认 3 页）。
+3. **评论**：只抓每个榜单**前 20 名**的 App（去重后，2026-12-11 由前 50 改为前 20），每个 App 每天从最新的开始翻页，遇到已入库的就停，最多 20 页（每页 20 条），按 `review_id` 去重入库。机会事件里的 App 同追踪名单一样，不受名次限制、每天都抓。
+   - App 第一次进入评论采集范围时，回填最多 N 页（可配置，现在 20 页）。
    - **追踪名单例外**（2026-12-01 经确认）：`config.yaml` 的 `watch` 里的 App 不管在不在榜、排第几，每天都采评论，第一次进入时同样回填。名单按国家列出，只写实际上架的国家。标了 `full_history: true` 的，第一次回填不设页数上限，翻到没有下一页（2026-12-08）。
-4. **翻译**：对 `lang != zh` 且未翻译的评论批量翻译（详见第 7 节）。
+4. ~~翻译~~：2026-11-20 起不在后台翻译评论（经确认，见第 7.1 节）。
 5. **每周一额外执行**：生成 App 摘要和品类简报。
 6. **赛道数字**（2026-12-23）：采集结束后重算每个 App 的月收入和每个赛道的合计，不调 AI（`docs/market-method.md`）。
 
@@ -274,7 +274,7 @@ job_runs (
 
 ### 6.3 定时
 
-GitHub Actions 每天北京时间凌晨运行一次（cron 用 UTC 表示，分钟数不要用 0，避开整点高峰），同时支持手动触发（`workflow_dispatch`）。运行环境：Node 22 + pnpm，启用依赖缓存。
+GitHub Actions 每 6 小时触发一次（2026-12-05，GitHub 的定时会晚几小时甚至漏一天），这个国家当天已经采完就退出；cron 用 UTC 表示，分钟数不要用 0，避开整点高峰，同时支持手动触发（`workflow_dispatch`）。运行环境：Node 22 + pnpm，启用依赖缓存。
 
 ## 7. 大模型处理（DeepSeek）
 
@@ -282,16 +282,16 @@ GitHub Actions 每天北京时间凌晨运行一次（cron 用 UTC 表示，分�
 - 统一封装成一个 LLM 客户端：自动重试、JSON 输出校验（校验失败时重试一次再跳过）、token 计数。
 - **每日预算上限**（配置项）：累计估算费用达到上限后停止调用大模型，剩余工作留到第二天，并写入日志。
 
-### 7.1 评论翻译（每日）
+### 7.1 评论翻译（2026-11-20 经确认，不做）
+
+页面显示评论原文，翻译交给浏览器插件「沉浸式翻译」。入库时仍按下面的规则标语言，插件靠它跳过中文；译文列留着不写。
 
 - 语言检测（本地规则，不调用大模型）：
-  - 含日文假名（平假名或片假名）→ 判为日文，需要翻译；
-  - 以汉字为主且不含假名 → 判为中文，跳过翻译（繁体中文也跳过，不转简体）；
-  - 其余情况（英文等）→ 需要翻译；
-  - 判断不了的（例如只有 emoji 或极短文本）→ 交给 DeepSeek 在翻译时一并判断，原文已经是中文的就返回空译文。
+  - 含日文假名（平假名或片假名）→ 判为日文；
+  - 以汉字为主且不含假名 → 判为中文（繁体也算）；
+  - 其余情况（英文等）→ 其他语言；
+  - 判断不了的（例如只有 emoji 或极短文本）→ 记为未知。
   - 如果实测发现规则误判较多，可以换用轻量的 JS 语言检测库，记入 `DECISIONS.md`。
-- 批量翻译：每次调用处理约 20 条评论，输入输出都用 JSON，以 `review_id` 对应。
-- 译文风格：忠实、口语化，保留语气和情绪，不润色，不总结。
 
 ### 7.2 App 周度摘要
 
@@ -337,7 +337,7 @@ GitHub Actions 每天北京时间凌晨运行一次（cron 用 UTC 表示，分�
 
 ### 8.1 总体
 
-- 默认显示中文，**全局一个开关可以切换"中文 / 原文"**；每条评论也可以单独切换。
+- 默认显示中文；评论显示原文，要看中文用浏览器插件（2026-11-20 经确认）。
 - 筛选条件同步到 URL 参数（方便收藏和分享），并用 localStorage 记住上次的选择。
 - 桌面端优先，手机上也能正常浏览。
 
@@ -355,8 +355,8 @@ GitHub Actions 每天北京时间凌晨运行一次（cron 用 UTC 表示，分�
 
 **榜单页（`/charts`，原首页）**
 1. 榜单表格：排名、相对昨天和 7 天前的排名变化、图标、名称（附一句话中文简介）、开发者、评分、评分数、价格。
-3. 标签：新上榜、急升（7 天内上升 ≥ 20 名）、低分高排名。
-4. 快捷筛选：只看新上榜、只看急升、只看低分高排名。
+2. 标签：新上榜、急升（7 天内上升 ≥ 20 名）、低分高排名。
+3. 快捷筛选：只看新上榜、只看急升、只看低分高排名。
 
 **App 详情页**
 1. 基本信息：图标、名称、开发者、折算的月收入、评分、内购价格、首发和更新时间、所在赛道、商店链接。
@@ -364,7 +364,7 @@ GitHub Actions 每天北京时间凌晨运行一次（cron 用 UTC 表示，分�
 3. 收入、排名、评分走势；内购项目。
 4. 评论：按星级筛选、搜评论里的字、低分在前或最新在前；分页加载。
 
-### 8.3 API（只读）
+### 8.3 API
 
 ```
 GET /api/meta                                   国家/地区、品类、可用日期
@@ -372,7 +372,11 @@ GET /api/charts?country&genre&chart&date        榜单（附排名变化和标�
 GET /api/markets                                赛道列表
 GET /api/markets/:id                            赛道详情（成员、简报、供给、走势）
 GET /api/newcomers                              新人
-GET /api/market-marks、POST                     关注、不做（写入账号）
+POST /api/market-marks                          关注、不做（写入账号）
+GET /api/watch?country&ids                      竞品（追踪名单）和近 30 天动态
+GET /api/favorites、/api/favorites/:id，POST /api/favorites  收藏的 App
+GET、POST /api/review-favorites                 收藏的评论
+POST /api/opportunity-feedback                  以前的机会卡片有没有用
 GET /api/search?q                               搜赛道、App、开发者
 GET /api/opportunities?view=liked|ids           以前的机会卡片
 GET /api/apps/:id?country                       App 详情 + 摘要
@@ -380,7 +384,7 @@ GET /api/apps/:id/ranks?country&days            排名走势
 GET /api/apps/:id/reviews?country&rating&text&sort&page  评论
 ```
 
-所有查询都要参数化，并给 API 加短时缓存（数据每天只更新一次）。
+所有查询都要参数化，并给不带个人标注的 API 加短时缓存（数据一天只更新几次）。
 
 ## 9. 配置（config.yaml）
 
@@ -393,9 +397,10 @@ genres: [0, 6007, 6000, 6017, 6013, 6020, 6015, 6002, 6027, 6008, 6012, 6026, 60
 charts: [free, paid, grossing]
 chart_limit: 100
 reviews:
-  top_n_per_chart: 20       # 2026-12-11 由 50 改为 20
-  pages_per_day: 1
-  backfill_pages: 3
+  top_n_core: 20            # 总榜和核心品类；2026-12-11 由 50 改为 20
+  top_n_secondary: 20       # 次要品类
+  max_pages_per_day: 20     # 每页 20 条，遇到已入库的就停
+  backfill_pages: 8         # 和上一行取较大的
 watch:                      # 追踪名单：不受榜单名次限制，每天更新详情、评分和评论（第 6.1 节）
   - { id: 6751240418, countries: [cn, jp, us] }  # 每项一行注释写 App 名
 http:
@@ -404,7 +409,6 @@ http:
 llm:
   provider: deepseek
   model: "<按官方文档填写>"
-  translate_batch_size: 20
   daily_budget_cny: 10
 flags:
   low_rating_threshold: 4.0

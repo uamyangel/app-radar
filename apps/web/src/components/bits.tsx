@@ -1,13 +1,4 @@
-/** 小组件：评分星、排名变化、App 图标、空状态 */
-
-export function Stars({ value, size = "text-sm" }: { value: number | null; size?: string }) {
-  if (value === null) return <span className="text-ink-3">–</span>;
-  return (
-    <span className={`tabular ${size}`} aria-label={`评分 ${value.toFixed(1)}`}>
-      <span className={value < 4 ? "text-down" : "text-ink"}>★</span> {value.toFixed(1)}
-    </span>
-  );
-}
+/** 小组件：排名变化、App 图标、空状态 */
 
 /** 排名变化：正数 = 上升。prev 为空时：有历史数据就是新进榜，没有就不显示 */
 export function Delta({ now, prev, hasHistory }: { now: number; prev: number | null; hasHistory: boolean }) {

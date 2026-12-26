@@ -6,7 +6,6 @@
  */
 import { GENRES, reviewExtractions, reviewStatements } from "@app-radar/shared";
 import { KINDS } from "@app-radar/shared/needs";
-export { KINDS };
 import { sql } from "@app-radar/shared/orm";
 import { z } from "zod";
 import { pgIntArray, pgTextArray } from "../stages/scope.ts";

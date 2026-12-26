@@ -253,7 +253,6 @@ const CARD_SYSTEM = `你是老板的幕僚，给他写一页机会卡片。老�
 type OppRow = { id: number; name: string; description: string | null };
 type EventRow = { id: number; kind: EventKind; app_id: number; country: string; detected_on: string; latest: Metrics; checks: Record<string, unknown> };
 
-/** 写卡片的输入：成员事件按 App 合并，加上评论、同场景的其他 App 和换用评论 */
 /** 各国各品类近 90 天 1–3 星评论里说收费的占比（评论 AI 归类的 pricing 标签）：订阅 App 普遍被骂收费，只有明显高于同品类才算这个机会的问题 */
 let pricingBase: { day: string; m: Map<string, { n: number; m: number }> } | null = null;
 async function pricingBaseline(db: RunCtx["db"]) {
@@ -267,6 +266,7 @@ async function pricingBaseline(db: RunCtx["db"]) {
   return pricingBase.m;
 }
 
+/** 写卡片的输入：成员事件按 App 合并，加上评论、同场景的其他 App 和换用评论 */
 export async function oppCardInput(ctx: RunCtx, opp: OppRow) {
   const db = ctx.db;
   const events = await db.execute<EventRow>(sql`

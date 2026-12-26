@@ -22,20 +22,20 @@ export function CategoryPage({ meta, filters, setFilters }: Props) {
 
   return (
     <main className="mx-auto max-w-6xl px-4 pb-16">
-        <div className="strip mt-5 mb-4 flex items-baseline gap-5 text-sm whitespace-nowrap" role="radiogroup" aria-label="快捷筛选">
-          <button role="radio" aria-checked={quick === ""} className={quick === "" ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"} onClick={() => setFilters({ quick: "" })}>全部 {rows.length}</button>
-          {(["new", "surge", "lowhigh"] as const).map((k) => (
-            <button key={k} role="radio" aria-checked={quick === k} title={TAG_INFO[k].hint} className={`tabular ${quick === k ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"}`} onClick={() => setFilters({ quick: quick === k ? "" : k })}>
-              {TAG_INFO[k].label} {counts[k]}
-            </button>
-          ))}
-        </div>
-        {charts.error && <ErrorBox msg={charts.error} />}
-        {charts.loading && !charts.data && <div className="h-96 animate-pulse rounded-lg bg-surface-2" />}
-        {charts.data && (charts.data.rows.length === 0
-          ? <Empty>{charts.data.date ? "Apple这一天的这个榜单是空的" : "还没有这个榜单的数据"}</Empty>
-          : shown.length === 0 ? <Empty>没有符合条件的App</Empty>
-          : <ChartTable rows={shown} country={country} historyDays={charts.data.historyDays} />)}
+      <div className="strip mt-5 mb-4 flex items-baseline gap-5 text-sm whitespace-nowrap" role="radiogroup" aria-label="快捷筛选">
+        <button role="radio" aria-checked={quick === ""} className={quick === "" ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"} onClick={() => setFilters({ quick: "" })}>全部 {rows.length}</button>
+        {(["new", "surge", "lowhigh"] as const).map((k) => (
+          <button key={k} role="radio" aria-checked={quick === k} title={TAG_INFO[k].hint} className={`tabular ${quick === k ? "font-semibold text-ink" : "text-ink-3 hover:text-ink"}`} onClick={() => setFilters({ quick: quick === k ? "" : k })}>
+            {TAG_INFO[k].label} {counts[k]}
+          </button>
+        ))}
+      </div>
+      {charts.error && <ErrorBox msg={charts.error} />}
+      {charts.loading && !charts.data && <div className="h-96 animate-pulse rounded-lg bg-surface-2" />}
+      {charts.data && (charts.data.rows.length === 0
+        ? <Empty>{charts.data.date ? "Apple这一天的这个榜单是空的" : "还没有这个榜单的数据"}</Empty>
+        : shown.length === 0 ? <Empty>没有符合条件的App</Empty>
+        : <ChartTable rows={shown} country={country} historyDays={charts.data.historyDays} />)}
     </main>
   );
 }

@@ -64,9 +64,9 @@ export function useFilters() {
     const next = { ...filters, ...patch };
     remember(next);
     const onApp = loc.path.startsWith("/app/");
-    const onLeads = ["/track", "/opps"].some((p) => loc.path.startsWith(p));
+    const keepsQuery = ["/track", "/opps"].some((p) => loc.path.startsWith(p));
     const onlyCountry = Object.keys(patch).every((k) => k === "country");
-    if (onLeads && onlyCountry) {
+    if (keepsQuery && onlyCountry) {
       const p = new URLSearchParams(loc.search);
       p.set("country", next.country);
       navigate(`${loc.path}?${p}`, { replace: true });

@@ -8,9 +8,12 @@ export function sslFor(url: string): false | "require" {
   return host === "localhost" || host === "127.0.0.1" || host.startsWith("/") ? false : "require";
 }
 
-/** opts.ssl 可覆盖默认判断（Hyperdrive：Worker 到 Hyperdrive 这段不能再套 TLS） */
-export function createDb(url: string, opts: { max?: number; ssl?: false | "require" } = {}) {
-  const client = postgres(url, { max: opts.max ?? 5, prepare: false, ssl: opts.ssl ?? sslFor(url), onnotice: () => {} });
+/**
+ * opts.ssl 可覆盖默认判断（Hyperdrive：Worker 到 Hyperdrive 这段不能再套 TLS）。
+ * opts.keepAlive：连接一直不换。postgres.js 默认用满 30–60 分钟就换一条，会话级的 advisory lock 会跟着丢
+ */
+export function createDb(url: string, opts: { max?: number; ssl?: false | "require"; keepAlive?: boolean } = {}) {
+  const client = postgres(url, { max: opts.max ?? 5, prepare: false, ssl: opts.ssl ?? sslFor(url), onnotice: () => {}, ...(opts.keepAlive ? { max_lifetime: null } : {}) });
   return { db: drizzle(client, { schema }), client };
 }
 export type Db = ReturnType<typeof createDb>["db"];

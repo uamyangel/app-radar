@@ -1,5 +1,5 @@
 import type { Db } from "@app-radar/shared/db";
-import { sql } from "drizzle-orm";
+import { sql } from "@app-radar/shared/orm";
 
 /** 各表行数和体积、最近 job_runs、当天评论来源分布 */
 export async function report(db: Db) {

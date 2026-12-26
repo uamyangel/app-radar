@@ -238,27 +238,6 @@ export function priorityOf(x: PriorityInput, genreName: (id: number) => string =
   return { score, excluded: null, crowded, small, hard, single, equivRank, devs: x.devs ?? 2, verdict: x.verdict, rankKey, parts, reasons, scaleText, main: main?.country ?? null };
 }
 
-/**
- * 进「先看」和通知的门槛，全部是能核对的条件：
- *   不是噪声（噪声判断是复核里唯一跑赢对照组的）
- *   至少两个独立开发者（一个开发者在几国都在榜，说明的是这一个 App 做成了，不是这个市场进得去）
- *   起量国家不拥挤、量看得出、小团队做得了
- * 卡片的值得看 / 观察不再当门槛：复核里值得看的「畅销榜变好」24%，对照组 39%，比随便挑还差。
- */
-export function passesTop(p: Priority | undefined): boolean {
-  return !!p && p.score !== null && topMisses(p).length === 0;
-}
-
-/** 没过「先看」门槛的是哪几条（过线的不到 3 个时，只差一条的拿来补位并写明差哪条） */
-export function topMisses(p: Priority): string[] {
-  return [
-    p.devs < 2 && "只有一个开发者",
-    p.crowded && "同类拥挤",
-    p.small && "量看不出",
-    p.hard && `小团队难做：${p.hard}`,
-  ].filter((x): x is string => !!x);
-}
-
 /** 名次曲线：每个名次取前后 4 名的中位数去掉单个 App 的抖动，再保证名次越靠后量不会更大；有数据的名次不到 30 个时返回 null */
 export function smoothCurve(raw: (number | null)[]): number[] | null {
   // 评分数偶尔会变少（重置、删评），负数当 0
@@ -286,7 +265,7 @@ export function equivRankOf(curve: number[], v: number): number | null {
  * 一个机会背后有几个独立开发者：成员 App 的开发者，加上同类搜索里近一年新上架、已过 100 评分的同一种产品（模型筛过的）。
  * 搜索出来的 App 多半不在库里、查不到开发者；不是成员、开发者也不和成员相同的，每个算一个。
  * 卡片标题常说「三个个人开发者同时在榜」，其余几个只是没触发事件，不该算个例。
- * 用在先后分、个例判断和机会页的栏目上（同一条规则），外层表别名必须是 o。
+ * 外层表别名必须是 o。
  */
 export const oppDevsSql = sql`((select count(distinct a.developer_id) from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id)
   + (select count(distinct (w->>'appId')) from opportunity_markets m cross join jsonb_array_elements(case when jsonb_typeof(m.relevance->'winners') = 'array' then m.relevance->'winners' else '[]'::jsonb end) w
@@ -294,7 +273,6 @@ export const oppDevsSql = sql`((select count(distinct a.developer_id) from oppor
        and (w->>'appId')::bigint not in (select e.app_id from opportunity_events e where e.opportunity_id = o.id)
        and not exists (select 1 from apps a2 where a2.app_id = (w->>'appId')::bigint and a2.developer_id in (
          select a.developer_id from opportunity_events e join apps a on a.app_id = e.app_id and a.country = e.country where e.opportunity_id = o.id))))::int`;
-/** 个例：独立开发者不到 2 个、只有一个国家有事件 */
 /**
  * 搜索词能不能搜到这个机会自己的 App：m 是 opportunity_markets 的别名。只数搜索候选会收的成员（近 12 个月上架或评分过 1000），
  * eligible 是这样的成员数，found 是其中出现在搜索候选里的。eligible > 0 而 found = 0 时，搜到的多半是另一种产品，同类数不可靠。
@@ -306,10 +284,10 @@ export const marketCoverSql = (m: string) => sql.raw(`
     where e.opportunity_id = ${m}.opportunity_id and e.country = ${m}.country and (a.release_date >= ${m}.checked_on - 365 or a.rating_count >= 1000)
       and exists (select 1 from jsonb_array_elements(${m}.candidates->'items') i where (i->>'appId')::bigint = e.app_id))::int "found"`);
 
-export const oppSingleSql = sql`(${oppDevsSql} < 2 and (select count(distinct e.country) from opportunity_events e where e.opportunity_id = o.id) < 2)`;
-
-/** 一次取一批机会的输入：今天和 14 天前的每日序列、最新的同类分母、品类规模参照、和你的关系 */
-/** forCard：写卡片时用，不看卡片分档和不做的领域，照样算出拥挤、规模这些依据 */
+/**
+ * 一次取一批机会的输入：今天和 14 天前的每日序列、最新的同类分母、品类规模参照、和你的关系。
+ * forCard：写卡片时用，不看卡片分档和不做的领域，照样算出拥挤、规模这些依据
+ */
 export async function loadPriority(db: Db, ids: number[], genreName?: (id: number) => string, opts: { forCard?: boolean } = {}): Promise<Map<number, Priority>> {
   const out = new Map<number, Priority>();
   if (ids.length === 0) return out;

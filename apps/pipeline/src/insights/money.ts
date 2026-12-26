@@ -2,14 +2,13 @@
  * 收入折算（docs/market-method.md 第 3 节）：把每天的畅销榜名次换成月收入，写进 app_money。不调 AI，每次整表重算。
  * 不在畅销榜、但在付费榜的日子，收入按付费榜名次一天卖几份 × 单价算：摄影这类门槛高的品类，付费榜前几名也进不了畅销榜前 100。
  */
-import { appMoney } from "@app-radar/shared";
+import { appMoney, GAMES_GENRE_ID } from "@app-radar/shared";
 import type { Cc } from "@app-radar/shared/markets";
 import { dailyUsd, evenUsd, fitMoney, floorUsd, FX, monthlyUsd, nowUsd, paidUsd, type Snapshot } from "@app-radar/shared/money";
 import { sql } from "@app-radar/shared/orm";
 import { log, recordStep, type RunCtx } from "./runner.ts";
 
 const DAYS = 35;
-const GAMES = 6014;
 /** 开发者名下上架超过一年的产品每月合计赚到这个数，它的新产品就不算新人（有现成的流量和投放能力） */
 const ESTABLISHED = 50_000;
 /** 只在付费榜上、一个月不到这个数的不留：付费榜后半段一天卖不出一份，列出来全是噪声 */
@@ -64,7 +63,7 @@ export function moneyRows({ snaps, paid, price, pure, info }: { snaps: Snapshot[
   type Acc = { cc: Cc; genre: number; id: number; at: Map<string, number>; rank: Map<string, number>; paid: Map<string, number> };
   const acc = new Map<string, Acc>();
   for (const s of snaps) {
-    if (s.genreId === 0 || s.genreId === GAMES) continue;
+    if (s.genreId === 0 || s.genreId === GAMES_GENRE_ID) continue;
     const o = overall.get(`${s.country}:${s.date}`);
     s.appIds.forEach((id, i) => {
       const k = `${id}:${s.country}`;
@@ -77,7 +76,7 @@ export function moneyRows({ snaps, paid, price, pure, info }: { snaps: Snapshot[
   }
   // 畅销榜看不见的日子，用付费榜补：下载收入是它收入的下限，又不会高过畅销榜第 100 名
   for (const s of paid) {
-    if (s.genreId === 0 || s.genreId === GAMES) continue;
+    if (s.genreId === 0 || s.genreId === GAMES_GENRE_ID) continue;
     const top = floorUsd(model, s.country, s.genreId);
     s.appIds.forEach((id, i) => {
       const k = `${id}:${s.country}`, p = price.get(`${s.country}:${id}`), a = acc.get(k);

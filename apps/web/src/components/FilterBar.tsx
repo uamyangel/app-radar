@@ -14,14 +14,14 @@ export function FilterBar({ meta, filters, onChange }: Props) {
   return (
     <div className="mx-auto mt-6 flex max-w-6xl flex-wrap items-center gap-2 px-4 sm:mt-10">
       <Seg label="国家" value={filters.country} items={meta.countries.map((c) => [c.code, c.name])} onChange={(country) => onChange({ country })} />
-          <select aria-label="品类" className={sel} value={filters.genre} onChange={(e) => onChange({ genre: Number(e.target.value), quick: "" })}>
-            {groups.map((g) => <optgroup key={g.label} label={g.label}>{g.items.map((x) => <option key={x.id} value={x.id}>{x.zh}</option>)}</optgroup>)}
-          </select>
-          <Seg label="榜单" value={filters.chart} items={meta.charts.map((c) => [c.code, c.name])} onChange={(chart) => onChange({ chart: chart as Filters["chart"], quick: "" })} />
-          <select aria-label="日期" className={`${sel} tabular`} value={filters.date ?? ""} onChange={(e) => onChange({ date: e.target.value || null })}>
-            <option value="">最新{meta.dates[0] ? `（${meta.dates[0]}）` : ""}</option>
-            {meta.dates.slice(1).map((d) => <option key={d} value={d}>{d}</option>)}
-          </select>
+      <select aria-label="品类" className={sel} value={filters.genre} onChange={(e) => onChange({ genre: Number(e.target.value), quick: "" })}>
+        {groups.map((g) => <optgroup key={g.label} label={g.label}>{g.items.map((x) => <option key={x.id} value={x.id}>{x.zh}</option>)}</optgroup>)}
+      </select>
+      <Seg label="榜单" value={filters.chart} items={meta.charts.map((c) => [c.code, c.name])} onChange={(chart) => onChange({ chart: chart as Filters["chart"], quick: "" })} />
+      <select aria-label="日期" className={`${sel} tabular`} value={filters.date ?? ""} onChange={(e) => onChange({ date: e.target.value || null })}>
+        <option value="">最新{meta.dates[0] ? `（${meta.dates[0]}）` : ""}</option>
+        {meta.dates.slice(1).map((d) => <option key={d} value={d}>{d}</option>)}
+      </select>
     </div>
   );
 }

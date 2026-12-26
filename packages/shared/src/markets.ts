@@ -58,6 +58,10 @@ export function usdText(n: number): string {
 
 export type Cc = "us" | "jp" | "cn";
 export const CCS: Cc[] = ["us", "jp", "cn"];
+/** 每天一个数的序列里 -1 是那天没采到：画图用前一天的补上 */
+export const fillGaps = (xs: number[]) => { let last = xs.find((x) => x >= 0) ?? 0; return xs.map((x) => (x < 0 ? last : (last = x))); };
+/** 一周前赚多少：上一个 7 天的平均，没采到的日子不算进去 */
+export const weekOf = (xs: number[]) => { const w = xs.slice(-14, -7).filter((x) => x >= 0); return w.length ? w.reduce((a, b) => a + b, 0) / w.length : 0; };
 
 /** 画走势时哪些天算看得见：榜单那天没采到（-1）不等于掉出去了，照前一天算 */
 export function seenDays(seen: boolean[], series: number[]): boolean[] {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * 两个页面用不着路由库：history API + 自定义事件。
+ * 就这几个页面，用不着路由库：history API + 自定义事件。
  * 滚动位置自己管：浏览器自带的恢复在数据异步渲染出来之前就执行了，会滚到错误位置。
  */
 const EVT = "app:navigate";
@@ -23,7 +23,7 @@ export function navigate(to: string, opts: { replace?: boolean } = {}) {
   window.dispatchEvent(new Event(EVT));
 }
 
-/** 「返回」：从站内进来的就后退（回到原来的列表和位置），直接打开的就去品类页 */
+/** 「返回」：从站内进来的就后退（回到原来的列表和位置），直接打开的就去 fallback */
 export function goBack(fallback: string) {
   if ((history.state as { inApp?: boolean } | null)?.inApp) history.back();
   else navigate(fallback);

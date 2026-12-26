@@ -2,7 +2,8 @@
 
 export function crossOrigin(req: Request): Response | null {
   const origin = req.headers.get("Origin");
-  if (origin && new URL(origin).host !== new URL(req.url).host) return Response.json({ error: "来源不对" }, { status: 403 });
+  // Origin 可能是字面的 null（沙盒页面、跨站跳转），解析不了的一律当跨站
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== new URL(req.url).host)) return Response.json({ error: "来源不对" }, { status: 403 });
   return null;
 }
 

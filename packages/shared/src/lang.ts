@@ -5,7 +5,8 @@
  */
 export type Lang = "zh" | "ja" | "other" | "unknown";
 
-const KANA = /[぀-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]/g;
+// 只认真正的假名：中文里也会用「・」分点、用「ー」「ヾ」拼颜文字，不能算日文
+const KANA = /[ぁ-ゖァ-ヺㇰ-ㇿｦ-ｯｱ-ﾝ]/g;
 const HAN = /[㐀-䶿一-鿿豈-﫿]/g;
 const LETTER = /\p{L}/gu;
 

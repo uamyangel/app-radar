@@ -36,7 +36,6 @@ name：简体中文，12 字以内。description：一句话说明包括哪些 A
 每个 App 都要出现在 apps 里，id 原样返回（数字，不带 a）。只输出 JSON：
 {"apps":[{"id":123,"scene":5},{"id":456,"scene":-1}],"new_scenes":[{"key":-1,"name":"经期追踪","description":"记录经期、预测排卵和周期的 App"}]}`;
 
-
 type AppRow = { app_id: number; genre_id: number; name: string; developer: string | null; about: string | null };
 
 /** 要标场景的 App：有提法的，加上机会事件里的（新上架的 App 多半没有提法，2026-12-06 前一直漏标）；品类用提法里记的或 App 的主品类 */

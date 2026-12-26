@@ -73,6 +73,16 @@ test("命令不存在、没读完输入就退出：都算没调通，进程不�
   } finally { process.env.PATH = path; }
 });
 
+test("汉字被切在两块输出之间也不会变成乱码", async () => {
+  const path = process.env.PATH, dir = mkdtempSync(join(tmpdir(), "stub-"));
+  try {
+    // 「好」的三个字节分两次写出来
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\nprintf '{"result":"\\345\\245'\nsleep 0.3\nprintf '\\275"}'\n`, { mode: 0o755 });
+    process.env.PATH = `${dir}:/bin:/usr/bin`;
+    assert.equal((await complete("claude", undefined, "", "x")).text, "好");
+  } finally { process.env.PATH = path; rmSync(dir, { recursive: true }); }
+});
+
 test("步骤的状态按实际结果定：有没做成的就不是 ok", () => {
   const at = (o: object) => stepStatus({ stopped: null, missed: 0, failed: 0, ...o });
   assert.deepEqual([at({}), at({ failed: 1 }), at({ missed: 1 }), at({ stopped: "登录失效" })], ["ok", "partial", "partial", "partial"]);
