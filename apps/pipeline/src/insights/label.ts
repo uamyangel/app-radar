@@ -17,7 +17,6 @@ const Out = z.object({
   apps: z.array(z.object({
     id: z.coerce.number(),
     m: z.coerce.number().int().nullable().catch(null),
-    m2: z.coerce.number().int().positive().nullable().catch(null).optional(),
   })),
   new: z.array(z.object({
     key: z.coerce.number().int().negative(),
@@ -32,13 +31,12 @@ const SYSTEM = `你在给 App Store 的 App 归「赛道」。赛道 = 用户会
 每个 App：
 - m：主赛道编号。按用户装它最主要是为了做什么来选，不按它顺带有的功能选，也不按品类选。名称和副标题里堆的关键词可能是蹭搜索的，以简介写的主功能为准。
 - 借着做菜、健身、学外语、练面试的名义，实际卖的是和陌生人视频通话的（日本常见，商店名里写着「ビデオ通話」「見せ合い」），归到陌生人聊天，不归到它借名的那个赛道。
-- m2：它同时也认真在做的另一个赛道（一半左右的用户会为这个来装），没有就 null。大多数 App 是 null。
 - 企业给自己的客户、会员、员工用的 App，归到「……附属」那几个赛道。
 - 「其他：……」是兜底，只有目录里确实没有合适的才用。
 - 目录里没有、而且它代表一种独立的、别的 App 也会做的产品，才在 new 里新建（key 用 -1、-2…，m 填这个负数）。名称 4–12 字，写清产品是什么。一批里新建不应超过 2 个。
 
 每个 App 都要出现，id 原样返回。只输出 JSON：
-{"apps":[{"id":123,"m":5,"m2":null},{"id":456,"m":-1,"m2":12}],"new":[{"key":-1,"name":"蜂箱管理","description":"养蜂人记录蜂箱检查和产蜜"}]}`;
+{"apps":[{"id":123,"m":5},{"id":456,"m":-1}],"new":[{"key":-1,"name":"蜂箱管理","description":"养蜂人记录蜂箱检查和产蜜"}]}`;
 
 /** 20 个品类都归：少了社交、购物、新闻、娱乐这四类，赛道的总收入和占比就是错的：Life360 在社交里，AI 角色聊天大半在娱乐里 */
 const genres = (cfg: RunCtx["cfg"]) => `{${cfg.genres.filter((g) => g > 0).join(",")}}`;
@@ -118,19 +116,22 @@ const Dup = z.object({
 });
 const DUP_SYSTEM = `你在维护一份 App 赛道目录。赛道 = 用户会在里面的 App 之间二选一的一组。几批同时归类时会各自新建意思一样的赛道，你来找出来。
 
-给你整份目录和新建的几个。对每个新建的，看目录里有没有另一个和它是同一件事（名字不同、范围基本一样，或者它整个装得进那一个，用户会放在一起选）。有就合并进去，优先并进先有的、范围更完整的那个。只是相近、用户不会二选一的不合并（汉语词典和日语词典、看直播和看长视频）。拿不准就不合并。
+给你整份目录和要查的几个，每个后面列了里面赚得最多的几个 App。界定是当初建的时候写的，会为了和别的赛道区分开而写得比实际窄，以里面的 App 实际做的事为准。对每个要查的，看目录里有没有另一个和它是同一件事（名字不同、范围基本一样，或者它整个装得进那一个，用户会放在一起选）。有就合并进去，并进先有的、范围更完整的那个。只是相近、用户不会二选一的不合并（汉语词典和日语词典、看直播和看长视频）。拿不准就不合并。
 
-再挑出新建的里面，专门给程序员、运维用的（kind=developer：写代码、调接口、管服务器、监控自己的 App），宗教用的（kind=religion：祷告、读经、敬拜），和靠版权内容或者人与人的网络才转得起来的（kind=content：短剧影视、直播、在线音乐、连载小说漫画、新闻、交友、陌生人聊天、社区、网游、综合商城；AI 生成内容的、给这些平台打下手的工具不算）。其余不用列。
+再挑出要查的里面，专门给程序员、运维用的（kind=developer：写代码、调接口、管服务器、监控自己的 App），宗教用的（kind=religion：祷告、读经、敬拜），和靠版权内容或者人与人的网络才转得起来的（kind=content：短剧影视、直播、在线音乐、连载小说漫画、新闻、交友、陌生人聊天、社区、网游、综合商城；AI 生成内容的、给这些平台打下手的工具不算）。其余不用列。
 
-只输出 JSON：{"merge":[{"from":新建的 id,"into":并进去的 id}],"kinds":[{"id":新建的 id,"kind":"developer"}]}，没有就给空数组。`;
+只输出 JSON：{"merge":[{"from":要查的 id,"into":并进去的 id}],"kinds":[{"id":要查的 id,"kind":"developer"}]}，没有就给空数组。`;
 
 /** 新建的赛道：和已有的重复就合并，顺便标出不排名的三类（开发者、宗教、内容和社交平台）。只动新建的那几个 */
 export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
   if (!fresh.length || ctx.stopped) return 0;
-  const catalog = await ctx.db.execute<{ id: number; name: string; description: string | null; n: number }>(sql`
-    select k.id::float8 id, k.name, k.description, (select count(*) from app_markets x where x.market_id = k.id)::int n from markets k where merged_into is null order by id`);
-  const line = (c: (typeof catalog)[number]) => `${c.id} ${c.name}${c.description ? `：${c.description}` : ""}（${c.n} 个 App）`, isNew = new Set(fresh);
-  const out = await ask(ctx, Dup, DUP_SYSTEM, ["目录：", ...catalog.map(line), "", "新建的：", ...catalog.filter((c) => isNew.has(c.id)).map(line)].join("\n"));
+  const catalog = await ctx.db.execute<{ id: number; name: string; description: string | null; n: number; apps: string | null }>(sql`
+    select k.id::float8 id, k.name, k.description, coalesce(t.n, 0)::int n, t.apps from markets k
+    left join (select market_id, count(*) n, string_agg(coalesce(brand, (select left(a.name, 40) from apps a where a.app_id = y.app_id limit 1), '') || coalesce('（' || about || '）', ''), '、' order by usd desc nulls last) filter (where r <= 3) apps
+               from (select x.*, m.usd, row_number() over (partition by x.market_id order by m.usd desc nulls last) r from app_markets x left join (select app_id, sum(usd) usd from app_money group by 1) m using (app_id)) y group by 1) t on t.market_id = k.id
+    where k.merged_into is null order by k.id`);
+  const line = (c: (typeof catalog)[number]) => `${c.id} ${c.name}${c.description ? `：${c.description}` : ""}（${c.n} 个 App${c.apps ? `：${c.apps}` : ""}）`, isNew = new Set(fresh);
+  const out = await ask(ctx, Dup, DUP_SYSTEM, ["目录：", ...catalog.map(line), "", "要查的：", ...catalog.filter((c) => isNew.has(c.id)).map(line)].join("\n"));
   const into = new Map<number, number>(), known = new Set(catalog.map((c) => c.id));
   for (const m of out?.merge ?? []) {
     let to = m.into;
@@ -141,7 +142,6 @@ export async function dedupe(ctx: RunCtx, fresh: number[]): Promise<number> {
     await ctx.db.execute(sql`update markets set merged_into = ${to} where id = ${from} or merged_into = ${from}`);
     // App 一起改过去：只靠 merged_into 找，漏掉一处，同一个 App 在两页就归在不同的赛道
     await ctx.db.execute(sql`update app_markets set market_id = ${to} where market_id = ${from}`);
-    await ctx.db.execute(sql`update app_markets set second_id = nullif(${to}::bigint, market_id) where second_id = ${from}`);
   }
   for (const k of out?.kinds ?? []) if (isNew.has(k.id)) await ctx.db.execute(sql`update markets set kind = ${k.kind} where id = ${k.id}`);
   const name = (id: number) => catalog.find((c) => c.id === id)?.name;
@@ -212,10 +212,10 @@ async function assign(ctx: RunCtx, rows: Row[], s: Stat, wrong?: Map<number, str
         }
         const vals = out.apps.filter((a) => want.has(a.id) && a.m !== null).flatMap((a) => {
           const id = a.m! > 0 ? (known.has(a.m!) ? a.m! : null) : ids.get(a.m!) ?? null;
-          return id === null ? [] : [{ appId: a.id, marketId: id, secondId: a.m2 && known.has(a.m2) && a.m2 !== id ? a.m2 : null, ...by, labeledAt: now }];
+          return id === null ? [] : [{ appId: a.id, marketId: id, ...by, labeledAt: now }];
         });
         if (wrong) for (const v of vals) {
-          const r = await tx.execute(sql`update app_markets set market_id = ${v.marketId}, second_id = ${v.secondId}, model = ${v.model}, labeled_at = now() where app_id = ${v.appId} and market_id <> ${v.marketId} returning 1`);
+          const r = await tx.execute(sql`update app_markets set market_id = ${v.marketId}, model = ${v.model}, labeled_at = now() where app_id = ${v.appId} and market_id <> ${v.marketId} returning 1`);
           s.moved += (r as unknown as unknown[]).length;
         } else if (vals.length) await tx.insert(appMarkets).values(vals).onConflictDoNothing();
         return { labeled: vals.length, created: ids.size };

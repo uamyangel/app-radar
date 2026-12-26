@@ -1,7 +1,9 @@
 name: daily
-# 采集榜单、App 详情、商店页、评论，再折算收入、汇总赛道、自检。都不调 AI；要 AI 的步骤在本机跑（scripts/insights-agent.sh）。
+# 先采榜单和 App 详情（几分钟），采完马上折算收入、汇总赛道、自检；再采商店页和评论（两个多小时），采完按新的差评重算一遍。
+# 原来等评论抓完才算，网站上的数字每天白白晚三四个小时。都不调 AI；要 AI 的步骤在本机跑（scripts/insights-agent.sh）。
 # GitHub 定时任务不保证准时：实测晚 1–25 小时，2026-12-03（北京时间）整天没有一次启动，当天的榜单再也补不回来。
 # 所以每 6 小时触发一次（北京 00:17、06:17、12:17、18:17），程序只补今天（北京时间）还没采完的，都采完了就退出。
+# 本机开着的话，发现今天还没采到榜单会先采（scripts/insights-agent.sh）。
 # 手动触发只有有写权限的人能用。
 # 公开仓库注意：运行日志所有人可见，数据库连接信息由 .github/actions/setup 先打码。
 on:
@@ -9,9 +11,6 @@ on:
     - cron: "17 16,22,4,10 * * *"
   workflow_dispatch:
     inputs:
-      stage:
-        description: 阶段，逗号分隔（charts、apps、store、reviews），留空 = 全部
-        default: ""
       dry_run:
         description: 不写库，只打印
         type: boolean
@@ -31,15 +30,15 @@ concurrency:
   group: daily
   cancel-in-progress: false
 jobs:
-  collect:
+  charts:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    strategy:
+    timeout-minutes: 60
+    strategy: &countries
       fail-fast: false
       matrix:
         # 每个国家一台机器：各自的出口 IP 分别计算网页评论接口的限流
         country: ${{ fromJSON(inputs.countries || '["us","cn","jp"]') }}
-    steps:
+    steps: &collect
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -50,7 +49,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           COUNTRY: ${{ matrix.country }}
-          STAGE: ${{ inputs.stage }}
+          STAGE: ${{ github.job == 'charts' && 'charts,apps' || 'store,reviews' }}
           MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
           DRY_RUN: ${{ (inputs.dry_run == true || inputs.dry_run == 'true') && '--dry-run' || '' }}
           LIMIT: ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
@@ -60,11 +59,11 @@ jobs:
         run: pnpm pipeline run --stage "$STAGE" --country "$COUNTRY" --max-minutes "$MAX_MINUTES" $DRY_RUN $LIMIT $RESUME
   # 折算收入和汇总赛道只做算术：放在云上跑，本机关着时网站的数字也是当天的
   markets:
-    needs: collect
-    if: ${{ always() && (github.event_name == 'schedule' || !(inputs.dry_run == true || inputs.dry_run == 'true')) }}
+    needs: charts
+    if: &wet ${{ always() && (github.event_name == 'schedule' || !(inputs.dry_run == true || inputs.dry_run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
+    steps: &numbers
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -75,3 +74,17 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: pnpm insights run --steps money,presence,markets,health --if-new-data
+  # 要等 charts：评论抓哪些 App 看当天的榜单
+  reviews:
+    needs: charts
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: *countries
+    steps: *collect
+  markets-again:
+    needs: reviews
+    if: *wet
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: *numbers

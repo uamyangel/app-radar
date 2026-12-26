@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { todayInTz } from "@app-radar/shared";
 import type { Config } from "@app-radar/shared/config";
 import type { Db } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
@@ -80,6 +81,21 @@ export function powerOk(minBattery: number): { ok: boolean; desc: string } {
   } catch {
     return { ok: true, desc: "未知（台式机）" };
   }
+}
+
+/**
+ * 今天（北京时间）一张榜都还没采到的国家，在本机先采榜单和新 App 的详情，约 10 分钟。
+ * GitHub 的定时任务常晚几个小时（11-20 到 12-26 每天开始采的时刻从 03:01 到 23:40），12-03 整天没跑，榜单过了当天就补不回来。
+ * 采了一半的不管，云端下次触发会补；这里没采成也只记一笔，后面的步骤照跑
+ */
+export async function collectCharts(db: Db, cfg: Config) {
+  const got = await db.execute<{ cc: string }>(sql`select distinct country cc from chart_snapshots where snapshot_date = ${todayInTz()}`);
+  const missing = (cfg.countries as string[]).filter((cc) => !got.some((g) => g.cc === cc));
+  if (!missing.length) return;
+  log("auto", `今天的榜单还没采到（${missing.join("、")}），在本机先采`);
+  try {
+    execFileSync("pnpm", ["-s", "pipeline", "run", "--stage", "charts,apps", "--country", missing.join(","), "--resume", "--max-minutes", "25"], { stdio: "inherit", timeout: 30 * 60_000 });
+  } catch (e) { log("auto", `本机没采成，等云端：${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`); }
 }
 
 /** 查供给、写简报各管前多少个赛道 */

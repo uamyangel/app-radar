@@ -40,8 +40,10 @@
 
 ```
 GitHub Actions  daily.yml，每 6 小时触发，每天采一次
-  ├─ collect（每国一台机器）：charts → apps → store → reviews
-  └─ markets：money → presence → markets → health          不调 AI
+  ├─ charts（每国一台机器）：charts → apps
+  ├─ markets：money → presence → markets → health          不调 AI，榜单采完就算
+  ├─ reviews（每国一台机器）：store → reviews
+  └─ markets-again：按新抓到的评论再算一遍
                       │
 本机 launchd  每 30 分钟看有没有待办（scripts/insights-agent.sh）
   └─ 归赛道、写名字说明、查供给、写简报、每周摘要、竞品提醒     用本机的 Cursor 和 Claude 订阅
