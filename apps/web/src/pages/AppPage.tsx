@@ -91,8 +91,8 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
   // 收入和名次用同一条时间轴，上下对得上：哪天掉出去的一眼看到
   const end = mine?.asOf ?? positionsDate ?? meta.dates[0] ?? null;
   const range = (n: number): [string, string] | undefined => (end ? [new Date(Date.parse(end) - (n - 1) * 86_400_000).toISOString().slice(0, 10), end] : undefined);
-  // 看不见的部分：掉出榜单的日子只知道它低于这条线
-  const hidden = !!mine && !mine.paid && mine.floor > 0 && mine.seen.slice(mine.seen.indexOf(true)).includes(false);
+  // 看不见的部分：不在榜的日子只知道它低于这条线
+  const hidden = !!mine && !mine.paid && mine.floor > 0 && mine.series.some((v, i) => v > 0 && !mine.seen[i]);
   const top = Math.max(...(moneySeries[0]?.points.map((x) => x.value) ?? [0]));
   const price = priceLine({ iap: a.iap, iapCc: country as "us" | "jp" | "cn", price: a.price, currency: a.currency }) || (a.price === 0 ? "免费" : fmtPrice(a.price, a.currency));
   const name = brand ?? a.name, note = chartNote(mine, mine?.asOf ?? "");
@@ -141,7 +141,7 @@ export function AppPage({ meta, appId, country, onCountry }: { meta: MetaResp; a
 
       {mine && moneySeries[0]!.points.length > 1 && (
         <Section title="收入走势"><LineChart series={moneySeries} height={180} yDomain={[0, Math.max(top * 1.15, 1000)]} format={(v) => (v ? fmtUsd(v) : "0")} range={range(35)} blind={hidden ? mine.floor : undefined} />
-          {hidden && <p className="mt-1 text-sm text-ink-3">灰底是看不见的部分：每月不到约{fmtUsd(mine.floor)}，就进不了{countryName(country)}{genreName(a.primaryGenreId)}畅销榜前100名。断开的日子只知道它低于这个数，虚线是刚掉出去那几天，估的。</p>}
+          {hidden && <p className="mt-1 text-sm text-ink-3">灰底是看不见的部分：每月不到约{fmtUsd(mine.floor)}，就进不了{countryName(country)}{genreName(a.primaryGenreId)}畅销榜前100名。虚线是不在榜的日子，只知道它低于这个数，按别的App不在榜时通常有多少估的。</p>}
           {!!mine.paid && <p className="mt-1 text-sm text-ink-3">不在畅销榜的日子，收入按付费榜名次一天能卖几份、乘下载价估，内购不算在里面。</p>}</Section>
       )}
 

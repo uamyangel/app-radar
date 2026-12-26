@@ -28,7 +28,7 @@ import { parseArgs } from "node:util";
 import { loadConfig } from "@app-radar/shared/config";
 import { createDb } from "@app-radar/shared/db";
 import { sql } from "@app-radar/shared/orm";
-import { acquireSingleton, BRIEFS_TOP, LOGIN_OUT, loginNotice, newData, notifyDaily, pendingWork, powerOk, recordOutcome, startWatchdog, stepsFor, SUPPLY_TOP } from "./auto.ts";
+import { acquireSingleton, BRIEFS_TOP, collectCharts, LOGIN_OUT, loginNotice, newData, notifyDaily, pendingWork, powerOk, recordOutcome, startWatchdog, stepsFor, SUPPLY_TOP } from "./auto.ts";
 import { runHealth } from "./health.ts";
 import { runDevs, runMakers } from "./devs.ts";
 import { runAlerts } from "./alerts.ts";
@@ -89,6 +89,7 @@ async function main() {
     if (cmd !== "run" && !auto) throw new Error(`未知命令 ${cmd}（可选：status、run、auto）`);
     if (values["if-new-data"] && !(await newData(db))) { log("run", "上次算完以后没有新采的数据，只做自检"); values.steps = "health"; }
     if (auto) {
+      await collectCharts(db, cfg);
       // 竞品提醒只查库、不调 AI，每次都跑
       await runAlerts(makeCtx({ cfg, db, provider: "cursor", model: undefined, maxCalls: 0, concurrency: 1 }));
       // 登录快到期、已失效的，提前说；失效了就不去试，其余步骤照跑

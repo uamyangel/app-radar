@@ -1,0 +1,1 @@
+ALTER TABLE "app_markets" DROP COLUMN "second_id";

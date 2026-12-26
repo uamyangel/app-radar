@@ -222,11 +222,10 @@ export const markets = pgTable("markets", {
   createdAt: ts("created_at").notNull(),
 }, (t) => [uniqueIndex("markets_name_idx").on(t.name)]);
 
-/** App 属于哪个赛道：钱只算在主赛道（market_id）里；second_id 是它同时也在做的另一个赛道，只用来列名单 */
+/** App 属于哪个赛道，一个 App 只算在一个里 */
 export const appMarkets = pgTable("app_markets", {
   appId: id64("app_id").primaryKey(),
   marketId: id64("market_id").notNull(),
-  secondId: id64("second_id"),
   brand: text("brand"), // 用户平时怎么叫它；商店里的全名常常堆满关键词
   about: text("about"), // 一句中文：给谁、做什么
   describedAt: ts("described_at"),
